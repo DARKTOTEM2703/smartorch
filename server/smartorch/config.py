@@ -21,15 +21,15 @@ def _find_ollama_exe() -> str:
 OLLAMA_EXE = os.environ.get("OLLAMA_EXE", _find_ollama_exe())
 
 MODELS = {
-    # Defaults: 7-8b, ~5-6GB VRAM total
-    # Para más calidad (8GB VRAM): MODEL_CODE=qwen2.5-coder:14b MODEL_AGENT=phi4:14b
-    # Para razonamiento (9GB VRAM): MODEL_AGENT=deepseek-r1:14b (thinking model)
-    "code":      os.environ.get("MODEL_CODE",      "qwen2.5-coder:7b"),
+    # Defaults ajustados para RTX 2070 (8GB VRAM) + 32GB RAM
+    # Para PCs sin GPU (CPU-only):  MODEL_AGENT=qwen2.5-coder:7b  MODEL_CODE=qwen2.5-coder:7b
+    # Para PCs muy limitados (<8GB RAM): MODEL_AGENT=llama3.2:3b
+    "code":      os.environ.get("MODEL_CODE",      "qwen2.5-coder:14b"),
     "complete":  os.environ.get("MODEL_COMPLETE",  "qwen2.5-coder:1.5b"),  # autocompletado: rapido y ligero
-    "agent":     os.environ.get("MODEL_AGENT",     "hermes3:8b"),
-    "security":  os.environ.get("MODEL_SECURITY",  "hermes3:8b"),
-    "chat":      os.environ.get("MODEL_CHAT",       "hermes3:8b"),
-    "compress":  os.environ.get("MODEL_COMPRESS",  "hermes3:8b"),
+    "agent":     os.environ.get("MODEL_AGENT",     "qwen2.5-coder:14b"),
+    "security":  os.environ.get("MODEL_SECURITY",  "qwen2.5-coder:14b"),
+    "chat":      os.environ.get("MODEL_CHAT",      "qwen2.5-coder:14b"),
+    "compress":  os.environ.get("MODEL_COMPRESS",  "qwen2.5-coder:7b"),    # compresion: 7b es suficiente
     "draft":     os.environ.get("MODEL_DRAFT",     "qwen2.5-coder:1.5b"),
 }
 
@@ -68,7 +68,7 @@ COMPRESS_THRESHOLD = int(os.environ.get("COMPRESS_THRESHOLD", "22000"))
 MODEL_CONTEXT_CHARS: dict[str, int] = {
     "hermes3:8b":          6000,   # 8k tokens → ~6k chars seguros
     "qwen2.5-coder:7b":   20000,   # 32k tokens → usamos ~20k chars
-    "qwen2.5-coder:14b":  24000,
+    "qwen2.5-coder:14b":  28000,   # 32k tokens → 28k chars seguros con 8GB VRAM
     "qwen2.5-coder:1.5b": 16000,
     "phi4:14b":           10000,
     "deepseek-r1:14b":    20000,

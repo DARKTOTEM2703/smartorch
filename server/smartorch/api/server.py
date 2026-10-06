@@ -939,7 +939,7 @@ async function loadMetrics(){
     document.getElementById('uptime-str').textContent='uptime '+fmtUptime(d.uptime_s);
 
     // Context bars por modelo
-    const ctxMap={'hermes3:8b':8192,'qwen2.5-coder:7b':32768,'qwen2.5-coder:1.5b':32768};
+    const ctxMap={'hermes3:8b':8192,'qwen2.5-coder:7b':32768,'qwen2.5-coder:14b':32768,'qwen2.5-coder:1.5b':32768,'llama3.2:3b':8192,'qwen3:4b':32768};
     const avgIn=d.avg_tokens_in||0;
     let barsHtml='';
     new Set(Object.values(d.models||{})).forEach(m=>{
