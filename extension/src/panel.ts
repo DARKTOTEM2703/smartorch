@@ -357,13 +357,22 @@ export class ChatPanel implements vscode.WebviewViewProvider {
   resolveWebviewView(view: vscode.WebviewView) {
     this.sideView = view;
     this.side = new ChatSurface(this.context, view.webview);
-    view.onDidChangeVisibility(() => view.visible && void this.side?.render());
+    // Solo renderizamos UNA vez. Si se vuelve a llamar render() al mostrar el panel,
+    // el webview recarga el HTML y pierde toda la conversación en curso.
+    let rendered = false;
+    const tryRender = () => {
+      if (view.visible && !rendered) {
+        rendered = true;
+        void this.side?.render();
+      }
+    };
+    view.onDidChangeVisibility(tryRender);
+    tryRender();
     view.onDidDispose(() => {
       this.side?.dispose();
       this.side = undefined;
       this.sideView = undefined;
     });
-    void this.side.render();
   }
 
   /** Abre el chat en una pestaña del editor (ancho: muestra el historial al lado). */

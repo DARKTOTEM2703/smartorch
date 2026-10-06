@@ -58,7 +58,8 @@
         {
           "type": "webview",
           "id": "smartorch.chatView",
-          "name": "Chat"
+          "name": "Chat",
+          "retainContextWhenHidden": true
         },
         {
           "id": "smartorch.projectTree",

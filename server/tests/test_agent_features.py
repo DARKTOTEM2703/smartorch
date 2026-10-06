@@ -101,7 +101,7 @@ class AgentFeatureTests(unittest.TestCase):
         events, _ = self.play([call("edit_file", path="app.py", old_text="'hola'", new_text="'x'"), final("ok")], plan=True)
         res = self.of(events, "tool_result")[0]
         self.assertFalse(res["ok"])
-        self.assertIn("no disponible", res["output"])
+        self.assertIn("pregunta", res["output"])          # redirige al modelo: "el usuario hizo una pregunta"
         self.assertIn("hola", Path(self.root, "app.py").read_text(encoding="utf-8"))
 
     # ── Tareas, preguntas, memoria ──────────────────────────────────────────
@@ -136,7 +136,7 @@ class AgentFeatureTests(unittest.TestCase):
     def test_unknown_tool_error_lists_the_valid_ones(self):
         _, fake = self.play([call("borrar_todo"), final()])
         tool_msg = [m for m in fake.received[1] if m["role"] == "tool"][0]["content"]
-        self.assertIn("Herramientas válidas", tool_msg)
+        self.assertIn("Disponibles", tool_msg)            # lista de herramientas disponibles
         self.assertIn("read_file", tool_msg)
 
     # ── Explorador (subagente) ──────────────────────────────────────────────

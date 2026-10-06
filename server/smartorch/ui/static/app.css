@@ -147,7 +147,7 @@ textarea{flex:1;resize:none;max-height:200px;border:0;background:none;padding:6p
 .tool.ok .tool-state{color:var(--ok)}.tool.bad .tool-state{color:var(--bad)}
 .tool-body{border-top:1px solid var(--border)}
 .diff{margin:0;padding:8px 10px;max-height:260px;overflow:auto;font:12px/1.45 var(--vscode-editor-font-family,ui-monospace,Consolas,monospace);background:var(--code-bg);white-space:pre}
-.diff .d-add{color:var(--ok)}.diff .d-del{color:var(--bad)}.diff .d-hunk{color:var(--accent)}
+.diff .d-add{color:var(--ok);background:rgba(64,196,99,.13)}.diff .d-del{color:var(--bad);background:rgba(248,81,73,.13)}.diff .d-hunk{color:var(--accent)}
 .tool-actions{display:flex;gap:8px;padding:8px 10px;border-top:1px solid var(--border)}
 .tool-out summary{cursor:pointer;padding:5px 10px;font-size:12px;color:var(--dim)}
 .tool-out pre{margin:0;padding:8px 10px;max-height:220px;overflow:auto;font:12px/1.45 var(--vscode-editor-font-family,ui-monospace,Consolas,monospace);background:var(--code-bg);white-space:pre-wrap}

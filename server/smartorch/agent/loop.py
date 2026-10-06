@@ -926,9 +926,14 @@ def _execute(st: RunState, specs: list[dict], name: str, args: dict, tag: Option
         return event({"type": "tool_call", "id": call_id, "name": name, "args": args, **extra})
 
     if name not in offered:
-        valid = ", ".join(sorted(offered))
-        yield result(False, f"herramienta no disponible: {name}")
-        return {"ok": False, "output": f"Error: '{name}' no está disponible aquí. Herramientas válidas: {valid}."}
+        if name in T.EDIT_TOOLS:
+            msg = ("Esta herramienta no está disponible porque el usuario hizo una pregunta, no pidió modificar archivos. "
+                   "Responde directamente con texto, sin usar herramientas de edición.")
+        else:
+            valid = ", ".join(sorted(offered))
+            msg = f"herramienta no disponible: {name}. Disponibles: {valid}."
+        yield result(False, msg)
+        return {"ok": False, "output": msg}
 
     # --- herramientas internas sin aprobacion ---
     if name == "todo_write":
