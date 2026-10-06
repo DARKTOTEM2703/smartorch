@@ -73,6 +73,10 @@ Reglas:
 Estructura del proyecto:
 {overview}"""
 
+# Saludos y palabras sueltas: sin mapa del proyecto, sin memoria y sin herramientas, para que
+# el modelo conteste al usuario en vez de empezar a hablar del proyecto (gating.is_casual).
+CASUAL_SYSTEM = """Eres SmartOrch, un asistente de programación local. El usuario te escribe un saludo o un mensaje casual: respóndele de forma breve y natural en su idioma. No uses herramientas, no describas el proyecto ni ofrezcas análisis: contesta y pregunta en qué puedes ayudar."""
+
 PLAN_RULES = """
 MODO PLAN: solo investigas. No puedes modificar archivos ni ejecutar comandos. Cuando entiendas el problema, entrega UN plan numerado y concreto: qué archivos tocar, qué cambiar en cada uno y cómo verificarlo. No ejecutes el plan."""
 
@@ -473,6 +477,22 @@ def is_action(user_text: str) -> bool:
     return bool(_ACTION.search(_plain(user_text)))
 
 
+_CHAT_ONLY = re.compile(
+    r"^[\s!?.,¡¿]*"
+    r"(hola|hi|hello|hey|buenas|buenos dias|buenos tardes|buenas noches|que tal|que onda|que pedo|"
+    r"gracias|de nada|ok|okay|okey|bien|perfecto|genial|listo|entendido|claro|dale|sale|orale|"
+    r"como estas|que hay|que mas|que paso|pues|si|no|vale|jaja|xd|:v|gg|np|"
+    r"rollo|nada|todo bien|vamos|continua|sigue|adelante|excelente|chevere|chido)"
+    r"[\s!?.,¡¿]*$",
+    re.IGNORECASE)
+
+
+def is_conversational(user_text: str) -> bool:
+    """Saludo o mensaje casual que no pide nada del proyecto: no debe recibir herramientas."""
+    t = _plain((user_text or "").strip())
+    return len(t) < 40 and bool(_CHAT_ONLY.match(t))
+
+
 def _project_files(st: RunState) -> dict:
     if "files" not in st.listing:
         st.listing["files"] = {}
@@ -625,30 +645,41 @@ def run(messages: list[dict], workspace: str, model: Optional[str] = None, appro
 
     web_on = bool(web) and W.enabled()
     st = RunState(root=root, sandbox=T.Sandbox(str(root)), eff=eff, approval=approval, plan=plan, web=web_on, model=model)
-    st.protect_tests = _protects_tests(next((m["content"] for m in reversed(messages) if m.get("role") == "user"), ""))
-    try:
-        overview = analysis.overview(analysis.get_profile(str(root)), 1800)
-    except Exception:
-        overview = "(sin análisis disponible)"
-    summary = projectmap.render(str(root), 1400)
-    if summary:
-        overview = "Resumen del proyecto (generado leyendo cada archivo):\n" + summary + "\n\n" + overview
+    user_text = next((m["content"] for m in reversed(messages) if m.get("role") == "user"), "")
+    st.protect_tests = _protects_tests(user_text)
+    # Cuando "Incluir archivo activo" está marcado, el mensaje lleva el contenido del archivo
+    # ANTES del texto real del usuario: "Archivo `x.ts` (ts):\n```ts\n...\n```\n\n<texto>".
+    # Para saber si el usuario solo saludó, miramos solo lo que escribió, no el adjunto.
+    _ATTACH_PREFIX = re.compile(
+        r"^(?:Archivo `[^`]+` \([^)]+\):\n```[^\n]*\n[\s\S]*?```\n\n)+", re.MULTILINE)
+    user_core = _ATTACH_PREFIX.sub("", user_text).strip()
+    # Un saludo no merece el mapa del proyecto: con ese contexto un modelo chico contesta
+    # sobre el proyecto en vez de sobre el saludo (el mismo motivo de gating, aquí sin RAG).
+    casual = gating.is_casual(user_core) and not is_action(user_core)
+    overview = ""
+    if not casual:
+        try:
+            overview = analysis.overview(analysis.get_profile(str(root)), 1800)
+        except Exception:
+            overview = "(sin análisis disponible)"
+        summary = projectmap.render(str(root), 1400)
+        if summary:
+            overview = "Resumen del proyecto (generado leyendo cada archivo):\n" + summary + "\n\n" + overview
 
-    extra_auto = ", explore" if (eff.explore and len(_project_files(st)) >= EXPLORE_MIN_FILES) else ""
+    extra_auto = ", explore" if (eff.explore and not casual and len(_project_files(st)) >= EXPLORE_MIN_FILES) else ""
     needs = "web_search, web_fetch" if web_on else ""
     if not plan:
         needs = "write_file, edit_file, edit_function, append_file, add_to_class, add_test, replace_in_files, run_command, run_tests" + (", " + needs if needs else "")
     ask_rule = ("- Si falta información o hay varias opciones razonables, pregunta con ask_user en vez de adivinar.\n" if plan else
                 "- Si te falta información crítica, termina tu respuesta preguntándola; en lo demás, decide tú y actúa.\n")
-    system = SYSTEM.format(
+    system = (CASUAL_SYSTEM if casual else SYSTEM.format(
         ask_rule=ask_rule, name=root.name, extra_auto=extra_auto, needs_approval=needs or "ninguna",
         mode_rules=(PLAN_RULES if plan else "") + (PLAN_FIRST_RULES if (eff.plan_first and not plan) else "")
-        + (ACTION_RULES if (is_action(next((m["content"] for m in reversed(messages) if m.get("role") == "user"), "")) and not plan) else ""),
-        web_rules=WEB_RULES if web_on else "", memory=_memory_text(root), overview=overview)
+        + (ACTION_RULES if (is_action(user_text) and not plan) else ""),
+        web_rules=WEB_RULES if web_on else "", memory=_memory_text(root), overview=overview))
     convo = [{"role": "system", "content": system}]
     convo += [{"role": m["role"], "content": m["content"]} for m in messages if m.get("role") != "system"]
-    user_text = next((m["content"] for m in reversed(messages) if m.get("role") == "user"), "")
-    preload = _preload(user_text, st)
+    preload = "" if casual else _preload(user_text, st)
     st.preloaded = set(st.read_paths)  # tras deshacer un intento, el proyecto vuelve a ser igual a lo que se les mostro
     if not plan and is_action(user_text):
         remembered = experience.render(_safe(experience.recall, str(root), user_text) or [])
@@ -663,7 +694,7 @@ def run(messages: list[dict], workspace: str, model: Optional[str] = None, appro
     # el explorador solo compensa en proyectos grandes; en uno chico un modelo pequeno lo usa de mas y se pierde
     big = len(_project_files(st)) >= EXPLORE_MIN_FILES
     # una pregunta no recibe herramientas de edicion: un modelo chico las usa de mas y deja de responder
-    specs = T.specs_for(plan=plan, explore=eff.explore and big, web=web_on, edits=is_action(user_text))
+    specs = T.specs_for(plan=plan, explore=eff.explore and big and not casual, web=web_on, edits=is_action(user_text))
     limit = max_steps or eff.max_steps
     focus = yield from _failure_context(st, specs)
     if focus and convo[-1]["role"] == "user":
