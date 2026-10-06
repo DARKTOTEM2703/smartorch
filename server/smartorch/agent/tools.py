@@ -101,7 +101,7 @@ def check_command(command: str) -> Optional[str]:
 
 def is_mutating(tool: str) -> bool:
     """Herramientas que modifican archivos o ejecutan codigo: piden aprobacion y no corren en solo lectura."""
-    return tool in ("write_file", "edit_file", "append_file", "add_to_class", "replace_in_files", "run_command", "run_tests")
+    return tool in ("write_file", "edit_file", "append_file", "add_to_class", "add_test", "replace_in_files", "run_command", "run_tests")
 
 
 def is_network(tool: str) -> bool:
@@ -502,6 +502,31 @@ def add_to_class(sb: Sandbox, path: str, class_name: str, content: str) -> ToolO
     return ToolOutcome(True, f"Agregado a la clase {class_name} en {sb.rel(p)}")
 
 
+def _test_added(sb: Sandbox, module: str, function: str, assertions) -> tuple[Path, str, str]:
+    from smartorch.agent import testgen
+    mod = sb.resolve(module)
+    sb.check_not_sensitive(mod)
+    try:
+        path, current, updated = testgen.build(sb.root, sb.rel(mod), function, assertions)
+    except testgen.TestGenError as e:
+        raise SandboxError(str(e)) from e
+    sb.check_not_sensitive(sb.resolve(sb.rel(path)))
+    return path, current, updated
+
+
+def preview_add_test(sb: Sandbox, module: str, function: str, assertions) -> str:
+    path, current, updated = _test_added(sb, module, function, assertions)
+    return _truncate(_diff(current, updated, sb.rel(path)) or "(sin cambios)", 6000)
+
+
+def add_test(sb: Sandbox, module: str, function: str, assertions=None) -> ToolOutcome:
+    """Escribe un test de `function` en el archivo de tests de `module` (lo crea si hace falta)."""
+    path, _, updated = _test_added(sb, module, function, assertions)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(updated, encoding="utf-8", newline="")
+    return ToolOutcome(True, f"Test de {function} agregado en {sb.rel(path)}")
+
+
 def run_command(sb: Sandbox, command: str, timeout: int = 60) -> ToolOutcome:
     reason = check_command(command)
     if reason:
@@ -621,6 +646,8 @@ def proposed_content(sb: Sandbox, name: str, args: dict) -> Optional[dict]:
             path, _, content = _edited(sb, args.get("path", ""), args.get("old_text", ""), args.get("new_text", ""))
         elif name == "append_file":
             path, _, content = _appended(sb, args.get("path", ""), args.get("content", ""))
+        elif name == "add_test":
+            path, _, content = _test_added(sb, args.get("module", ""), args.get("function", ""), args.get("assertions"))
         elif name == "add_to_class":
             path, _, content = _into_class(sb, args.get("path", ""), args.get("class_name", ""), args.get("content", ""))
         else:
@@ -662,6 +689,13 @@ EXTRA_SPECS = {
                             {"name": {"type": "string", "description": "p. ej. 'calc_total' o 'Cart.add'"}}, ["name"]),
     "glob": _spec("glob", "Busca archivos por patron de nombre (por ejemplo '*.py' o 'src/**/*.ts').",
                   {"pattern": {"type": "string"}}, ["pattern"]),
+    "add_test": _spec("add_test",
+                      "Agrega un TEST para una función de un módulo Python: tú solo das las comprobaciones y la herramienta lo escribe en el archivo de tests correcto, con su import y la sangría bien. Úsalo siempre que te pidan «un test para…». Requiere aprobación.",
+                      {"module": {"type": "string", "description": "módulo que contiene la función, p. ej. calc.py"},
+                       "function": {"type": "string", "description": "nombre de la función, p. ej. power"},
+                       "assertions": {"type": "array", "items": {"type": "string"},
+                                      "description": "comprobaciones que deben cumplirse, p. ej. [\"power(2, 3) == 8\", \"power(5, 0) == 1\"]"}},
+                      ["module", "function", "assertions"]),
     "add_to_class": _spec("add_to_class",
                           "Agrega un método DENTRO de una clase Python existente, con la sangría correcta (p. ej. un nuevo test en una clase unittest.TestCase). No necesitas old_text. Requiere aprobación.",
                           {"path": {"type": "string"}, "class_name": {"type": "string"}, "content": {"type": "string", "description": "el método completo, empezando por def"}},
@@ -689,7 +723,7 @@ EXTRA_SPECS = {
 }
 
 READ_TOOLS = ["list_files", "glob", "read_file", "search_text", "symbol_context", "todo_write"]
-EDIT_TOOLS = ["write_file", "edit_file", "append_file", "add_to_class", "replace_in_files", "run_command", "run_tests"]
+EDIT_TOOLS = ["write_file", "edit_file", "append_file", "add_to_class", "add_test", "replace_in_files", "run_command", "run_tests"]
 
 
 def specs_for(plan: bool = False, explore: bool = False, web: bool = False, edits: bool = True) -> list[dict]:
@@ -728,7 +762,7 @@ TOOLS = {
     "symbol_context": symbol_context,
     "list_files": list_files, "read_file": read_file, "search_text": search_text,
     "write_file": write_file, "edit_file": edit_file, "run_command": run_command,
-    "glob": glob_files, "run_tests": run_tests, "replace_in_files": replace_in_files, "append_file": append_file, "add_to_class": add_to_class,
+    "glob": glob_files, "run_tests": run_tests, "replace_in_files": replace_in_files, "append_file": append_file, "add_to_class": add_to_class, "add_test": add_test,
 }
 
 
@@ -744,6 +778,8 @@ def preview(sb: Sandbox, name: str, args: dict) -> str:
         return preview_tests(sb)
     if name == "append_file":
         return preview_append(sb, args.get("path", ""), args.get("content", ""))
+    if name == "add_test":
+        return preview_add_test(sb, args.get("module", ""), args.get("function", ""), args.get("assertions"))
     if name == "add_to_class":
         return preview_add_to_class(sb, args.get("path", ""), args.get("class_name", ""), args.get("content", ""))
     if name == "replace_in_files":

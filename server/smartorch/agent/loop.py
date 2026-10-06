@@ -58,7 +58,8 @@ Reglas:
 - Para preguntas generales sobre el proyecto, abre con read_file el README y los archivos principales antes de responder; nunca respondas con «probablemente» sobre un archivo que no abriste.
 - Para modificar un archivo existente usa edit_file con un old_text exacto y único. write_file solo para archivos nuevos o reescrituras completas.
 - Para AGREGAR código nuevo a un archivo (una función, un test) usa append_file: no necesitas old_text.
-- Para añadir un método o un test DENTRO de una clase existente (p. ej. unittest.TestCase) usa add_to_class(path, class_name, content).
+- Para escribir un TEST de una función usa add_test(module, function, assertions): tú das las comprobaciones, p. ej. ["power(2, 3) == 8"], y él lo coloca bien. No escribas tests a mano.
+- Para añadir un método DENTRO de una clase existente usa add_to_class(path, class_name, content).
 - Para renombrar o reemplazar algo en varios archivos usa replace_in_files (una sola llamada); no edites archivo por archivo.
 {ask_rule}- Para tareas de varios pasos, anota tu plan con todo_write y márcalo al avanzar.
 - Los nombres en el código suelen estar en inglés (discount, price, user): busca también en inglés aunque el usuario hable en español.
@@ -213,7 +214,7 @@ def _forced_calls(st: "RunState", convo: list[dict], specs: list[dict], narratio
     quedo hecho y, si falta un paso, cual. Un 8B suele hacer la primera mitad de «agrega X y un test» y dar por terminado.
     """
     by_name = {s["function"]["name"]: s["function"] for s in specs}
-    doing = [n for n in ("add_to_class", "append_file", "edit_file", "write_file", "replace_in_files") if n in by_name]
+    doing = [n for n in ("add_test", "add_to_class", "append_file", "edit_file", "write_file", "replace_in_files") if n in by_name]
     if not doing:
         return []
     schema = {"type": "object", "required": ["tool", "arguments"],
@@ -363,7 +364,7 @@ def _clean_args(name: str, args: dict, specs: list[dict]) -> dict:
 
 def _describe(name: str, args: dict) -> str:
     icons = {"list_files": "📂", "glob": "📂", "read_file": "📖", "search_text": "🔎", "symbol_context": "🧩", "write_file": "📝",
-             "edit_file": "✏️", "append_file": "➕", "add_to_class": "🧱", "replace_in_files": "🔁", "run_command": "⚙️", "run_tests": "🧪", "todo_write": "🗒️", "ask_user": "❓",
+             "edit_file": "✏️", "append_file": "➕", "add_to_class": "🧱", "add_test": "🧪", "replace_in_files": "🔁", "run_command": "⚙️", "run_tests": "🧪", "todo_write": "🗒️", "ask_user": "❓",
              "explore": "🧭", "web_search": "🌐", "web_fetch": "🌐"}
     main = args.get("path") or args.get("old") or args.get("pattern") or args.get("command") or args.get("query") or args.get("url") or args.get("question") or ""
     return f"{icons.get(name, '🔧')} {name}({str(main)[:80]})"
@@ -610,7 +611,7 @@ def run(messages: list[dict], workspace: str, model: Optional[str] = None, appro
     extra_auto = ", explore" if (eff.explore and len(_project_files(st)) >= EXPLORE_MIN_FILES) else ""
     needs = "web_search, web_fetch" if web_on else ""
     if not plan:
-        needs = "write_file, edit_file, append_file, add_to_class, replace_in_files, run_command, run_tests" + (", " + needs if needs else "")
+        needs = "write_file, edit_file, append_file, add_to_class, add_test, replace_in_files, run_command, run_tests" + (", " + needs if needs else "")
     ask_rule = ("- Si falta información o hay varias opciones razonables, pregunta con ask_user en vez de adivinar.\n" if plan else
                 "- Si te falta información crítica, termina tu respuesta preguntándola; en lo demás, decide tú y actúa.\n")
     system = SYSTEM.format(
@@ -965,11 +966,11 @@ def _execute(st: RunState, specs: list[dict], name: str, args: dict, tag: Option
             return {"ok": False, "output": f"Error: {e}"}
 
     blocked = mutating and (st.approval == "readonly" or st.plan)
-    auto_ok = mutating and st.approval == "auto_edits" and name in ("write_file", "edit_file", "append_file", "add_to_class", "replace_in_files")
+    auto_ok = mutating and st.approval == "auto_edits" and name in ("write_file", "edit_file", "append_file", "add_to_class", "add_test", "replace_in_files")
     needs_approval = (mutating or network) and not auto_ok and not blocked
 
     extra = {}
-    if name in ("write_file", "edit_file", "append_file", "add_to_class") and not blocked:
+    if name in ("write_file", "edit_file", "append_file", "add_to_class", "add_test") and not blocked:
         proposed = T.proposed_content(st.sandbox, name, args)
         if proposed:
             extra["proposed"] = proposed
@@ -1007,6 +1008,9 @@ def _execute(st: RunState, specs: list[dict], name: str, args: dict, tag: Option
         output = outcome.output
         if name == "replace_in_files" and outcome.ok:
             st.edited.add("replace_in_files:" + str(args.get("old", "")))
+            st.tests_fresh = False
+        if name == "add_test" and outcome.ok:
+            st.edited.add("test:" + _norm(args.get("module", "")))
             st.tests_fresh = False
         if name in ("write_file", "edit_file", "append_file", "add_to_class") and outcome.ok:
             st.edited.add(_norm(args.get("path", "")))
