@@ -329,6 +329,12 @@ def slice_for(root: str, name: str, max_chars: int = 3500) -> str:
     return "\n".join(parts)[:max_chars + 1200]
 
 
+def names(root: str) -> set[str]:
+    """Todos los nombres de funciones, metodos y clases del proyecto (para reconocer a cuales se llama)."""
+    with _connect(str(Path(root).resolve())) as conn:
+        return {r[0] for r in conn.execute("SELECT DISTINCT name FROM symbols")}
+
+
 def find_children(root: str, qual: str, file: str) -> list[dict]:
     with _connect(str(Path(root).resolve())) as conn:
         rows = conn.execute("SELECT * FROM symbols WHERE parent=? AND file=? ORDER BY line", (qual, file)).fetchall()

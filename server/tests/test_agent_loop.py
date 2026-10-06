@@ -229,8 +229,10 @@ class AgentLoopTests(unittest.TestCase):
         events, _ = self.play([call("edit_file", path="tests/test_app.py", old_text="assert 1", new_text="assert 2"), final()],
                               answers=[True], user="los tests fallan, arréglalo")
         self.assertIn("assert 1", Path(self.root, "tests", "test_app.py").read_text(encoding="utf-8"))
-        self.assertIn("especificación", [e for e in events if e["type"] == "tool_result"][0]["output"])
-        self.assertNotIn("approval_wait", self.types(events))
+        self.assertIn("especificación", [e for e in events if e["type"] == "tool_result" and e["name"] == "edit_file"][0]["output"])
+        # no se le ofrece al usuario aprobar la edicion de un test (la unica aprobacion posible es la de ejecutar los tests)
+        asked = [e["name"] for e in events if e["type"] == "tool_call" and e["needs_approval"]]
+        self.assertNotIn("edit_file", asked)
 
     def test_writing_tests_is_allowed_when_asked(self):
         self.assertFalse(loop._protects_tests("agrega un test para hola"))

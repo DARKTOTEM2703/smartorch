@@ -365,6 +365,16 @@ function agentEvent(ev, ctx) {
     const c = cards.get(ev.id); if (!c) return;
     c.classList.remove("asks"); c.classList.add(ev.ok ? "ok" : "bad");
     c.querySelector(".tool-state").textContent = ev.ok ? "listo" : "falló";
+    if (ev.file) {
+      const chip = el("button", "file-chip");
+      chip.textContent = "📄 " + ev.file;
+      chip.title = "Abrir " + ev.file;
+      chip.addEventListener("click", () => {
+        if (NATIVE) toHost({ type: "openFile", path: ev.file });
+        else window.open("/static/../" + ev.file, "_blank");
+      });
+      c.append(chip);
+    }
     if (ev.output) {
       const d = el("details", "tool-out"); d.append(el("summary", "", "Resultado"), el("pre", "", ev.output));
       c.append(d);

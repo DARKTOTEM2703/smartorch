@@ -212,17 +212,41 @@ class AgentFeatureTests(unittest.TestCase):
             final("hecho"),                                                          # el bucle corre los tests por su cuenta: fallan
             call("edit_file", path="calc.py", old_text="a - b", new_text="a / b"),   # el modelo corrige con el error a la vista
             final("arreglado"),                                                      # el bucle vuelve a correr los tests: pasan
-        ], answers=[True, True, True, True], effort="maximo", user="arregla el bug de calc.py")
+        ], answers=[True] * 5, effort="maximo", user="arregla el bug de calc.py")
         self.assertEqual([e["content"] for e in self.of(events, "final")], ["arreglado"])
         runs = [e for e in self.of(events, "tool_result") if e["name"] == "run_tests"]
-        self.assertEqual([r["ok"] for r in runs], [False, True])
-        self.assertIn("TESTS FALLARON", runs[0]["output"])
-        self.assertIn("TESTS OK", runs[1]["output"])
+        # 1) los tests iniciales (el fallo real), 2) tras el arreglo equivocado, 3) tras el correcto
+        self.assertEqual([r["ok"] for r in runs], [False, False, True])
+        self.assertIn("TESTS FALLARON", runs[1]["output"])
+        self.assertIn("TESTS OK", runs[2]["output"])
         self.assertIn("a / b", Path(self.root, "calc.py").read_text(encoding="utf-8"))
         # el resultado de los tests le llega al modelo como una herramienta (no como un regaño de usuario)
-        tool_msgs = [m["content"] for m in fake.received[2] if m["role"] == "tool"]
+        tool_msgs = [m["content"] for m in fake.received[2] if m["role"] == "tool"]  # indice 2: tras el arreglo equivocado y sus tests
         self.assertTrue(any("TESTS FALLARON" in t and "intento 1/3" in t and "edit_file" in t for t in tool_msgs))
         self.assertEqual(len(fake.received), 4)
+
+    def test_fix_tasks_start_from_the_real_failure_and_the_implicated_code(self):
+        self._project_with_failing_tests()
+        fix = {"role": "assistant", "content": "", "tool_calls": [{"function": {"name": "edit_function", "arguments": {
+            "path": "calc.py", "name": "divide", "new_code": "def divide(a, b):\n    return a / b"}}}]}  # call() usa 'name' para la herramienta
+        events, fake = self.play([fix, final("arreglado")],
+                                 answers=[True] * 4, effort="normal", user="arregla el bug de calc.py")
+        first_run = next(e for e in events if e["type"] == "tool_call")
+        self.assertEqual(first_run["name"], "run_tests")  # lo primero que pasa es ver el fallo real, antes de que el modelo piense
+        prompt = fake.received[0][-1]["content"]
+        self.assertIn("[Los tests FALLAN. Salida real:]", prompt)
+        self.assertIn("[Código implicado: divide]", prompt)
+        self.assertIn("return a * b", prompt)
+        self.assertIn("corrígelo con edit_function", prompt)
+        self.assertIn("a / b", Path(self.root, "calc.py").read_text(encoding="utf-8"))
+
+    def test_the_failure_run_is_skipped_when_it_does_not_apply(self):
+        self._project_with_failing_tests()
+        for kwargs in ({"effort": "rapido", "user": "arregla el bug de calc.py"},            # rapido no verifica
+                       {"effort": "normal", "user": "agrega una función a calc.py"},          # no es arreglar
+                       {"effort": "normal", "user": "arregla el bug", "approval": "readonly"}):
+            events, _ = self.play([final("ok")], answers=[True] * 3, **kwargs)
+            self.assertFalse([e for e in events if e["type"] == "tool_call" and e["name"] == "run_tests"], kwargs)
 
     def test_rapid_effort_does_not_run_tests(self):
         self._project_with_failing_tests()
@@ -233,9 +257,9 @@ class AgentFeatureTests(unittest.TestCase):
     def test_normal_effort_verifies_with_tests_after_editing(self):
         self._project_with_failing_tests()
         events, _ = self.play([call("edit_file", path="calc.py", old_text="a * b", new_text="a / b"), final("hecho")],
-                              answers=[True, True], effort="normal", user="arregla el bug de calc.py")
+                              answers=[True] * 3, effort="normal", user="arregla el bug de calc.py")
         runs = [e for e in self.of(events, "tool_result") if e["name"] == "run_tests"]
-        self.assertEqual([r["ok"] for r in runs], [True])
+        self.assertEqual([r["ok"] for r in runs], [False, True])  # el fallo real al empezar y la verificacion al terminar
 
     def test_repair_attempts_are_limited_and_the_failure_is_reported_honestly(self):
         self._project_with_failing_tests()
@@ -297,7 +321,7 @@ class AgentFeatureTests(unittest.TestCase):
             final("hecho"),
             call("edit_file", path="calc.py", old_text="a - b", new_text="a / b"),
             final("arreglado"),
-        ], answers=[True] * 4, effort="maximo", user="arregla el bug de calc.py")
+        ], answers=[True] * 5, effort="maximo", user="arregla el bug de calc.py")
         self.assertTrue(self.of(events, "done")[0]["learned"])
         saved = experience.listing(self.root)
         self.assertEqual((len(saved), saved[0]["kind"], saved[0]["files"]), (1, "lesson", "calc.py"))

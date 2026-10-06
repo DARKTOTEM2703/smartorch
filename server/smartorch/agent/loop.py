@@ -30,10 +30,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Iterator, Optional
 
+from smartorch.agent import failure as F
 from smartorch.agent import tools as T
 from smartorch.agent import web as W
 from smartorch.config import MODELS, OLLAMA_URL
-from smartorch.core import analysis, datadir, effort as effort_mod, experience, gating, projectmap
+from smartorch.core import analysis, codegraph, datadir, effort as effort_mod, experience, gating, projectmap
 
 APPROVAL_TIMEOUT = int(os.environ.get("AGENT_APPROVAL_TIMEOUT", "300"))
 MODES = ("ask", "auto_edits", "readonly")
@@ -56,7 +57,7 @@ Reglas:
 - Si el usuario menciona un archivo, ábrelo con read_file (list_files es solo para carpetas).
 - Para entender o cambiar una función, método o clase usa symbol_context(nombre): trae solo su código, quién la llama y a quién llama. Es más preciso y barato que leer archivos enteros.
 - Para preguntas generales sobre el proyecto, abre con read_file el README y los archivos principales antes de responder; nunca respondas con «probablemente» sobre un archivo que no abriste.
-- Para modificar un archivo existente usa edit_file con un old_text exacto y único. write_file solo para archivos nuevos o reescrituras completas.
+- Para CORREGIR o reescribir una función o método de Python usa edit_function(path, name, new_code): das el nombre y la función completa corregida, sin copiar el texto viejo. Para otros cambios usa edit_file con un old_text exacto y único. write_file solo para archivos nuevos o reescrituras completas.
 - Para AGREGAR código nuevo a un archivo (una función, un test) usa append_file: no necesitas old_text.
 - Para escribir un TEST de una función usa add_test(module, function, assertions): tú das las comprobaciones, p. ej. ["power(2, 3) == 8"], y él lo coloca bien. No escribas tests a mano.
 - Para añadir un método DENTRO de una clase existente usa add_to_class(path, class_name, content).
@@ -214,7 +215,7 @@ def _forced_calls(st: "RunState", convo: list[dict], specs: list[dict], narratio
     quedo hecho y, si falta un paso, cual. Un 8B suele hacer la primera mitad de «agrega X y un test» y dar por terminado.
     """
     by_name = {s["function"]["name"]: s["function"] for s in specs}
-    doing = [n for n in ("add_test", "add_to_class", "append_file", "edit_file", "write_file", "replace_in_files") if n in by_name]
+    doing = [n for n in ("add_test", "edit_function", "add_to_class", "append_file", "edit_file", "write_file", "replace_in_files") if n in by_name]
     if not doing:
         return []
     schema = {"type": "object", "required": ["tool", "arguments"],
@@ -364,7 +365,7 @@ def _clean_args(name: str, args: dict, specs: list[dict]) -> dict:
 
 def _describe(name: str, args: dict) -> str:
     icons = {"list_files": "📂", "glob": "📂", "read_file": "📖", "search_text": "🔎", "symbol_context": "🧩", "write_file": "📝",
-             "edit_file": "✏️", "append_file": "➕", "add_to_class": "🧱", "add_test": "🧪", "replace_in_files": "🔁", "run_command": "⚙️", "run_tests": "🧪", "todo_write": "🗒️", "ask_user": "❓",
+             "edit_file": "✏️", "append_file": "➕", "add_to_class": "🧱", "add_test": "🧪", "edit_function": "🔧", "replace_in_files": "🔁", "run_command": "⚙️", "run_tests": "🧪", "todo_write": "🗒️", "ask_user": "❓",
              "explore": "🧭", "web_search": "🌐", "web_fetch": "🌐"}
     main = args.get("path") or args.get("old") or args.get("pattern") or args.get("command") or args.get("query") or args.get("url") or args.get("question") or ""
     return f"{icons.get(name, '🔧')} {name}({str(main)[:80]})"
@@ -559,6 +560,31 @@ def _preload(user_text: str, st: RunState) -> str:
     return "Contexto ya cargado (los archivos de abajo ya están cargados; no hace falta volver a abrirlos):\n\n" + "\n\n".join(blocks)
 
 
+def _failure_context(st: RunState, specs: list[dict], tag: Optional[str] = None):
+    """
+    Arreglar un bug empieza por ver el fallo real: el propio bucle corre los tests (con la aprobacion del usuario)
+    y le entrega al modelo el traceback y el codigo de la funcion implicada, como haria un humano.
+    """
+    if not (st.protect_tests and not st.plan and st.approval != "readonly" and st.eff.run_tests):
+        return ""
+    if "run_tests" not in {s["function"]["name"] for s in specs} or T.detect_test_command(st.root) is None:
+        return ""
+    yield {"type": "text", "content": "Ejecuto los tests para ver el fallo real antes de empezar…"}
+    result = yield from _execute(st, specs, "run_tests", {}, tag, 0)
+    st.log.append(_describe("run_tests", {}) + ("" if result["ok"] else " — falló"))
+    if result["ok"]:
+        return ""
+    block = "[Los tests FALLAN. Salida real:]\n" + F.trim_trace(result["output"])
+    try:
+        root = str(st.root)
+        codegraph.build(root)
+        for name in F.implicated_symbols(result["output"], st.root, codegraph.names(root)):
+            block += f"\n\n[Código implicado: {name}]\n" + codegraph.slice_for(root, name, 2200)
+    except Exception:  # el grafo es una ayuda: sin el, el modelo igual recibe el traceback
+        pass
+    return block + "\n\nEl fallo está en el código fuente de arriba, no en los tests: corrígelo con edit_function."
+
+
 def _auto_verify(st: RunState, specs: list[dict], convo: list[dict], tag: Optional[str]):
     """
     Esfuerzo maximo: tras editar, el propio bucle corre los tests (con aprobacion del usuario) y le
@@ -611,7 +637,7 @@ def run(messages: list[dict], workspace: str, model: Optional[str] = None, appro
     extra_auto = ", explore" if (eff.explore and len(_project_files(st)) >= EXPLORE_MIN_FILES) else ""
     needs = "web_search, web_fetch" if web_on else ""
     if not plan:
-        needs = "write_file, edit_file, append_file, add_to_class, add_test, replace_in_files, run_command, run_tests" + (", " + needs if needs else "")
+        needs = "write_file, edit_file, edit_function, append_file, add_to_class, add_test, replace_in_files, run_command, run_tests" + (", " + needs if needs else "")
     ask_rule = ("- Si falta información o hay varias opciones razonables, pregunta con ask_user en vez de adivinar.\n" if plan else
                 "- Si te falta información crítica, termina tu respuesta preguntándola; en lo demás, decide tú y actúa.\n")
     system = SYSTEM.format(
@@ -639,6 +665,9 @@ def run(messages: list[dict], workspace: str, model: Optional[str] = None, appro
     # una pregunta no recibe herramientas de edicion: un modelo chico las usa de mas y deja de responder
     specs = T.specs_for(plan=plan, explore=eff.explore and big, web=web_on, edits=is_action(user_text))
     limit = max_steps or eff.max_steps
+    focus = yield from _failure_context(st, specs)
+    if focus and convo[-1]["role"] == "user":
+        convo[-1] = {**convo[-1], "content": convo[-1]["content"] + "\n\n" + focus}
     base_convo = list(convo)
     _set_active(+1)
     try:
@@ -887,8 +916,11 @@ def _execute(st: RunState, specs: list[dict], name: str, args: dict, tag: Option
     def event(e: dict) -> dict:
         return _tag(e, tag)
 
-    def result(ok: bool, output: str) -> dict:
-        return event({"type": "tool_result", "id": call_id, "name": name, "ok": ok, "output": output})
+    def result(ok: bool, output: str, file: "Optional[str]" = None) -> dict:
+        ev = {"type": "tool_result", "id": call_id, "name": name, "ok": ok, "output": output}
+        if file:
+            ev["file"] = file
+        return event(ev)
 
     def call_event(**extra) -> dict:
         return event({"type": "tool_call", "id": call_id, "name": name, "args": args, **extra})
@@ -933,7 +965,7 @@ def _execute(st: RunState, specs: list[dict], name: str, args: dict, tag: Option
         yield result(True, summary)
         return {"ok": True, "output": summary}
 
-    if st.protect_tests and name in ("edit_file", "write_file", "append_file", "add_to_class") and _TEST_PATH.search(_norm(args.get("path", "")).lower()):
+    if st.protect_tests and name in ("edit_file", "edit_function", "write_file", "append_file", "add_to_class") and _TEST_PATH.search(_norm(args.get("path", "")).lower()):
         msg = (f"No modifiques {args.get('path')}: los tests son la especificación. El bug está en el código fuente; "
                "lee el módulo que los tests importan y corrígelo ahí.")
         yield call_event(mutating=True, needs_approval=False, preview="")
@@ -966,11 +998,11 @@ def _execute(st: RunState, specs: list[dict], name: str, args: dict, tag: Option
             return {"ok": False, "output": f"Error: {e}"}
 
     blocked = mutating and (st.approval == "readonly" or st.plan)
-    auto_ok = mutating and st.approval == "auto_edits" and name in ("write_file", "edit_file", "append_file", "add_to_class", "add_test", "replace_in_files")
+    auto_ok = mutating and st.approval == "auto_edits" and name in ("write_file", "edit_file", "edit_function", "append_file", "add_to_class", "add_test", "replace_in_files")
     needs_approval = (mutating or network) and not auto_ok and not blocked
 
     extra = {}
-    if name in ("write_file", "edit_file", "append_file", "add_to_class", "add_test") and not blocked:
+    if name in ("write_file", "edit_file", "edit_function", "append_file", "add_to_class", "add_test") and not blocked:
         proposed = T.proposed_content(st.sandbox, name, args)
         if proposed:
             extra["proposed"] = proposed
@@ -1012,20 +1044,20 @@ def _execute(st: RunState, specs: list[dict], name: str, args: dict, tag: Option
         if name == "add_test" and outcome.ok:
             st.edited.add("test:" + _norm(args.get("module", "")))
             st.tests_fresh = False
-        if name in ("write_file", "edit_file", "append_file", "add_to_class") and outcome.ok:
+        if name in ("write_file", "edit_file", "edit_function", "append_file", "add_to_class") and outcome.ok:
             st.edited.add(_norm(args.get("path", "")))
             st.tests_fresh = False
             if st.eff.syntax_check:
                 problem = T.check_syntax(st.sandbox.resolve(args.get("path", "")))
                 output += f"\n⚠ Error de sintaxis tras tu cambio: {problem}. Corrígelo." if problem else "\n✔ Sintaxis válida."
-                outcome = T.ToolOutcome(True, output)
+                outcome = T.ToolOutcome(True, output, file=outcome.file)
         elif name == "run_tests":
             st.tests_fresh = True
             st.last_tests_ok = outcome.ok
             if not outcome.ok:
                 st.last_failure = " ".join(outcome.output.split())[:300]
                 st.first_failure = st.first_failure or st.last_failure
-    yield result(outcome.ok, outcome.output)
+    yield result(outcome.ok, outcome.output, file=outcome.file)
     return {"ok": outcome.ok, "output": outcome.output}
 
 

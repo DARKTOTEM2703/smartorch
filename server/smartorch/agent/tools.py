@@ -56,6 +56,7 @@ class SandboxError(Exception):
 class ToolOutcome:
     ok: bool
     output: str
+    file: "Optional[str]" = None  # ruta relativa del archivo escrito/editado (para abrir con un click)
 
 
 def _truncate(text: str, limit: int = MAX_OUTPUT_CHARS) -> str:
@@ -101,7 +102,7 @@ def check_command(command: str) -> Optional[str]:
 
 def is_mutating(tool: str) -> bool:
     """Herramientas que modifican archivos o ejecutan codigo: piden aprobacion y no corren en solo lectura."""
-    return tool in ("write_file", "edit_file", "append_file", "add_to_class", "add_test", "replace_in_files", "run_command", "run_tests")
+    return tool in ("write_file", "edit_file", "append_file", "add_to_class", "add_test", "edit_function", "replace_in_files", "run_command", "run_tests")
 
 
 def is_network(tool: str) -> bool:
@@ -226,7 +227,7 @@ def write_file(sb: Sandbox, path: str, content: str, overwrite: bool = False) ->
     existed = p.exists()
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text(content, encoding="utf-8", newline="")
-    return ToolOutcome(True, f"{'Sobrescrito' if existed else 'Creado'} {sb.rel(p)} ({len(content)} caracteres)")
+    return ToolOutcome(True, f"{'Sobrescrito' if existed else 'Creado'} {sb.rel(p)} ({len(content)} caracteres)", file=sb.rel(p))
 
 
 _NUMBERED = re.compile(r"^\s*\d+[:|]\s?")
@@ -319,7 +320,7 @@ def preview_edit(sb: Sandbox, path: str, old_text: str, new_text: str) -> str:
 def edit_file(sb: Sandbox, path: str, old_text: str, new_text: str) -> ToolOutcome:
     p, _, updated = _edited(sb, path, old_text, new_text)
     p.write_text(updated, encoding="utf-8", newline="")
-    return ToolOutcome(True, f"Editado {sb.rel(p)}")
+    return ToolOutcome(True, f"Editado {sb.rel(p)}", file=sb.rel(p))
 
 
 MAX_REPLACE_FILES = 60
@@ -422,7 +423,7 @@ def append_file(sb: Sandbox, path: str, content: str) -> ToolOutcome:
     p, _, updated = _appended(sb, path, content)
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text(updated, encoding="utf-8", newline="")
-    return ToolOutcome(True, f"Agregado al final de {sb.rel(p)}")
+    return ToolOutcome(True, f"Agregado al final de {sb.rel(p)}", file=sb.rel(p))
 
 
 class _NoSuchClass(SandboxError):
@@ -499,7 +500,30 @@ def add_to_class(sb: Sandbox, path: str, class_name: str, content: str) -> ToolO
         out = append_file(sb, path, content)
         return ToolOutcome(out.ok, f"{out.output} (no hay una clase «{class_name}»: se agregó como función del módulo)")
     p.write_text(updated, encoding="utf-8", newline="")
-    return ToolOutcome(True, f"Agregado a la clase {class_name} en {sb.rel(p)}")
+    return ToolOutcome(True, f"Agregado a la clase {class_name} en {sb.rel(p)}", file=sb.rel(p))
+
+
+def _function_edited(sb: Sandbox, path: str, name: str, new_code: str) -> tuple[Path, str, str]:
+    from smartorch.agent import symbols_edit
+    p = sb.resolve(path)
+    sb.check_not_sensitive(p)
+    try:
+        current, updated = symbols_edit.replace_function(p, sb.rel(p), name, new_code)
+    except symbols_edit.SymbolEditError as e:
+        raise SandboxError(str(e)) from e
+    return p, current, updated
+
+
+def preview_edit_function(sb: Sandbox, path: str, name: str, new_code: str) -> str:
+    p, current, updated = _function_edited(sb, path, name, new_code)
+    return _truncate(_diff(current, updated, sb.rel(p)) or "(sin cambios)", 6000)
+
+
+def edit_function(sb: Sandbox, path: str, name: str, new_code: str) -> ToolOutcome:
+    """Sustituye una funcion o metodo Python completo, localizado por nombre (AST)."""
+    p, _, updated = _function_edited(sb, path, name, new_code)
+    p.write_text(updated, encoding="utf-8", newline="")
+    return ToolOutcome(True, f"Función {name} reemplazada en {sb.rel(p)}", file=sb.rel(p))
 
 
 def _test_added(sb: Sandbox, module: str, function: str, assertions) -> tuple[Path, str, str]:
@@ -524,7 +548,7 @@ def add_test(sb: Sandbox, module: str, function: str, assertions=None) -> ToolOu
     path, _, updated = _test_added(sb, module, function, assertions)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(updated, encoding="utf-8", newline="")
-    return ToolOutcome(True, f"Test de {function} agregado en {sb.rel(path)}")
+    return ToolOutcome(True, f"Test de {function} agregado en {sb.rel(path)}", file=sb.rel(path))
 
 
 def run_command(sb: Sandbox, command: str, timeout: int = 60) -> ToolOutcome:
@@ -646,6 +670,8 @@ def proposed_content(sb: Sandbox, name: str, args: dict) -> Optional[dict]:
             path, _, content = _edited(sb, args.get("path", ""), args.get("old_text", ""), args.get("new_text", ""))
         elif name == "append_file":
             path, _, content = _appended(sb, args.get("path", ""), args.get("content", ""))
+        elif name == "edit_function":
+            path, _, content = _function_edited(sb, args.get("path", ""), args.get("name", ""), args.get("new_code", ""))
         elif name == "add_test":
             path, _, content = _test_added(sb, args.get("module", ""), args.get("function", ""), args.get("assertions"))
         elif name == "add_to_class":
@@ -689,6 +715,12 @@ EXTRA_SPECS = {
                             {"name": {"type": "string", "description": "p. ej. 'calc_total' o 'Cart.add'"}}, ["name"]),
     "glob": _spec("glob", "Busca archivos por patron de nombre (por ejemplo '*.py' o 'src/**/*.ts').",
                   {"pattern": {"type": "string"}}, ["pattern"]),
+    "edit_function": _spec("edit_function",
+                           "Reemplaza una función o método de Python COMPLETO por su nombre: das el nombre y el código nuevo (def ...), sin copiar el texto viejo. Es la forma más fiable de corregir una función. Requiere aprobación.",
+                           {"path": {"type": "string", "description": "archivo Python que contiene la función"},
+                            "name": {"type": "string", "description": "p. ej. divide o Cart.total"},
+                            "new_code": {"type": "string", "description": "la función completa y corregida, empezando por def"}},
+                           ["path", "name", "new_code"]),
     "add_test": _spec("add_test",
                       "Agrega un TEST para una función de un módulo Python: tú solo das las comprobaciones y la herramienta lo escribe en el archivo de tests correcto, con su import y la sangría bien. Úsalo siempre que te pidan «un test para…». Requiere aprobación.",
                       {"module": {"type": "string", "description": "módulo que contiene la función, p. ej. calc.py"},
@@ -723,7 +755,7 @@ EXTRA_SPECS = {
 }
 
 READ_TOOLS = ["list_files", "glob", "read_file", "search_text", "symbol_context", "todo_write"]
-EDIT_TOOLS = ["write_file", "edit_file", "append_file", "add_to_class", "add_test", "replace_in_files", "run_command", "run_tests"]
+EDIT_TOOLS = ["write_file", "edit_file", "edit_function", "append_file", "add_to_class", "add_test", "replace_in_files", "run_command", "run_tests"]
 
 
 def specs_for(plan: bool = False, explore: bool = False, web: bool = False, edits: bool = True) -> list[dict]:
@@ -762,7 +794,7 @@ TOOLS = {
     "symbol_context": symbol_context,
     "list_files": list_files, "read_file": read_file, "search_text": search_text,
     "write_file": write_file, "edit_file": edit_file, "run_command": run_command,
-    "glob": glob_files, "run_tests": run_tests, "replace_in_files": replace_in_files, "append_file": append_file, "add_to_class": add_to_class, "add_test": add_test,
+    "glob": glob_files, "run_tests": run_tests, "replace_in_files": replace_in_files, "append_file": append_file, "add_to_class": add_to_class, "add_test": add_test, "edit_function": edit_function,
 }
 
 
@@ -778,6 +810,8 @@ def preview(sb: Sandbox, name: str, args: dict) -> str:
         return preview_tests(sb)
     if name == "append_file":
         return preview_append(sb, args.get("path", ""), args.get("content", ""))
+    if name == "edit_function":
+        return preview_edit_function(sb, args.get("path", ""), args.get("name", ""), args.get("new_code", ""))
     if name == "add_test":
         return preview_add_test(sb, args.get("module", ""), args.get("function", ""), args.get("assertions"))
     if name == "add_to_class":
