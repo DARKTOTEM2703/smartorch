@@ -618,6 +618,14 @@ def _repl(resume_id: str | None = None):
             _cmd_export()
             continue
 
+        if raw in ("/rag-index", "/rag-security", "/sec-index"):
+            _cmd_rag_index()
+            continue
+
+        if raw in ("/rag-status", "/sec-status"):
+            _cmd_rag_status()
+            continue
+
         if raw in ("/reconectar", "/reconnect"):
             if _ensure_ollama(ask=False):
                 print(_c(C.GREEN, "  Ollama conectado."))
@@ -719,6 +727,8 @@ def _print_help():
         ("/status",      "Estado del servidor y métricas"),
         ("/learn",       "Estadísticas de aprendizaje acumulado"),
         ("/export",      "Exportar dataset de fine-tuning (JSONL Alpaca)"),
+        ("/rag-index",   "Indexar RAG de seguridad (HackTricks + PayloadsAllTheThings)"),
+        ("/rag-status",  "Estado del RAG de seguridad"),
         ("/reconectar",  "Comprobar Ollama y, si está apagado, iniciarlo"),
         ("/help",        "Este mensaje"),
         ("/exit",        "Salir"),
@@ -832,6 +842,44 @@ def _cmd_export():
         print(_c(C.GRAY, "  Para fine-tuning con LoRA: usa unsloth con ese JSONL como datos de entrenamiento"))
     else:
         print(_c(C.YELLOW, "  Aun no hay suficientes ejemplos. Usa el agente y deja que aprenda."))
+    print()
+
+
+def _cmd_rag_status():
+    """Muestra el estado del RAG de seguridad."""
+    try:
+        data = _request("GET", "/smartorch/security/status", timeout=8)
+    except Exception as e:
+        print(_c(C.RED, f"  Error: {e}"))
+        return
+    indexed = data.get("indexed", False)
+    chunks  = data.get("chunks", 0)
+    d       = data.get("dir", "")
+    if indexed:
+        print(_c(C.GREEN, f"  RAG de seguridad listo: {chunks:,} chunks en {d}"))
+    else:
+        print(_c(C.YELLOW, "  RAG de seguridad no indexado."))
+        print(_c(C.GRAY,   "  Escribe /rag-index para clonar y indexar HackTricks + PayloadsAllTheThings"))
+    print()
+
+
+def _cmd_rag_index():
+    """Clona y/o actualiza el RAG de seguridad (HackTricks + PayloadsAllTheThings)."""
+    print(_c(C.YELLOW, "  Indexando RAG de seguridad... (puede tardar varios minutos la primera vez)"))
+    try:
+        data = _request("POST", "/smartorch/security/index", {}, timeout=600)
+    except Exception as e:
+        print(_c(C.RED, f"  Error: {e}"))
+        return
+    chunks  = data.get("chunks", 0)
+    files   = data.get("files", 0)
+    sources = data.get("sources", [])
+    if chunks:
+        print(_c(C.GREEN, f"  RAG indexado: {chunks:,} chunks de {files:,} archivos"))
+        print(_c(C.GRAY,  f"  Fuentes: {', '.join(sources)}"))
+        print(_c(C.GRAY,   "  Ahora el modo /pentest usa este conocimiento automaticamente"))
+    else:
+        print(_c(C.RED, "  No se pudo indexar. Revisa que git este disponible y haya conexion a internet."))
     print()
 
 

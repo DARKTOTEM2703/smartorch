@@ -530,6 +530,33 @@ async def export_dataset():
     return {"exported": rows, "path": LN._EXPORT_PATH}
 
 
+@app.get("/smartorch/security/status", dependencies=[Depends(verify_key)])
+async def security_rag_status():
+    """Estado del RAG de seguridad (HackTricks + PayloadsAllTheThings)."""
+    from smartorch.rag import security as S
+    return {
+        "indexed": not S.needs_index(),
+        "chunks":  S.chunk_count(),
+        "dir":     str(S.RAG_SECURITY_DIR),
+    }
+
+
+@app.post("/smartorch/security/index", dependencies=[Depends(verify_key)])
+async def security_rag_index(sources: Optional[list[str]] = None, force: bool = False):
+    """Clona y/o actualiza el RAG de seguridad. Puede tardar varios minutos."""
+    from smartorch.rag import security as S
+    result = await asyncio.to_thread(S.index, sources, force)
+    return result
+
+
+@app.post("/smartorch/security/search", dependencies=[Depends(verify_key)])
+async def security_rag_search(query: str, n: int = 5):
+    """Busca en el RAG de seguridad."""
+    from smartorch.rag import security as S
+    results = await asyncio.to_thread(S.search, query, n)
+    return {"results": results, "total": len(results)}
+
+
 class AgentRequest(BaseModel):
     messages: list[Message]
     workspace: Optional[str] = None

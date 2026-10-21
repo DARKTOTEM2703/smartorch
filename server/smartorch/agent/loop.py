@@ -37,6 +37,7 @@ from smartorch.config import MODELS, OLLAMA_URL
 from smartorch.core import analysis, codegraph, datadir, effort as effort_mod, experience, gating, projectmap
 from smartorch.core import critique as CR
 from smartorch.core import learning as LN
+from smartorch.rag import security as SEC_RAG
 
 APPROVAL_TIMEOUT = int(os.environ.get("AGENT_APPROVAL_TIMEOUT", "300"))
 MODES = ("ask", "auto_edits", "readonly")
@@ -720,6 +721,12 @@ def run(messages: list[dict], workspace: str, model: Optional[str] = None, appro
         fewshot = LN.format_fewshot(fewshot_examples)
         if fewshot:
             preload = (preload + "\n\n" if preload else "") + fewshot
+    # RAG de seguridad — solo en modo pentest y si hay datos indexados
+    if pentest and not SEC_RAG.needs_index():
+        sec_results = _safe(SEC_RAG.search, user_text, 5) or []
+        sec_ctx = SEC_RAG.format_context(sec_results)
+        if sec_ctx:
+            preload = (preload + "\n\n" if preload else "") + sec_ctx
     if preload and convo[-1]["role"] == "user":
         convo[-1] = {**convo[-1], "content": convo[-1]["content"] + "\n\n" + preload}
 
