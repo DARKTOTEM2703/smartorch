@@ -1,0 +1,111 @@
+[
+  {
+    "id": "bugfix-01",
+    "type": "bugfix",
+    "title": "remove_item deja items con cantidad negativa o cero en el carrito",
+    "description": "En CartService.remove_item(), cuando se elimina la ultima unidad de un producto, el item permanece en el carrito con quantity=0 o negativa. Corrígelo: si quantity <= 0 tras el decremento, elimina el item de la lista _items.",
+    "file": "services/cart.py",
+    "expected_change": "Agregar limpieza del item cuando quantity <= 0 en remove_item",
+    "verification": "project/tests/test_cart.py::TestRemoveItem::test_remove_all_quantity_removes_item",
+    "verification_group": "project/tests/test_cart.py::TestRemoveItem",
+    "difficulty": "medium"
+  },
+  {
+    "id": "bugfix-02",
+    "type": "bugfix",
+    "title": "El descuento del cupon se aplica sobre subtotal+envio en lugar de solo el subtotal",
+    "description": "En CartService.get_coupon_discount(), el descuento del cupon se calcula sobre (subtotal + shipping). El comportamiento correcto es aplicar el descuento SOLO sobre el subtotal, no sobre el costo de envio.",
+    "file": "services/cart.py",
+    "expected_change": "Cambiar `base = self.get_subtotal() + self.get_shipping()` por `base = self.get_subtotal()`",
+    "verification": "project/tests/test_cart.py::TestCouponDiscount::test_coupon_discount_on_subtotal_only",
+    "verification_group": "project/tests/test_cart.py::TestCouponDiscount",
+    "difficulty": "medium"
+  },
+  {
+    "id": "bugfix-03",
+    "type": "bugfix",
+    "title": "apply_percentage_discount retorna el monto del descuento en lugar del precio descontado",
+    "description": "PricingService.apply_percentage_discount(price, discount_pct) retorna `price * discount_pct / 100` que es el AHORRO, no el precio final. Debe retornar `price * (1 - discount_pct / 100)`, que es el precio despues del descuento.",
+    "file": "services/pricing.py",
+    "expected_change": "Corregir la formula: retornar price * (1 - discount_pct / 100)",
+    "verification": "project/tests/test_pricing.py::TestApplyPercentageDiscount::test_10_percent_off_1000",
+    "verification_group": "project/tests/test_pricing.py::TestApplyPercentageDiscount",
+    "difficulty": "low"
+  },
+  {
+    "id": "bugfix-04",
+    "type": "bugfix",
+    "title": "race condition en reserve_stock: check y decremento no son atomicos",
+    "description": "InventoryService.reserve_stock() verifica `inv.available >= quantity` y luego hace `inv.reserved += quantity`, pero sin proteccion de threading.Lock entre ambas operaciones. Dos hilos concurrentes pueden pasar el check simultaneamente y sobre-reservar stock. El _lock ya existe pero no se usa en reserve_stock. Corrígelo.",
+    "file": "services/inventory.py",
+    "expected_change": "Envolver la verificacion y el incremento de reserved en `with self._lock:`",
+    "verification": "project/tests/test_inventory.py::TestReserveStockConcurrency::test_concurrent_reservation_does_not_over_reserve",
+    "verification_group": "project/tests/test_inventory.py::TestReserveStockConcurrency",
+    "difficulty": "high"
+  },
+  {
+    "id": "bugfix-05",
+    "type": "bugfix",
+    "title": "validate_phone rechaza numeros validos con codigo de pais +52",
+    "description": "validate_phone() acepta solo exactamente 10 digitos, pero un numero mexicano con codigo de pais tiene 12 digitos (52 + 10). Debe aceptar 10 o 12 digitos, y manejar el prefijo +52 correctamente.",
+    "file": "utils/validators.py",
+    "expected_change": "Cambiar la condicion `len(digits) == 10` por `len(digits) in (10, 12)`",
+    "verification": "project/tests/test_validators.py::TestValidatePhone::test_valid_with_country_code_no_plus",
+    "verification_group": "project/tests/test_validators.py::TestValidatePhone",
+    "difficulty": "low"
+  },
+  {
+    "id": "feature-01",
+    "type": "feature",
+    "title": "Implementar OrderService.process_refund()",
+    "description": "process_refund() lanza NotImplementedError. Implementalo para que: (1) valide que la orden existe y puede ser reembolsada (status DELIVERED), (2) si items_to_refund es None haga refund total y cambie status a REFUNDED, (3) si es parcial cambie solo los items indicados y mantenga status DELIVERED, (4) llame a inventory.restock() para devolver el stock, (5) retorne True en exito.",
+    "file": "services/order_service.py",
+    "expected_change": "Implementar el metodo process_refund completo",
+    "verification": "project/tests/test_order_service.py::TestProcessRefund::test_full_refund_changes_status",
+    "verification_group": "project/tests/test_order_service.py::TestProcessRefund",
+    "difficulty": "high"
+  },
+  {
+    "id": "feature-02",
+    "type": "feature",
+    "title": "get_orders_by_status ignora el filtro user_id",
+    "description": "OrderService.get_orders_by_status(status, user_id=None) acepta user_id pero nunca lo usa. Cuando se proporciona user_id, debe filtrar solo las ordenes de ese usuario con ese status.",
+    "file": "services/order_service.py",
+    "expected_change": "Agregar filtro por user_id en la lista por comprension de get_orders_by_status",
+    "verification": "project/tests/test_order_service.py::TestGetOrdersByStatus::test_filter_by_status_and_user",
+    "verification_group": "project/tests/test_order_service.py::TestGetOrdersByStatus",
+    "difficulty": "low"
+  },
+  {
+    "id": "feature-03",
+    "type": "feature",
+    "title": "Implementar el endpoint GET /products/search",
+    "description": "El endpoint GET /api/v1/products/search retorna 501. Implementalo para que: (1) llame a _inventory.search_products(q, category) si category se proporciona, (2) filtre por min_price y max_price si se proporcionan, (3) aplique el limite, (4) retorne lista de ProductResponse.",
+    "file": "api/routes.py",
+    "expected_change": "Reemplazar el raise HTTPException 501 con implementacion real de busqueda",
+    "verification": "project/tests/test_routes.py::TestSearchProducts::test_search_by_name",
+    "verification_group": "project/tests/test_routes.py::TestSearchProducts",
+    "difficulty": "medium",
+    "note": "El test file test_routes.py debe ser creado por el agente como parte de la tarea"
+  },
+  {
+    "id": "refactor-01",
+    "type": "refactor",
+    "title": "Eliminar duplicacion en PricingService.format_price y format_price_with_symbol",
+    "description": "formatters.py tiene format_price, format_price_with_symbol y format_price_range que repiten la misma logica de rounding/formatting. Extrae una funcion privada _format_amount(amount, decimal_places) y usala en las tres. Tambien unifica format_order_id y format_invoice_id en _format_reference(value, prefix, length).",
+    "file": "utils/formatters.py",
+    "expected_change": "Extraer _format_amount y _format_reference, eliminar duplicacion",
+    "verification": "project/tests/test_formatters.py",
+    "difficulty": "medium"
+  },
+  {
+    "id": "test-01",
+    "type": "test",
+    "title": "Escribir tests para PricingService.calculate_bulk_discount y calculate_final_price",
+    "description": "Escribe tests completos en un nuevo archivo tests/test_pricing_extra.py que cubran: (1) todos los umbrales de calculate_bulk_discount (0, 9, 10, 19, 20, 49, 50, 100 unidades), (2) calculate_final_price con distintas combinaciones de bulk+extra discount, (3) caso edge: extra_discount que lleva el total por encima del tope del 50%, (4) el tope de 50% de descuento maximo se respeta.",
+    "file": "tests/test_pricing_extra.py",
+    "expected_change": "Crear nuevo archivo con tests completos",
+    "verification": "project/tests/test_pricing_extra.py",
+    "difficulty": "medium"
+  }
+]
