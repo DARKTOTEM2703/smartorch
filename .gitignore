@@ -3,15 +3,32 @@ out/
 *.vsix
 __pycache__/
 *.pyc
+*.pyo
 *.egg-info/
+dist/
+build/
 .env
+.env.*
 .venv/
+venv/
+
+# datos locales — no van al repo
 index.json
 chroma_db/
 .smartorch/
 .git_old/
 .smartorch_db/
+rag-data/
+smartorch-server.log
 
-# resultados locales del banco de pruebas
+# benchmark / evals
 server/evals/results/
+server/tests/benchmark/results/
+
+# extension build
 server/smartorch/ui/static/_*
+
+# npm / pnpm sueltos en la raíz
+package.json
+package-lock.json
+pnpm-lock.yaml
