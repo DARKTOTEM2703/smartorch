@@ -89,3 +89,27 @@ def current() -> Effort:
 
 def catalog() -> list[dict]:
     return [{"id": e.name, "label": e.label, "description": e.description} for e in EFFORTS.values()]
+
+
+def effective_num_predict(effort: Effort, prompt_chars: int) -> int:
+    """
+    Token-budget-aware num_predict.
+
+    Si el prompt ocupa más del 75% del num_ctx en chars, recortar num_predict
+    proporcionalmente para evitar generación truncada — problema frecuente
+    con 8GB VRAM y modelos 14b con contextos largos.
+
+    Regla: cada token ≈ 4 chars (estimación conservadora para código).
+    """
+    chars_per_token = 4
+    ctx_budget_chars = effort.num_ctx * chars_per_token
+    prompt_ratio = prompt_chars / max(ctx_budget_chars, 1)
+
+    if prompt_ratio <= 0.75:
+        return effort.num_predict
+
+    # El prompt llena mucho del contexto — ajustar salida
+    available_tokens = effort.num_ctx - (prompt_chars // chars_per_token)
+    # Dejar al menos 128 tokens de salida, pero no más que num_predict
+    safe = max(128, min(effort.num_predict, available_tokens - 32))
+    return int(safe)

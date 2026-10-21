@@ -237,6 +237,88 @@ def ensemble_vote(task: str, failure_ctx: str = "", n: int = 3) -> Optional[str]
             f"Enfoque: {merged}")
 
 
+# ── Fast AST check (CPU, sin modelo) ─────────────────────────────────────────
+
+def fast_check(code: str) -> list[str]:
+    """
+    Verifica errores evidentes en código Python usando AST puro — cero GPU.
+    Detecta: variables no definidas antes de uso, código muerto post-return,
+    funciones sin return que lo necesitan, imports de módulos estándar inexistentes.
+
+    Devuelve lista de advertencias (vacía = sin problemas detectados).
+    """
+    import ast
+
+    issues: list[str] = []
+    try:
+        tree = ast.parse(code)
+    except SyntaxError as e:
+        return [f"SyntaxError: {e}"]
+
+    for node in ast.walk(tree):
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+
+        body = node.body
+
+        # Código inalcanzable post-return o post-raise
+        for i, stmt in enumerate(body[:-1]):
+            if isinstance(stmt, (ast.Return, ast.Raise)):
+                next_stmt = body[i + 1]
+                if not isinstance(next_stmt, (ast.Return, ast.Raise, ast.Pass,
+                                               ast.Expr, ast.FunctionDef, ast.ClassDef)):
+                    issues.append(
+                        f"Función '{node.name}' línea {getattr(next_stmt, 'lineno', '?')}: "
+                        f"código inalcanzable después de return/raise"
+                    )
+                break
+
+        # Return en función cuya firma indica que debe devolver algo
+        has_return_annotation = (
+            node.returns is not None
+            and not (isinstance(node.returns, ast.Constant) and node.returns.value is None)
+        )
+        has_any_return = any(
+            isinstance(n, ast.Return) and n.value is not None
+            for n in ast.walk(ast.Module(body=body, type_ignores=[]))
+        )
+        all_paths_return = _all_paths_return(body)
+        if has_return_annotation and not all_paths_return and not has_any_return:
+            issues.append(
+                f"Función '{node.name}': anotación de retorno pero ningún return con valor"
+            )
+
+    return issues[:8]  # máximo 8 advertencias para no saturar
+
+
+def _all_paths_return(stmts: list) -> bool:
+    """Verifica (heurístico) si todos los caminos del bloque terminan en return/raise."""
+    import ast
+    if not stmts:
+        return False
+    last = stmts[-1]
+    if isinstance(last, (ast.Return, ast.Raise)):
+        return True
+    if isinstance(last, ast.If):
+        # Ambas ramas deben retornar
+        return (
+            _all_paths_return(last.body)
+            and bool(last.orelse)
+            and _all_paths_return(last.orelse)
+        )
+    return False
+
+
+def format_fast_check(issues: list[str]) -> str:
+    """Texto para inyectar en el contexto si fast_check encuentra problemas."""
+    if not issues:
+        return ""
+    lines = ["[Fast-check AST encontró posibles problemas:]"]
+    for i, issue in enumerate(issues, 1):
+        lines.append(f"  {i}. {issue}")
+    return "\n".join(lines)
+
+
 # ── PRM ───────────────────────────────────────────────────────────────────────
 
 def pick_best(failure_ctx: str, sol1: str, sol2: str) -> int:

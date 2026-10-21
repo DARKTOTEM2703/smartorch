@@ -1,0 +1,82 @@
+"""Estado compartido del agente y sistema de aprobaciones."""
+import os
+import threading
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Optional
+
+from smartorch.agent import tools as T
+from smartorch.core import effort as effort_mod
+
+APPROVAL_TIMEOUT = int(os.environ.get("AGENT_APPROVAL_TIMEOUT", "300"))
+MODES = ("ask", "auto_edits", "readonly")
+MAX_NUDGES = 2
+MEMORY_FILES = ("SMARTORCH.md", "AGENTS.md", "CLAUDE.md")
+MEMORY_CHARS = 2500
+EXPLORE_MIN_FILES = 30
+MAX_REPEATS = 2
+MAX_CALLS_PER_STEP = 4
+FORCE_AFTER = {"rapido": 0, "normal": 1, "maximo": 1}
+SNAPSHOT_MAX_BYTES = 200_000
+
+
+class Approvals:
+    """Respuestas pendientes del usuario (aprobaciones y preguntas), por id de llamada."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._pending: dict[str, dict] = {}
+
+    def create(self, call_id: str) -> None:
+        with self._lock:
+            self._pending[call_id] = {"event": threading.Event(), "value": None}
+
+    def decide(self, call_id: str, value) -> bool:
+        with self._lock:
+            entry = self._pending.get(call_id)
+            if not entry:
+                return False
+            entry["value"] = value
+            entry["event"].set()
+            return True
+
+    def wait(self, call_id: str, timeout: float):
+        with self._lock:
+            entry = self._pending.get(call_id)
+        if not entry:
+            return None
+        answered = entry["event"].wait(timeout)
+        with self._lock:
+            self._pending.pop(call_id, None)
+        return entry["value"] if answered else None
+
+
+registry = Approvals()
+
+
+@dataclass
+class RunState:
+    root: Path
+    sandbox: "T.Sandbox"
+    eff: "effort_mod.Effort"
+    approval: str
+    plan: bool
+    web: bool
+    model: str
+    todos: list = field(default_factory=list)
+    read_paths: set = field(default_factory=set)
+    edited: set = field(default_factory=set)
+    protect_tests: bool = False
+    tests_fresh: bool = False
+    first_failure: str = ""
+    last_failure: str = ""
+    snapshot: dict = field(default_factory=dict)
+    snapshot_paths: Optional[set] = None
+    rolled_back: int = 0
+    errored: bool = False
+    preloaded: set = field(default_factory=set)
+    last_tests_ok: Optional[bool] = None
+    repairs: int = 0
+    listing: dict = field(default_factory=dict)
+    log: list = field(default_factory=list)
+    task_type: str = "general"

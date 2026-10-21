@@ -1,0 +1,298 @@
+"""Ejecución de herramientas del agente."""
+import re
+import uuid
+from pathlib import Path
+from typing import Optional
+
+from smartorch.agent import tools as T
+from smartorch.agent import web as W
+from smartorch.agent import failure as F
+from smartorch.agent.state import RunState, registry, APPROVAL_TIMEOUT
+from smartorch.agent.agent_context import _norm, _mentioned_files, _plain, _TEST_PATH
+from smartorch.agent.snapshot import _take_snapshot
+from smartorch.core import learning as LN
+
+MAX_PREVIEW_FILE = 8000
+
+
+def _preflight_symbol(st: RunState, tool_name: str, args: dict) -> Optional[str]:
+    """Anti-alucinación: verifica que el símbolo existe antes de ejecutar la herramienta."""
+    import difflib as _dl
+    path = args.get("path", "")
+    if not path:
+        return None
+    try:
+        p = st.sandbox.resolve(path)
+        if not p.is_file():
+            return (f"El archivo '{path}' no existe. "
+                    "Usa glob o read_file para encontrar la ruta exacta antes de editar.")
+        text = p.read_text(encoding="utf-8", errors="replace")
+    except Exception:
+        return None
+    if tool_name == "edit_function":
+        target = args.get("name", "")
+        if not target:
+            return None
+        found = re.findall(r"(?:^|\n)\s*(?:async\s+)?def\s+(\w+)", text)
+        if target in found:
+            return None
+        close = _dl.get_close_matches(target, found, n=3, cutoff=0.6)
+        hint = (f" Funciones similares: {', '.join(close)}." if close
+                else (f" Funciones disponibles: {', '.join(found[:8])}." if found
+                      else " No hay funciones definidas en este archivo."))
+        return (f"La función '{target}' no existe en '{path}'.{hint} "
+                "Corrige el nombre exacto y vuelve a llamar a edit_function.")
+    if tool_name == "add_to_class":
+        target = args.get("class_name", "")
+        if not target:
+            return None
+        found = re.findall(r"(?:^|\n)\s*class\s+(\w+)", text)
+        if target in found:
+            return None
+        close = _dl.get_close_matches(target, found, n=3, cutoff=0.6)
+        hint = (f" Clases similares: {', '.join(close)}." if close
+                else (f" Clases disponibles: {', '.join(found[:8])}." if found
+                      else " No hay clases definidas en este archivo."))
+        return (f"La clase '{target}' no existe en '{path}'.{hint} "
+                "Corrige el nombre exacto y vuelve a llamar a add_to_class.")
+    return None
+
+
+def _read_before_edit(st: RunState, path: str) -> Optional[str]:
+    """Si el modelo va a editar un archivo que no ha visto, se lo mostramos."""
+    key = _norm(path)
+    if key in st.read_paths:
+        return None
+    try:
+        p = st.sandbox.resolve(path)
+        st.sandbox.check_not_sensitive(p)
+        if not p.is_file():
+            return None
+        text = p.read_text(encoding="utf-8", errors="replace")
+    except (T.SandboxError, OSError):
+        return None
+    st.read_paths.add(key)
+    if len(text) > MAX_PREVIEW_FILE:
+        return (f"Antes de editar {path} debes ver la parte que vas a cambiar: es un archivo grande ({len(text)} caracteres). "
+                "Usa read_file con start_line/end_line o search_text y vuelve a llamar a edit_file con el texto exacto.")
+    numbered = "\n".join(f"{n}: {line}" for n, line in enumerate(text.splitlines(), start=1))
+    return (f"Antes de editar {path} necesitas ver su contenido real. Aquí está; copia el texto exacto (sin los números de línea) "
+            f"y vuelve a llamar a edit_file:\n{numbered}")
+
+
+def _act_nudge(user_text: str, st: RunState) -> str:
+    """Empujón concreto: nombra el archivo y la herramienta exacta."""
+    files = _mentioned_files(user_text, st)
+    target = files[0] if files else "el archivo correspondiente"
+    adds = bool(re.search(r"agreg|anad|crea|add|implement|escrib", _plain(user_text).lower()))
+    how = (f"Llama AHORA a append_file(path=\"{target}\", content=<el código nuevo>) para agregar código nuevo; "
+           "usa edit_file solo para cambiar código que ya existe." if adds else
+           f"Llama AHORA a edit_file(path, old_text, new_text) con el texto exacto que viste en {target}; "
+           "para renombrar en varios archivos usa replace_in_files.")
+    return "No describas lo que vas a hacer ni pidas confirmación: ejecútalo con una herramienta. " + how
+
+
+def _usage(name: str, specs: list[dict]) -> str:
+    spec = next((s["function"] for s in specs if s["function"]["name"] == name), None)
+    if not spec:
+        return ""
+    params = spec["parameters"]
+    required = set(params.get("required", []))
+    parts = [k if k in required else f"{k}?" for k in params["properties"]]
+    return f"Uso: {name}({', '.join(parts)})"
+
+
+def _run_web(name: str, args: dict) -> "T.ToolOutcome":
+    if not W.enabled():
+        return T.ToolOutcome(False, "La búsqueda web está desactivada en este servidor (SMARTORCH_WEB=0).")
+    if name == "web_search":
+        results = W.search(str(args.get("query", "")))
+        return T.ToolOutcome(True, W.format_results(results))
+    page = W.fetch(str(args.get("url", "")))
+    head = f"{page['title']}\n" if page["title"] else ""
+    return T.ToolOutcome(True, W.wrap_untrusted(head + page["text"], page["url"]))
+
+
+def _execute(st: RunState, specs: list[dict], name: str, args: dict, tag, depth: int):
+    """Ejecuta una herramienta (pidiendo aprobación si hace falta). Emite eventos y devuelve {ok, output}."""
+    call_id = uuid.uuid4().hex[:10]
+    offered = {s["function"]["name"] for s in specs}
+
+    def event(e: dict) -> dict:
+        if tag:
+            e["agent"] = tag
+        return e
+
+    def result(ok: bool, output: str, file=None) -> dict:
+        ev = {"type": "tool_result", "id": call_id, "name": name, "ok": ok, "output": output}
+        if file:
+            ev["file"] = file
+        return event(ev)
+
+    def call_event(**extra) -> dict:
+        return event({"type": "tool_call", "id": call_id, "name": name, "args": args, **extra})
+
+    if name not in offered:
+        if name in T.EDIT_TOOLS:
+            msg = ("Esta herramienta no está disponible porque el usuario hizo una pregunta, no pidió modificar archivos. "
+                   "Responde directamente con texto, sin usar herramientas de edición.")
+        else:
+            valid = ", ".join(sorted(offered))
+            msg = f"herramienta no disponible: {name}. Disponibles: {valid}."
+        yield result(False, msg)
+        return {"ok": False, "output": msg}
+
+    if name == "todo_write":
+        todos = [{"text": str(t.get("text", ""))[:200], "done": bool(t.get("done"))}
+                 for t in (args.get("todos") or []) if isinstance(t, dict) and t.get("text")][:30]
+        st.todos = todos
+        yield call_event(mutating=False, needs_approval=False, preview="")
+        yield event({"type": "todo", "todos": todos})
+        done = sum(1 for t in todos if t["done"])
+        yield result(True, f"Lista actualizada: {len(todos)} tareas, {done} hechas.")
+        return {"ok": True, "output": f"Lista actualizada: {len(todos)} tareas, {done} hechas."}
+
+    if name == "ask_user":
+        question = str(args.get("question", "")).strip()
+        options = [str(o)[:120] for o in (args.get("options") or []) if o][:6]
+        if not question:
+            yield result(False, "falta la pregunta")
+            return {"ok": False, "output": "Error: ask_user necesita una pregunta."}
+        yield call_event(mutating=False, needs_approval=False, preview="")
+        registry.create(call_id)
+        yield event({"type": "ask", "id": call_id, "question": question, "options": options, "timeout": APPROVAL_TIMEOUT})
+        answer = registry.wait(call_id, APPROVAL_TIMEOUT)
+        text = f"El usuario respondió: {answer}" if isinstance(answer, str) and answer.strip() else "El usuario no respondió; continúa con tu mejor criterio y dilo."
+        yield result(isinstance(answer, str) and bool(answer.strip()), text)
+        return {"ok": True, "output": text}
+
+    if name == "explore":
+        question = str(args.get("question", "")).strip()
+        if depth > 0 or not question:
+            yield result(False, "explore no está disponible aquí")
+            return {"ok": False, "output": "Error: no se puede explorar desde un explorador, o falta la pregunta."}
+        yield call_event(mutating=False, needs_approval=False, preview="")
+        from smartorch.agent.loop import _explorer  # lazy: avoids circular import at module level
+        summary = yield from _explorer(st, question)
+        yield result(True, summary)
+        return {"ok": True, "output": summary}
+
+    if name.startswith("mcp__"):
+        yield call_event(mutating=False, needs_approval=False, preview=f"Herramienta MCP: {name}")
+        from smartorch.agent.mcp_client import MCPManager
+        mgr = MCPManager.for_root(str(st.sandbox.root))
+        try:
+            mcp_res = mgr.execute_tool(name, args)
+            yield result(True, mcp_res)
+            return {"ok": True, "output": mcp_res}
+        except Exception as e:
+            err_msg = f"Error en herramienta MCP {name}: {e}"
+            yield result(False, err_msg)
+            return {"ok": False, "output": err_msg}
+
+    if st.protect_tests and name in ("edit_file", "multi_replace", "edit_function", "write_file", "append_file", "add_to_class") and _TEST_PATH.search(_norm(args.get("path", "")).lower()):
+        msg = (f"No modifiques {args.get('path')}: los tests son la especificación. El bug está en el código fuente; "
+               "lee el módulo que los tests importan y corrígelo ahí.")
+        yield call_event(mutating=True, needs_approval=False, preview="")
+        yield result(False, msg)
+        return {"ok": False, "output": msg}
+
+    if name in ("edit_function", "add_to_class") and args.get("path"):
+        preflight_err = _preflight_symbol(st, name, args)
+        if preflight_err:
+            yield call_event(mutating=True, needs_approval=False, preview="")
+            yield result(False, preflight_err)
+            return {"ok": False, "output": preflight_err}
+
+    if name in ("edit_file", "multi_replace") and args.get("path"):
+        shown = _read_before_edit(st, args["path"])
+        if shown:
+            yield call_event(mutating=True, needs_approval=False, preview="")
+            yield result(False, shown)
+            return {"ok": False, "output": shown}
+
+    network = T.is_network(name)
+    mutating = T.is_mutating(name)
+    preview = ""
+    if network:
+        preview = f'Buscar en internet: "{args.get("query", "")}"' if name == "web_search" else f'Leer la página: {args.get("url", "")}'
+    elif mutating:
+        try:
+            preview = T.preview(st.sandbox, name, args)
+            reason = T.check_command(args.get("command", "")) if name == "run_command" else None
+            if reason:
+                raise T.SandboxError(reason)
+        except T.SandboxError as e:
+            yield call_event(mutating=True, needs_approval=False, preview="")
+            yield result(False, str(e))
+            return {"ok": False, "output": f"Error: {e}"}
+
+    blocked = mutating and (st.approval == "readonly" or st.plan)
+    auto_ok = mutating and st.approval == "auto_edits" and name in ("write_file", "edit_file", "multi_replace", "edit_function", "append_file", "add_to_class", "add_test", "replace_in_files")
+    needs_approval = (mutating or network) and not auto_ok and not blocked
+
+    extra = {}
+    if name in ("write_file", "edit_file", "multi_replace", "edit_function", "append_file", "add_to_class", "add_test") and not blocked:
+        proposed = T.proposed_content(st.sandbox, name, args)
+        if proposed:
+            extra["proposed"] = proposed
+    yield call_event(mutating=mutating, network=network, needs_approval=needs_approval, preview=preview, **extra)
+
+    if blocked:
+        msg = "Denegado: estás en modo plan, solo puedes investigar." if st.plan else "Denegado: el agente está en modo solo lectura."
+        yield result(False, msg)
+        return {"ok": False, "output": msg}
+
+    if needs_approval:
+        registry.create(call_id)
+        yield event({"type": "approval_wait", "id": call_id, "timeout": APPROVAL_TIMEOUT})
+        decision = registry.wait(call_id, APPROVAL_TIMEOUT)
+        if decision is not True:
+            msg = "El usuario rechazó la acción." if decision is False else "Sin respuesta del usuario a tiempo: acción cancelada."
+            yield result(False, msg)
+            return {"ok": False, "output": msg}
+
+    if mutating and name != "run_tests" and st.snapshot_paths is None:
+        _take_snapshot(st)
+    try:
+        if network:
+            outcome = _run_web(name, args)
+        else:
+            fn = T.TOOLS[name]
+            outcome = fn(st.sandbox, **args)
+    except TypeError:
+        outcome = T.ToolOutcome(False, f"Error: argumentos inválidos para {name}. {_usage(name, specs)}")
+    except (T.SandboxError, W.WebError, ValueError, OSError) as e:
+        outcome = T.ToolOutcome(False, f"Error: {e}")
+
+    if mutating:
+        from smartorch.agent.loop import _audit
+        _audit(st.root, name, args, outcome.ok)
+        output = outcome.output
+        if name == "replace_in_files" and outcome.ok:
+            st.edited.add("replace_in_files:" + str(args.get("old", "")))
+            st.tests_fresh = False
+        if name == "add_test" and outcome.ok:
+            st.edited.add("test:" + _norm(args.get("module", "")))
+            st.tests_fresh = False
+        if name in ("write_file", "edit_file", "edit_function", "append_file", "add_to_class") and outcome.ok:
+            st.edited.add(_norm(args.get("path", "")))
+            st.tests_fresh = False
+            if st.eff.syntax_check:
+                problem = T.check_syntax(st.sandbox.resolve(args.get("path", "")))
+                output += f"\n⚠ Error de sintaxis tras tu cambio: {problem}. Corrígelo." if problem else "\n✔ Sintaxis válida."
+                outcome = T.ToolOutcome(True, output, file=outcome.file)
+        elif name == "run_tests":
+            st.tests_fresh = True
+            st.last_tests_ok = outcome.ok
+            if not outcome.ok:
+                st.last_failure = " ".join(outcome.output.split())[:300]
+                st.first_failure = st.first_failure or st.last_failure
+                try:
+                    m2 = re.search(r"(\w*Error|\w*Exception|AssertionError)", outcome.output)
+                    if m2:
+                        LN.record_error_pattern(m2.group(), st.task_type, "pendiente")
+                except Exception:
+                    pass
+    yield result(outcome.ok, outcome.output, file=outcome.file)
+    return {"ok": outcome.ok, "output": outcome.output}
