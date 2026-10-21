@@ -191,6 +191,9 @@ def _stream_request(path: str, body: dict, on_token, on_done, on_status=None, ti
                                 # Pipeline status event
                                 elif obj.get("type") == "status" and on_status:
                                     on_status(obj.get("step", ""))
+                                # Step event (with context usage)
+                                elif obj.get("type") == "step" and on_status:
+                                    on_status("step", obj.get("context_chars", 0), obj.get("context_budget", 0))
                                 # Token stats event
                                 elif obj.get("type") == "token_stats":
                                     stats = obj
@@ -345,7 +348,21 @@ def _send_chat(
         "verify":    _c(C.YELLOW,  "[verificando]"),
     }
 
-    def on_status(step: str):
+    def _ctx_bar(used: int, budget: int) -> str:
+        if not budget:
+            return ""
+        pct = min(used / budget, 1.0)
+        filled = int(pct * 20)
+        bar = "█" * filled + "░" * (20 - filled)
+        color = C.RED if pct > 0.85 else (C.YELLOW if pct > 0.6 else C.GREEN)
+        return _c(color, f" [{bar}] {int(pct*100)}%")
+
+    def on_status(step: str, ctx_used: int = 0, ctx_budget: int = 0):
+        if step == "step":
+            bar = _ctx_bar(ctx_used, ctx_budget)
+            if bar:
+                print(f"\r  ctx{bar}          ", end="", flush=True)
+            return
         label = _STEP_LABELS.get(step, f"[{step}]")
         print(f"\r  {label}          ", end="", flush=True)
         _pipeline_step[0] = step
@@ -700,6 +717,8 @@ def _print_help():
         ("/plan <t>",    "Investigar y proponer un plan, sin modificar nada"),
         ("/effort <n>",  "Esfuerzo: rapido, normal o maximo"),
         ("/status",      "Estado del servidor y métricas"),
+        ("/learn",       "Estadísticas de aprendizaje acumulado"),
+        ("/export",      "Exportar dataset de fine-tuning (JSONL Alpaca)"),
         ("/reconectar",  "Comprobar Ollama y, si está apagado, iniciarlo"),
         ("/help",        "Este mensaje"),
         ("/exit",        "Salir"),

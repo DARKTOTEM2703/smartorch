@@ -747,6 +747,9 @@ def run(messages: list[dict], workspace: str, model: Optional[str] = None, appro
             convo.append({"role": "user", "content": f"Ya está lo anterior. Ahora haz esto, con herramientas: {part}"})
             final, more = yield from _loop(convo, st, specs, part, limit, tag=None, depth=0)
             steps += more
+        # PRM: en maximo+bugfix con failure context, guarda candidatos y elige el mejor
+        use_prm = (eff.name == "maximo" and task_type == "bugfix" and bool(st.first_failure))
+        candidates: list[tuple[str, str]] = [(final, "")]  # (final_text, hint_usado)
         attempt = 1
         while not st.errored and _wants_retry(st, user_text, attempt):
             attempt += 1
@@ -758,6 +761,19 @@ def run(messages: list[dict], workspace: str, model: Optional[str] = None, appro
             retry[-1] = {**retry[-1], "content": retry[-1]["content"] + "\n\n" + hint}
             final, more = yield from _loop(retry, st, specs, user_text, limit, tag=None, depth=0)
             steps += more
+            if use_prm:
+                candidates.append((final, hint))
+        # PRM: si hay 2+ candidatos exitosos, el draft model elige el mejor razonamiento
+        if use_prm and len(candidates) >= 2 and not st.errored:
+            winner = _safe(CR.pick_best, st.first_failure, candidates[0][0], candidates[-1][0]) or 1
+            if winner == 1 and candidates[0][0] != final:
+                # el ganador es el primer candidato: rollback al ultimo y re-aplicar el primero
+                _rollback(st)
+                rollback_convo = list(base_convo)
+                rollback_convo[-1] = {**rollback_convo[-1], "content": rollback_convo[-1]["content"]}
+                final, more = yield from _loop(rollback_convo, st, specs, user_text, limit, tag=None, depth=0)
+                steps += more
+                yield {"type": "text", "content": "🏆 PRM eligió la primera solución como mejor candidato."}
     finally:
         _set_active(-1)
 

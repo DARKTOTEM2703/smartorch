@@ -59,18 +59,18 @@ def _task_hash(task: str) -> str:
 
 def _task_type(task: str) -> str:
     t = task.lower()
+    if any(w in t for w in ("pentest", "exploit", "vuln", "nmap", "sql injection", "xss")):
+        return "security"
     if any(w in t for w in ("arregla", "fix", "bug", "error", "falla", "crash", "exception")):
         return "bugfix"
-    if any(w in t for w in ("agrega", "añade", "crea", "implementa", "add", "create", "implement")):
-        return "feature"
     if any(w in t for w in ("refactor", "mejora", "limpia", "simplifica", "clean", "rename")):
         return "refactor"
     if any(w in t for w in ("test", "prueba", "cobertura", "coverage")):
         return "test"
+    if any(w in t for w in ("agrega", "añade", "crea", "implementa", "add", "create", "implement")):
+        return "feature"
     if any(w in t for w in ("explica", "explain", "que hace", "como funciona", "what")):
         return "explain"
-    if any(w in t for w in ("pentest", "exploit", "vuln", "nmap", "sql injection", "xss")):
-        return "security"
     return "general"
 
 
