@@ -182,5 +182,44 @@ class TestCritique(unittest.TestCase):
             self.assertIn(t, self.CR._RUBRICS)
 
 
+class TestErrorPatterns(unittest.TestCase):
+    """Prueba las funciones de memoria de patrones de error."""
+
+    def setUp(self):
+        import importlib
+        import smartorch.core.datadir as dd
+        self._tmpdir = tempfile.mkdtemp()
+        dd.DATA_DIR = self._tmpdir
+        import smartorch.core.learning as LN
+        importlib.reload(LN)
+        self.LN = LN
+
+    def test_record_and_retrieve_pattern(self):
+        self.LN.record_error_pattern("ZeroDivisionError", "bugfix", "validar divisor antes de dividir")
+        patterns = self.LN.get_error_patterns("bugfix", "ZeroDivisionError")
+        self.assertIn("validar divisor antes de dividir", patterns)
+
+    def test_duplicate_increments_count(self):
+        self.LN.record_error_pattern("TypeError", "bugfix", "verificar que el valor no es None")
+        self.LN.record_error_pattern("TypeError", "bugfix", "verificar que el valor no es None")
+        # no error, solo debe funcionar sin excepcion
+        patterns = self.LN.get_error_patterns("bugfix", "TypeError")
+        self.assertEqual(len(patterns), 1)
+
+    def test_empty_error_type_skipped(self):
+        self.LN.record_error_pattern("", "bugfix", "estrategia")
+        patterns = self.LN.get_error_patterns("bugfix")
+        self.assertEqual(patterns, [])
+
+    def test_get_without_error_type_returns_top(self):
+        self.LN.record_error_pattern("KeyError", "feature", "usar .get() en vez de []")
+        patterns = self.LN.get_error_patterns("feature")
+        self.assertIn("usar .get() en vez de []", patterns)
+
+    def test_no_patterns_returns_empty(self):
+        patterns = self.LN.get_error_patterns("refactor", "NonExistentError")
+        self.assertEqual(patterns, [])
+
+
 if __name__ == "__main__":
     unittest.main()

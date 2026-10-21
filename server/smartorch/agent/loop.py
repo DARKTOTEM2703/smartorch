@@ -863,6 +863,26 @@ def run(messages: list[dict], workspace: str, model: Optional[str] = None, appro
                 convo[-1] = {**convo[-1],
                              "content": convo[-1]["content"] + f"\n\n{ensemble_ctx}"}
 
+    # ── Borrador especulativo: modelo draft genera codigo inicial, modelo principal refina ──
+    # Reduce tool calls: el 14b ya tiene un punto de partida concreto en vez de explorar desde cero
+    if (not plan and not casual and eff.name == "maximo"
+            and task_type in ("bugfix", "feature") and is_action(user_text)):
+        try:
+            draft_prompt = (
+                f"Tarea de programacion: {user_text[:400]}\n\n"
+                "Genera SOLO el codigo del cambio minimo necesario (la funcion nueva o la linea corregida). "
+                "Sin explicacion, sin texto, solo el bloque de codigo Python directamente."
+            )
+            draft_code = CR._ollama_chat(draft_prompt, temperature=0.2).strip()
+            if draft_code and len(draft_code) > 20:
+                yield {"type": "text", "content": "📝 Borrador especulativo generado por modelo draft"}
+                if convo[-1]["role"] == "user":
+                    convo[-1] = {**convo[-1],
+                                 "content": convo[-1]["content"]
+                                 + f"\n\n[Borrador especulativo del modelo draft — verifica que es correcto antes de aplicar:]\n{draft_code[:800]}"}
+        except Exception:
+            pass  # especulativo: si falla el draft, el flujo principal continua normal
+
     base_convo = list(convo)
     _set_active(+1)
     try:
@@ -966,6 +986,17 @@ def run(messages: list[dict], workspace: str, model: Optional[str] = None, appro
         outcome = "success" if st.last_tests_ok is True else ("partial" if st.edited else "failure")
         files_changed = sorted(e for e in st.edited if not e.startswith("replace_in_files:"))
         _safe(LN.record, user_text, final, outcome, st.last_tests_ok is True, files_changed, root.name)
+        # actualizar patron de error con la estrategia ganadora si hubo reintentos exitosos
+        if outcome == "success" and st.first_failure:
+            try:
+                import re as _re3
+                m3 = _re3.search(r"(\w*Error|\w*Exception|AssertionError)", st.first_failure)
+                if m3:
+                    files_str = ", ".join(files_changed[:3]) or "desconocido"
+                    strategy = f"Modificar {files_str} ({final[:120]})"
+                    LN.record_error_pattern(m3.group(), task_type, strategy)
+            except Exception:
+                pass
 
     learned = _learn(st, user_text, final)
     yield {"type": "done", "steps": steps, "model": model, "elapsed": round(time.time() - started, 1),
@@ -1060,13 +1091,27 @@ def _retry_hint(st: "RunState", attempt: int = 2, tried_files: Optional[list] = 
     # extraer el tipo de error si es un traceback de Python
     import re as _re
     err_type = ""
-    m = _re.search(r"(Error|Exception|assert)[^\n]*", failure)
+    err_class = ""
+    m = _re.search(r"(\w*Error|\w*Exception|AssertionError)[^\n]*", failure)
     if m:
         err_type = f" El error concreto fue: {m.group()[:120]}"
+        err_class = m.group().split(":")[0].strip()
+
+    # inyectar patrones de error conocidos desde learning.db
+    pattern_hint = ""
+    try:
+        from smartorch.core import learning as _LRN
+        patterns = _LRN.get_error_patterns(getattr(st, "task_type_hint", "general"), err_class)
+        patterns = [p for p in patterns if p != "pendiente"]
+        if patterns:
+            pattern_hint = "\n[Estrategias que funcionaron para este tipo de error antes:]\n" + \
+                           "\n".join(f"  • {p}" for p in patterns)
+    except Exception:
+        pass
 
     return (
         f"[Intento {attempt-1} FALLIDO] Editaste {files_str} pero los tests siguieron fallando.{err_type}\n"
-        f"Esos cambios se deshicieron.{tried_str}\n\n"
+        f"Esos cambios se deshicieron.{tried_str}{pattern_hint}\n\n"
         "Para este intento:\n"
         "1. Lee el código con read_file o symbol_context ANTES de editar (no asumas dónde está el bug).\n"
         "2. Prueba un archivo o función DIFERENTE a los que ya tocaste.\n"
@@ -1207,6 +1252,56 @@ def _loop(convo: list[dict], st: RunState, specs: list[dict], user_text: str, li
 
 # ── Ejecucion de herramientas ────────────────────────────────────────────────
 
+def _preflight_symbol(st: "RunState", tool_name: str, args: dict) -> "Optional[str]":
+    """
+    Anti-alucinacion: verifica que el simbolo (funcion/clase) que el modelo
+    quiere editar realmente existe en el archivo antes de ejecutar la herramienta.
+    Devuelve None si todo esta OK, o un mensaje de error con sugerencias de nombres reales.
+    """
+    import difflib as _dl
+    path = args.get("path", "")
+    if not path:
+        return None
+    try:
+        p = st.sandbox.resolve(path)
+        if not p.is_file():
+            return (f"El archivo '{path}' no existe. "
+                    "Usa glob o read_file para encontrar la ruta exacta antes de editar.")
+        text = p.read_text(encoding="utf-8", errors="replace")
+    except Exception:
+        return None
+
+    if tool_name == "edit_function":
+        target = args.get("name", "")
+        if not target:
+            return None
+        found = re.findall(r"(?:^|\n)\s*(?:async\s+)?def\s+(\w+)", text)
+        if target in found:
+            return None
+        close = _dl.get_close_matches(target, found, n=3, cutoff=0.6)
+        hint = (f" Funciones similares: {', '.join(close)}." if close
+                else (f" Funciones disponibles: {', '.join(found[:8])}." if found
+                      else " No hay funciones definidas en este archivo."))
+        return (f"La función '{target}' no existe en '{path}'.{hint} "
+                "Corrige el nombre exacto y vuelve a llamar a edit_function.")
+
+    if tool_name == "add_to_class":
+        target = args.get("class_name", "")
+        if not target:
+            return None
+        found = re.findall(r"(?:^|\n)\s*class\s+(\w+)", text)
+        if target in found:
+            return None
+        close = _dl.get_close_matches(target, found, n=3, cutoff=0.6)
+        hint = (f" Clases similares: {', '.join(close)}." if close
+                else (f" Clases disponibles: {', '.join(found[:8])}." if found
+                      else " No hay clases definidas en este archivo."))
+        return (f"La clase '{target}' no existe en '{path}'.{hint} "
+                "Corrige el nombre exacto y vuelve a llamar a add_to_class.")
+
+    return None
+
+
 def _execute(st: RunState, specs: list[dict], name: str, args: dict, tag: Optional[str], depth: int):
     """Ejecuta una herramienta (pidiendo aprobacion si hace falta). Emite eventos y devuelve {ok, output}."""
     call_id = uuid.uuid4().hex[:10]
@@ -1288,6 +1383,14 @@ def _execute(st: RunState, specs: list[dict], name: str, args: dict, tag: Option
         yield call_event(mutating=True, needs_approval=False, preview="")
         yield result(False, msg)
         return {"ok": False, "output": msg}
+
+    # --- preflight anti-alucinacion: el simbolo debe existir antes de intentar editarlo ---
+    if name in ("edit_function", "add_to_class") and args.get("path"):
+        preflight_err = _preflight_symbol(st, name, args)
+        if preflight_err:
+            yield call_event(mutating=True, needs_approval=False, preview="")
+            yield result(False, preflight_err)
+            return {"ok": False, "output": preflight_err}
 
     # --- editar sin haber visto el archivo es adivinar: se entrega el contenido y se pide reintentar ---
     if name in ("edit_file", "multi_replace") and args.get("path"):
@@ -1374,6 +1477,16 @@ def _execute(st: RunState, specs: list[dict], name: str, args: dict, tag: Option
             if not outcome.ok:
                 st.last_failure = " ".join(outcome.output.split())[:300]
                 st.first_failure = st.first_failure or st.last_failure
+                # guardar patron de error en learning.db para guiar futuros reintentos
+                try:
+                    import re as _re2
+                    from smartorch.core import learning as _LRN2
+                    m2 = _re2.search(r"(\w*Error|\w*Exception|AssertionError)", outcome.output)
+                    if m2:
+                        # la estrategia se completara cuando el reintento tenga exito
+                        _LRN2.record_error_pattern(m2.group(), getattr(st, "task_type_hint", "general"), "pendiente")
+                except Exception:
+                    pass
     yield result(outcome.ok, outcome.output, file=outcome.file)
     return {"ok": outcome.ok, "output": outcome.output}
 

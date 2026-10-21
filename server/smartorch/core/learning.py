@@ -49,6 +49,17 @@ def _db() -> sqlite3.Connection:
     """)
     conn.execute("CREATE INDEX IF NOT EXISTS idx_type ON examples(task_type, outcome)")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_hash ON examples(task_hash)")
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS error_patterns (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            ts REAL NOT NULL,
+            error_type TEXT NOT NULL,
+            task_type TEXT NOT NULL,
+            fix_strategy TEXT NOT NULL,
+            count INTEGER DEFAULT 1
+        )
+    """)
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_err ON error_patterns(error_type, task_type)")
     conn.commit()
     return conn
 
@@ -156,6 +167,62 @@ def format_fewshot(examples: list[dict]) -> str:
     for i, ex in enumerate(examples, 1):
         parts.append(f"\nEjemplo {i} ({ex['task_type']}):\nTarea: {ex['task'][:200]}\nSolución aplicada:\n{ex['solution'][:600]}")
     return "\n".join(parts)
+
+
+# ── Patrones de error ─────────────────────────────────────────────────────────
+
+def record_error_pattern(error_type: str, task_type: str, fix_strategy: str) -> None:
+    """
+    Guarda un patron de error y la estrategia de fix que lo resolvio.
+    Si el mismo triplete ya existe, incrementa el contador.
+    """
+    if not error_type or not fix_strategy:
+        return
+    try:
+        conn = _db()
+        row = conn.execute(
+            "SELECT id FROM error_patterns WHERE error_type=? AND task_type=? AND fix_strategy=?",
+            (error_type[:80], task_type, fix_strategy[:200])
+        ).fetchone()
+        if row:
+            conn.execute("UPDATE error_patterns SET count=count+1, ts=? WHERE id=?",
+                         (time.time(), row[0]))
+        else:
+            conn.execute(
+                "INSERT INTO error_patterns (ts, error_type, task_type, fix_strategy, count)"
+                " VALUES (?,?,?,?,1)",
+                (time.time(), error_type[:80], task_type, fix_strategy[:200])
+            )
+        conn.commit()
+        conn.close()
+    except Exception:
+        pass
+
+
+def get_error_patterns(task_type: str, error_type: str = "") -> list[str]:
+    """
+    Devuelve hasta 3 estrategias de fix conocidas para este tipo de error y tarea.
+    Se inyectan en _retry_hint() para guiar el reintento.
+    """
+    try:
+        conn = _db()
+        if error_type:
+            rows = conn.execute(
+                "SELECT fix_strategy FROM error_patterns "
+                "WHERE task_type=? AND error_type LIKE ? "
+                "ORDER BY count DESC LIMIT 3",
+                (task_type, f"%{error_type[:30]}%")
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT fix_strategy FROM error_patterns "
+                "WHERE task_type=? ORDER BY count DESC LIMIT 2",
+                (task_type,)
+            ).fetchall()
+        conn.close()
+        return [r[0] for r in rows]
+    except Exception:
+        return []
 
 
 def export_dataset(path: str = _EXPORT_PATH) -> int:

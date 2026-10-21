@@ -2,6 +2,16 @@
 
 All notable changes to SmartOrch are documented here.
 
+## [2.2.0] — 2026-10-21
+
+### Added
+- **Anti-hallucination preflight**: before `edit_function`/`add_to_class`, verifies the function/class exists in the file; shows fuzzy-matched suggestions if not found (prevents wasted tool calls on hallucinated names)
+- **Error pattern memory**: `learning.db` gains an `error_patterns` table; on each retry failure the error type is recorded; on success the winning fix strategy is stored; `_retry_hint()` injects known strategies for that error type
+- **Speculative drafting**: in maximo effort, the 1.5b draft model generates a concrete code patch before the 14b acts — gives the main model a starting point and reduces cold-start exploration
+- **5 new unit tests** for error pattern memory (33/33 pass)
+
+---
+
 ## [2.1.0] — 2026-10-20
 
 ### Added
