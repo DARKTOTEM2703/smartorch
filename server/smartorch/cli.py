@@ -257,11 +257,18 @@ def _ensure_ollama(ask: bool = True) -> bool:
 
 
 def _auto_start_server() -> bool:
-    """Intenta iniciar el servidor si no está corriendo."""
+    """Pregunta si iniciar el servidor y lo arranca si el usuario acepta."""
     if _server_alive():
         return True
 
-    print(_c(C.YELLOW, "  Servidor no encontrado. Iniciando SmartOrch..."))
+    try:
+        resp = input(_c(C.YELLOW, "  El servidor SmartOrch no está corriendo. ¿Iniciarlo ahora? [S/n] ")).strip().lower()
+    except (EOFError, KeyboardInterrupt):
+        return False
+    if resp in ("n", "no"):
+        return False
+
+    print(_c(C.GRAY, "  Iniciando SmartOrch..."))
     run_py = os.path.join(SERVER_DIR, "run.py")
     if not os.path.isfile(run_py):
         print(_c(C.RED, f"  No se encontró {run_py}"))
@@ -326,13 +333,16 @@ def _send_chat(
     _pipeline_step = [None]
 
     _STEP_LABELS = {
-        "cache":   _c(C.BLUE, "[cache]"),
-        "route":   _c(C.GRAY, "[router]"),
-        "rag":     _c(C.MAGENTA, "[RAG]"),
-        "cot":     _c(C.CYAN, "[CoT]"),
-        "thinking":_c(C.YELLOW, "[💭 pensando]"),
-        "llm":     _c(C.GREEN, "[LLM]"),
-        "verify":  _c(C.YELLOW, "[verificando]"),
+        "cache":     _c(C.BLUE,    "[cache]"),
+        "route":     _c(C.GRAY,    "[router]"),
+        "router":    _c(C.GRAY,    "[router]"),
+        "rag":       _c(C.MAGENTA, "[RAG]"),
+        "cot":       _c(C.CYAN,    "[CoT]"),
+        "thinking":  _c(C.YELLOW,  "[💭 pensando]"),
+        "llm":       _c(C.GREEN,   "[generando]"),
+        "llm_start": _c(C.GREEN,   "[generando]"),
+        "llm_end":   _c(C.GREEN,   "[generando]"),
+        "verify":    _c(C.YELLOW,  "[verificando]"),
     }
 
     def on_status(step: str):
@@ -811,6 +821,13 @@ def _cmd_serve():
         print(_c(C.GREEN + C.BOLD, "  SmartOrch ya está corriendo ✔"))
         print(_c(C.GRAY, f"  URL: {SERVER_URL}  (usa 'smartorch' para chatear aquí en la terminal)"))
         return
+    try:
+        resp = input(_c(C.YELLOW, "  ¿Iniciar el servidor SmartOrch? [S/n] ")).strip().lower()
+    except (EOFError, KeyboardInterrupt):
+        return
+    if resp in ("n", "no"):
+        return
+
     print(_c(C.CYAN + C.BOLD, "  Iniciando SmartOrch Server..."))
     print(_c(C.GRAY, f"  Directorio: {SERVER_DIR}"))
     print(_c(C.GRAY, f"  URL:        http://localhost:8080"))
@@ -897,6 +914,7 @@ def main():
     parser.add_argument("--effort", choices=("rapido", "normal", "maximo"), default="normal", help="esfuerzo: rapido, normal o maximo")
     parser.add_argument("--approval", choices=("ask", "auto_edits", "readonly"), default="ask", help="smartorch agent: permisos")
     parser.add_argument("--web", action="store_true", help="smartorch agent: permitir buscar en internet (cada consulta se aprueba)")
+    parser.add_argument("--pentest", action="store_true", help="smartorch agent: habilitar herramientas de pentesting (nmap, gobuster, sqlmap, ffuf, nikto)")
     parser.add_argument("--cwd", default=None, help="smartorch agent: carpeta del proyecto (por defecto la actual)")
     parser.add_argument("--yes", "-y", action="store_true", help="smartorch agent: aplicar ediciones de archivos sin preguntar")
     parser.add_argument(
@@ -953,11 +971,11 @@ def main():
         from smartorch.cli_agent import agent_command
         task = args.input or (sys.stdin.read().strip() if not sys.stdin.isatty() else "")
         if not task:
-            print(_c(C.YELLOW, '  Uso: smartorch agent "tarea" [--plan] [--effort rapido|normal|maximo] [--web] [-y]'))
+            print(_c(C.YELLOW, '  Uso: smartorch agent "tarea" [--plan] [--effort rapido|normal|maximo] [--web] [--pentest] [-y]'))
             sys.exit(1)
         _new_conversation()
         agent_command(task, plan=args.plan, effort=args.effort, approval=args.approval, web=args.web,
-                      workspace=args.cwd, yes=args.yes)
+                      pentest=args.pentest, workspace=args.cwd, yes=args.yes)
         return
 
     _new_conversation()  # cada llamada suelta queda guardada en el historial compartido

@@ -285,3 +285,23 @@ def wrap_untrusted(body: str, source: str) -> str:
 def format_results(results: list[dict]) -> str:
     lines = [f"{i}. {r['title']}\n   {r['url']}\n   {r['snippet']}" for i, r in enumerate(results, 1)]
     return wrap_untrusted("\n".join(lines), "búsqueda web")
+
+
+def inspect_local_web(url: str) -> dict:
+    """Inspecciona un servidor web local o de dev devolviendo estado HTTP, título y extracto."""
+    parts = urllib.parse.urlsplit((url or "").strip())
+    if parts.scheme not in ("http", "https"):
+        raise WebError("solo se permiten URLs http o https")
+    req = urllib.request.Request(url, headers={"User-Agent": UA})
+    try:
+        with urllib.request.urlopen(req, timeout=8) as resp:
+            code = resp.getcode()
+            data = resp.read(MAX_PAGE_BYTES + 1)[:MAX_PAGE_BYTES]
+            page = data.decode("utf-8", errors="replace")
+            title, text = extract_text(page) if "html" in page.lower() else ("", page)
+            return {"status": code, "title": title, "text": text[:2000]}
+    except urllib.error.HTTPError as e:
+        return {"status": e.code, "error": f"Error HTTP {e.code}"}
+    except Exception as e:
+        return {"status": 0, "error": str(e)}
+

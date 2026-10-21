@@ -87,6 +87,21 @@ class SandboxTests(unittest.TestCase):
         self.assertTrue(tools.edit_file(self.sb, "calc.py", "# BUG\nreturn a * b", "return a / b").ok)
         self.assertEqual(Path(self.root, "calc.py").read_text(encoding="utf-8"), "def divide(a, b):\n    return a / b\n")
 
+    def test_multi_replace_applies_multiple_non_contiguous_edits(self):
+        Path = __import__("pathlib").Path
+        content = "def foo():\n    a = 1\n    return a\n\ndef bar():\n    b = 2\n    return b\n"
+        Path(self.root, "multi.py").write_text(content, encoding="utf-8")
+        replacements = [
+            {"old_text": "a = 1", "new_text": "a = 10"},
+            {"old_text": "b = 2", "new_text": "b = 20"}
+        ]
+        out = tools.multi_replace(self.sb, "multi.py", replacements)
+        self.assertTrue(out.ok)
+        updated = Path(self.root, "multi.py").read_text(encoding="utf-8")
+        self.assertIn("a = 10", updated)
+        self.assertIn("b = 20", updated)
+
+
     def test_failed_edit_shows_similar_lines_to_help_the_model(self):
         Path = __import__("pathlib").Path
         Path(self.root, "calc.py").write_text("def divide(a, b):\n    return a * b\n", encoding="utf-8")

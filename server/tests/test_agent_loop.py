@@ -85,6 +85,24 @@ class AgentLoopTests(unittest.TestCase):
     def read_app(self):
         return Path(self.root, "app.py").read_text(encoding="utf-8")
 
+    def test_casual_message_gets_no_project_context(self):
+        # Un saludo no debe recibir el mapa del proyecto: el modelo respondería sobre el
+        # proyecto en vez de sobre el saludo (pasaba con «hola» y mensajes sueltos).
+        events, fake = self.play([final("¡Hola! ¿En qué te ayudo?")], user="hola")
+        system = fake.received[0][0]
+        self.assertEqual(system["role"], "system")
+        self.assertNotIn("Estructura del proyecto", system["content"])
+        self.assertNotIn("sin análisis disponible", system["content"])
+        self.assertNotIn("Mapa del proyecto", "\n".join(
+            m.get("content", "") for m in fake.received[0]))
+        self.assertNotIn("tool_call", self.types(events))
+        self.assertIn("final", self.types(events))
+
+    def test_real_task_still_gets_project_context(self):
+        events, fake = self.play([call("read_file", path="app.py"), final("hecho")], user="arregla el bug")
+        system = fake.received[0][0]
+        self.assertIn("Estructura del proyecto", system["content"])
+
     def test_reading_is_automatic_and_feeds_the_model(self):
         events, fake = self.play([call("read_file", path="app.py"), final("hace hola")])
         tc = next(e for e in events if e["type"] == "tool_call")

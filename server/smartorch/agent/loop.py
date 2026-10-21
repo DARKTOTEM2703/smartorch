@@ -369,7 +369,7 @@ def _clean_args(name: str, args: dict, specs: list[dict]) -> dict:
 
 def _describe(name: str, args: dict) -> str:
     icons = {"list_files": "📂", "glob": "📂", "read_file": "📖", "search_text": "🔎", "symbol_context": "🧩", "write_file": "📝",
-             "edit_file": "✏️", "append_file": "➕", "add_to_class": "🧱", "add_test": "🧪", "edit_function": "🔧", "replace_in_files": "🔁", "run_command": "⚙️", "run_tests": "🧪", "todo_write": "🗒️", "ask_user": "❓",
+             "edit_file": "✏️", "multi_replace": "✂️", "append_file": "➕", "add_to_class": "🧱", "add_test": "🧪", "edit_function": "🔧", "replace_in_files": "🔁", "run_command": "⚙️", "run_tests": "🧪", "todo_write": "🗒️", "ask_user": "❓",
              "explore": "🧭", "web_search": "🌐", "web_fetch": "🌐"}
     main = args.get("path") or args.get("old") or args.get("pattern") or args.get("command") or args.get("query") or args.get("url") or args.get("question") or ""
     return f"{icons.get(name, '🔧')} {name}({str(main)[:80]})"
@@ -630,7 +630,7 @@ def _auto_verify(st: RunState, specs: list[dict], convo: list[dict], tag: Option
 # ── Bucle ────────────────────────────────────────────────────────────────────
 
 def run(messages: list[dict], workspace: str, model: Optional[str] = None, approval: str = "ask",
-        effort: str = "normal", plan: bool = False, web: bool = False,
+        effort: str = "normal", plan: bool = False, web: bool = False, pentest: bool = False,
         max_steps: Optional[int] = None) -> Iterator[dict]:
     approval = approval if approval in MODES else "ask"
     eff = effort_mod.get(effort)
@@ -694,7 +694,7 @@ def run(messages: list[dict], workspace: str, model: Optional[str] = None, appro
     # el explorador solo compensa en proyectos grandes; en uno chico un modelo pequeno lo usa de mas y se pierde
     big = len(_project_files(st)) >= EXPLORE_MIN_FILES
     # una pregunta no recibe herramientas de edicion: un modelo chico las usa de mas y deja de responder
-    specs = T.specs_for(plan=plan, explore=eff.explore and big and not casual, web=web_on, edits=is_action(user_text))
+    specs = T.specs_for(plan=plan, explore=eff.explore and big and not casual, web=web_on, pentest=pentest, edits=is_action(user_text))
     limit = max_steps or eff.max_steps
     focus = yield from _failure_context(st, specs)
     if focus and convo[-1]["role"] == "user":
@@ -838,11 +838,11 @@ def _loop(convo: list[dict], st: RunState, specs: list[dict], user_text: str, li
     budget = int(st.eff.num_ctx * 3.2 * 0.7)
 
     for step in range(1, limit + 1):
-        yield _tag({"type": "step", "n": step}, tag)
-        before = _size(convo)
+        used = _size(convo)
+        yield _tag({"type": "step", "n": step, "context_chars": used, "context_budget": budget}, tag)
         convo[:], changed = compact(convo, budget)
         if changed:
-            yield _tag({"type": "compact", "before": before, "after": _size(convo)}, tag)
+            yield _tag({"type": "compact", "before": used, "after": _size(convo)}, tag)
         try:
             message = _chat(st.model, convo, specs, st.eff)
         except ConnectionError as e:
@@ -1001,7 +1001,20 @@ def _execute(st: RunState, specs: list[dict], name: str, args: dict, tag: Option
         yield result(True, summary)
         return {"ok": True, "output": summary}
 
-    if st.protect_tests and name in ("edit_file", "edit_function", "write_file", "append_file", "add_to_class") and _TEST_PATH.search(_norm(args.get("path", "")).lower()):
+    if name.startswith("mcp__"):
+        yield call_event(mutating=False, needs_approval=False, preview=f"Herramienta MCP: {name}")
+        from smartorch.agent.mcp_client import MCPManager
+        mgr = MCPManager.for_root(str(st.sandbox.root))
+        try:
+            mcp_res = mgr.execute_tool(name, args)
+            yield result(True, mcp_res)
+            return {"ok": True, "output": mcp_res}
+        except Exception as e:
+            err_msg = f"Error en herramienta MCP {name}: {e}"
+            yield result(False, err_msg)
+            return {"ok": False, "output": err_msg}
+
+    if st.protect_tests and name in ("edit_file", "multi_replace", "edit_function", "write_file", "append_file", "add_to_class") and _TEST_PATH.search(_norm(args.get("path", "")).lower()):
         msg = (f"No modifiques {args.get('path')}: los tests son la especificación. El bug está en el código fuente; "
                "lee el módulo que los tests importan y corrígelo ahí.")
         yield call_event(mutating=True, needs_approval=False, preview="")
@@ -1009,7 +1022,7 @@ def _execute(st: RunState, specs: list[dict], name: str, args: dict, tag: Option
         return {"ok": False, "output": msg}
 
     # --- editar sin haber visto el archivo es adivinar: se entrega el contenido y se pide reintentar ---
-    if name == "edit_file" and args.get("path"):
+    if name in ("edit_file", "multi_replace") and args.get("path"):
         shown = _read_before_edit(st, args["path"])
         if shown:
             yield call_event(mutating=True, needs_approval=False, preview="")
@@ -1034,11 +1047,11 @@ def _execute(st: RunState, specs: list[dict], name: str, args: dict, tag: Option
             return {"ok": False, "output": f"Error: {e}"}
 
     blocked = mutating and (st.approval == "readonly" or st.plan)
-    auto_ok = mutating and st.approval == "auto_edits" and name in ("write_file", "edit_file", "edit_function", "append_file", "add_to_class", "add_test", "replace_in_files")
+    auto_ok = mutating and st.approval == "auto_edits" and name in ("write_file", "edit_file", "multi_replace", "edit_function", "append_file", "add_to_class", "add_test", "replace_in_files")
     needs_approval = (mutating or network) and not auto_ok and not blocked
 
     extra = {}
-    if name in ("write_file", "edit_file", "edit_function", "append_file", "add_to_class", "add_test") and not blocked:
+    if name in ("write_file", "edit_file", "multi_replace", "edit_function", "append_file", "add_to_class", "add_test") and not blocked:
         proposed = T.proposed_content(st.sandbox, name, args)
         if proposed:
             extra["proposed"] = proposed

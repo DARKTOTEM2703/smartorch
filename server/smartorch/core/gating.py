@@ -59,6 +59,31 @@ def is_trivial(text: str) -> bool:
     return bool(_CHITCHAT.match(t)) or len(t) < 40
 
 
+# Un saludo que puede ir seguido de puntuación («hola!!»), pero no de contenido.
+_CASUAL = re.compile(
+    r"(?:hola|hey|holi|buenas|buenos d[ií]as|buenas tardes|buenas noches|saludos"
+    r"|gracias|thx|thanks|ok|vale|listo|perfecto|perfect|adi[oó]s|chao|bye|genial|excelente"
+    r"|qu[eé] tal|c[oó]mo est[aá]s|cu[eé]ntame|dime)\b[\s!?.,…]*",
+    re.IGNORECASE,
+)
+
+
+def is_casual(text: str) -> bool:
+    """True si el mensaje es SOLO un saludo o una palabra suelta.
+
+    A diferencia de is_trivial (que sirve para no gastar RAG en frases cortas), este
+    exige que el mensaje entero sea casual: «hola, ¿qué hago con el servidor?» no lo es.
+    Un mensaje casual no merece el mapa del proyecto en el system prompt: con ese
+    contexto un modelo chico contesta sobre el proyecto en vez de sobre el saludo.
+    """
+    t = (text or "").strip()
+    if _has_cues(t):
+        return False
+    if len(t) < 10:
+        return True
+    return bool(_CASUAL.fullmatch(t))
+
+
 MINIMAL_SYSTEM = (
     "Eres SmartOrch, un asistente de programación local. "
     "Responde de forma breve y directa, en el idioma del usuario, "

@@ -55,11 +55,15 @@ const SLASH = {
   pentest:  ["Guía de pentest", "Analiza este objetivo desde perspectiva de pentest (entorno controlado/educativo). Superficie de ataque, vectores y mitigaciones:"],
   web:      ["Feature web", "Implementa el siguiente requerimiento web aplicando arquitectura limpia, SOLID/DRY y separación de capas:"],
   mobile:   ["Feature mobile", "Implementa el siguiente requerimiento para aplicación móvil (Flutter/React Native) aplicando SOLID y buenas prácticas:"],
+  skills:   ["Ver habilidades", "Enumera y explica las habilidades (skills) disponibles en este proyecto (.smartorch/skills/):"],
+  mcp:      ["Servidores MCP", "Muestra los servidores MCP y herramientas externas configuradas en el proyecto:"],
+  inspect:  ["Inspeccionar Web", "Usa web_inspect para verificar el estado de la aplicación web local en http://127.0.0.1:8080:"],
 };
 const STARTERS = [
   ["Analizar mi proyecto", "/analizar", "Estructura, módulos, dependencias y pendientes"],
   ["Planear un cambio", "/plan ", "Investigo y te propongo un plan, sin tocar nada"],
   ["Explicar código", "/explain ", "Pega código y te lo explico"],
+  ["Habilidades del proyecto", "/skills", "Ver recetas y flujos de trabajo en .smartorch/skills/"],
   ["Generar tests", "/test ", "Casos normales, borde y de error"],
 ];
 const CONTROL_MENU = {
@@ -156,11 +160,24 @@ function renderMarkdown(src) {
 }
 
 /* ── Render de mensajes ─────────────────────────────────────── */
-function messageNode(role, content, metaText) {
+function messageNode(role, content, metaText, images) {
   const wrap = el("div", `msg ${role}`);
   wrap.append(el("div", "avatar", role === "user" ? "Tú" : "⚡"));
   const bubble = el("div", "bubble");
-  bubble.innerHTML = renderMarkdown(content);
+  if (images && images.length) {
+    const imgContainer = el("div", "msg-images");
+    images.forEach((data) => {
+      const img = el("img", "msg-img");
+      img.src = data.startsWith("data:") ? data : `data:image/png;base64,${data}`;
+      img.title = "Clic para ver en tamaño completo";
+      img.onclick = () => window.open(img.src, "_blank");
+      imgContainer.append(img);
+    });
+    bubble.append(imgContainer);
+  }
+  const body = el("div", "msg-body");
+  body.innerHTML = renderMarkdown(content);
+  bubble.append(body);
   if (metaText) bubble.append(el("div", "msg-meta", metaText));
   wrap.append(bubble);
   return wrap;
@@ -189,12 +206,79 @@ function renderMessages() {
     return;
   }
   emptyNode.hidden = true;
-  for (const m of state.messages) box.append(messageNode(m.role, m.display ?? (m.role === "user" ? compactUser(m.content) : m.content), m.meta));
+  for (const m of state.messages) {
+    box.append(messageNode(m.role, m.display ?? (m.role === "user" ? compactUser(m.content) : m.content), m.meta, m.images));
+  }
   box.scrollTop = box.scrollHeight;
+}
+
+function addImage(dataUrl, name = "imagen") {
+  if (!state.images) state.images = [];
+  if (state.images.length >= 5) { toast("Máximo 5 imágenes por mensaje"); return; }
+  state.images.push({ data: dataUrl, name });
+  renderAttachments();
+}
+
+function renderAttachments() {
+  const box = $("attachments");
+  if (!box) return;
+  box.textContent = "";
+  if (!state.images || !state.images.length) {
+    box.hidden = true;
+    return;
+  }
+  box.hidden = false;
+  state.images.forEach((img, idx) => {
+    const pill = el("div", "attachment-pill");
+    const thumb = el("img", "attachment-thumb");
+    thumb.src = img.data;
+    const name = el("span", "", img.name.length > 20 ? img.name.slice(0, 18) + "…" : img.name);
+    const del = el("button", "attachment-del", "×");
+    del.type = "button";
+    del.title = "Quitar imagen";
+    del.onclick = () => {
+      state.images.splice(idx, 1);
+      renderAttachments();
+    };
+    pill.append(thumb, name, del);
+    box.append(pill);
+  });
+}
+
+function handlePaste(e) {
+  const items = (e.clipboardData || window.clipboardData)?.items;
+  if (!items) return;
+  for (const item of items) {
+    if (item.type.indexOf("image") !== -1) {
+      const file = item.getAsFile();
+      if (!file) continue;
+      const reader = new FileReader();
+      reader.onload = (evt) => {
+        addImage(evt.target.result, file.name || "captura.png");
+      };
+      reader.readAsDataURL(file);
+      toast("Captura de pantalla adjuntada 📷");
+    }
+  }
 }
 
 /* ── Conversaciones ─────────────────────────────────────────── */
 const fmtDate = (ts) => new Date(ts * 1000).toLocaleString("es", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" });
+
+/* La conversación actual se guarda al cambiar: si el webview se recarga (cambiar de
+   ventana, recargar VS Code, el servidor se apaga y vuelve) se retoma donde estaba. */
+function saveConv(id) {
+  try {
+    if (NATIVE && window.SmartOrchNative.store) window.SmartOrchNative.store.set(id || "");
+    else localStorage.setItem("smartorch_conv", id || "");
+  } catch { /* sin almacenamiento: la próxima carga empieza en una conversación nueva */ }
+}
+function savedConv() {
+  try {
+    if (NATIVE && window.SmartOrchNative.store) return window.SmartOrchNative.store.get() || "";
+    return localStorage.getItem("smartorch_conv") || "";
+  } catch { return ""; }
+}
 
 async function loadConversations() {
   const q = $("search").value.trim();
@@ -234,6 +318,7 @@ function renderList() {
 async function openConversation(id, silent) {
   const conv = await api(`/smartorch/conversations/${id}`);
   state.current = conv.id;
+  saveConv(conv.id);
   state.lastUpdated = conv.updated_at;
   state.messages = conv.messages.map((m) => ({ role: m.role, content: m.content }));
   setHeader(conv.title, conv.source);
@@ -246,6 +331,7 @@ async function openConversation(id, silent) {
 function newChat() {
   if (state.streaming) return;
   state.current = null; state.messages = []; state.lastUpdated = 0;
+  saveConv("");
   setHeader("Nueva conversación", null);
   renderMessages(); renderList();
   history.replaceState(null, "", "/");
@@ -290,7 +376,8 @@ function toolCard(ev) {
   card.append(head);
   if (ev.preview) {
     const body = el("div", "tool-body");
-    body.append(["write_file", "edit_file"].includes(ev.name) ? renderDiff(ev.preview) : el("pre", "diff", ev.preview));
+    const DIFF_TOOLS = new Set(["write_file", "edit_file", "multi_replace", "append_file", "edit_function", "add_to_class", "add_test"]);
+    body.append(DIFF_TOOLS.has(ev.name) ? renderDiff(ev.preview) : el("pre", "diff", ev.preview));
     card.append(body);
   }
   if (ev.needs_approval) {
@@ -303,7 +390,8 @@ function toolCard(ev) {
     no.onclick = () => decide(ev.id, false, card);
     actions.append(yes, no);
     if (NATIVE && ev.proposed) {
-      const view = el("button", "btn", "Ver diff en VS Code");
+      toHost({ type: "diff", path: ev.proposed.path, content: ev.proposed.content });
+      const view = el("button", "btn", "↔ Diff VS Code");
       view.onclick = () => toHost({ type: "diff", path: ev.proposed.path, content: ev.proposed.content });
       actions.append(view);
     }
@@ -352,6 +440,13 @@ function agentEvent(ev, ctx) {
     ctx.todo = card;
   }
   else if (ev.type === "ask") ctx.logBox.append(askCard(ev));
+  else if (ev.type === "step" && ev.context_chars && ev.context_budget && ctx.ctxBar) {
+    const pct = Math.min(100, Math.round(ev.context_chars / ev.context_budget * 100));
+    ctx.ctxBar.style.display = "";
+    ctx.ctxBar.querySelector(".ctx-fill").style.width = pct + "%";
+    ctx.ctxBar.querySelector(".ctx-fill").className = "ctx-fill" + (pct > 85 ? " ctx-warn" : pct > 60 ? " ctx-mid" : "");
+    ctx.ctxBar.querySelector(".ctx-label").textContent = `contexto ${pct}%`;
+  }
   else if (ev.type === "compact") target.append(el("div", "agent-note", "Contexto compactado para ahorrar memoria."));
   else if (ev.type === "candidate") target.append(el("div", "agent-note", "↺ Los tests siguen fallando: deshice los cambios y pruebo otro enfoque (intento " + ev.attempt + " de " + ev.of + ")."));
   else if (ev.type === "tool_call") {
@@ -431,6 +526,11 @@ function setWeb(on) {
   $("webToggle").checked = on;
 }
 
+function setPentest(on) {
+  state.pentest = on; savePref("pentest", on ? "1" : "0");
+  const el = $("pentestToggle"); if (el) el.checked = on;
+}
+
 /* Comandos que cambian la configuracion en vez de ir al modelo */
 function handleControl(text) {
   const m = text.match(/^\/(plan|agente|preguntar|rapido|normal|maximo|web|init)\b\s*([\s\S]*)$/i);
@@ -445,6 +545,9 @@ function handleControl(text) {
   } else if (cmd === "web") {
     if (!state.caps?.web) toast("La búsqueda web está desactivada en este servidor");
     else { setWeb(!state.web); toast(state.web ? "Búsqueda web activada: cada consulta te la mostraré" : "Búsqueda web desactivada"); }
+  } else if (cmd === "pentest") {
+    setPentest(!state.pentest);
+    toast(state.pentest ? "Modo pentesting activado (nmap, gobuster, sqlmap, ffuf, nikto)" : "Modo pentesting desactivado");
   } else {
     setEffort(cmd); toast(`Esfuerzo ${cmd}`);
     if (rest) send(rest);
@@ -454,6 +557,7 @@ function handleControl(text) {
 
 async function runAnalysis(text) {
   if (!state.current) state.current = (crypto.randomUUID ? crypto.randomUUID().replace(/-/g, "") : String(Date.now())).slice(0, 12);
+  saveConv(state.current);
   $("input").value = ""; autosize(); hideSlash();
   state.messages.push({ role: "user", content: text });
   state.messages.push({ role: "assistant", content: "_Analizando el proyecto…_" });
@@ -498,13 +602,18 @@ function markStep(step) {
 
 async function send(raw, opts = {}) {
   const text = (raw ?? $("input").value).trim();
-  if (!text || state.streaming) return;
+  const imgs = (state.images || []).map((img) => img.data.replace(/^data:image\/[a-z]+;base64,/, ""));
+  if ((!text && !imgs.length) || state.streaming) return;
   if (/^\/analizar\b/i.test(text)) return runAnalysis(text);
   if (handleControl(text)) return;
   $("input").value = ""; autosize(); hideSlash();
   if (!state.current) state.current = (crypto.randomUUID ? crypto.randomUUID().replace(/-/g, "") : String(Date.now())).slice(0, 12);
+  saveConv(state.current);
 
-  let content = expandSlash(text), display = opts.display ?? text;
+  state.images = [];
+  renderAttachments();
+
+  let content = expandSlash(text || (imgs.length ? "Analiza esta imagen adjunta." : "")), display = opts.display ?? text;
   if (EMBED && $("ctxToggle")?.checked) {
     const ctx = await hostContext();
     const body = ctx && (ctx.selection || ctx.text);
@@ -513,7 +622,7 @@ async function send(raw, opts = {}) {
       display = `📎 ${ctx.file}${ctx.selection ? " (selección)" : ""}\n\n${text}`;
     }
   }
-  state.messages.push({ role: "user", content, display });
+  state.messages.push({ role: "user", content, display, ...(imgs.length ? { images: imgs } : {}) });
   renderMessages();
   setHeader($("topTitle").textContent, null);
 
@@ -525,25 +634,33 @@ async function send(raw, opts = {}) {
 
   let answer = "", stats = null, raf = 0;
   const useAgent = state.mode !== "ask";
-  let logBox = null, answerBox = bubble;
-  if (useAgent) { logBox = el("div", "agent-log"); answerBox = el("div", "agent-answer"); bubble.append(logBox, answerBox); }
+  let logBox = null, answerBox = bubble, ctxBar = null;
+  if (useAgent) {
+    logBox = el("div", "agent-log"); answerBox = el("div", "agent-answer");
+    ctxBar = el("div", "ctx-bar");
+    ctxBar.style.display = "none";
+    const fill = el("div", "ctx-fill"); const label = el("span", "ctx-label", "");
+    ctxBar.append(fill, label);
+    bubble.append(logBox, ctxBar, answerBox);
+  }
   const paint = () => { raf = 0; answerBox.innerHTML = renderMarkdown(answer); box.scrollTop = box.scrollHeight; };
   state.abort = new AbortController();
   setBusy(true);
   // un unico contexto por turno: las tarjetas de herramientas se actualizan entre eventos
-  const agentCtx = { logBox, paint, cards: new Map(), set: (a) => { answer = a; }, get: () => answer, stats: (s) => { stats = s; } };
+  const agentCtx = { logBox, ctxBar, paint, cards: new Map(), set: (a) => { answer = a; }, get: () => answer, stats: (s) => { stats = s; } };
   try {
+    const apiMessages = state.messages.map((m) => ({ role: m.role, content: m.content, ...(m.images && m.images.length ? { images: m.images } : {}) }));
     if (useAgent) {
       await transport.stream("/smartorch/agent/run", {
-        mode: state.mode, approval: $("approvalMode").value, effort: state.effort, web: state.web,
+        mode: state.mode, approval: $("approvalMode").value, effort: state.effort, web: state.web, pentest: state.pentest || false,
         conversation_id: state.current, source: EMBED ? "vscode" : "web",
         workspace: state.workspace || undefined, title: opts.display ?? text,
-        messages: state.messages.map((m) => ({ role: m.role, content: m.content })),
+        messages: apiMessages,
       }, (ev) => agentEvent(ev, agentCtx), state.abort.signal);
     } else await transport.stream("/v1/chat/completions", {
       stream: true, max_tokens: 2048, effort: state.effort, conversation_id: state.current, source: EMBED ? "vscode" : "web",
       workspace: WORKSPACE || undefined, title: opts.display ?? text,
-      messages: state.messages.map((m) => ({ role: m.role, content: m.content })),
+      messages: apiMessages,
     }, (ev) => {
       if (ev.type === "status") markStep(ev.step);
       else if (ev.type === "done") stats = ev;
@@ -704,6 +821,37 @@ async function init() {
   $("stopBtn").onclick = () => state.abort?.abort();
   $("vscodeBtn").onclick = () => { location.href = `vscode://smartorch.smartorch/open?conv=${state.current}`; };
   $("copyMdBtn").onclick = async () => { try { await navigator.clipboard.writeText(await api(`/smartorch/conversations/${state.current}/export`)); toast("Conversación copiada como Markdown"); } catch { toast("No se pudo copiar"); } };
+
+  // Adjuntar imágenes y capturas (botón, paste, drag & drop)
+  const attachBtn = $("attachBtn"), fileInput = $("fileInput");
+  if (attachBtn && fileInput) {
+    attachBtn.onclick = () => fileInput.click();
+    fileInput.onchange = (e) => {
+      Array.from(e.target.files || []).forEach((f) => {
+        const r = new FileReader();
+        r.onload = (ev) => addImage(ev.target.result, f.name);
+        r.readAsDataURL(f);
+      });
+      fileInput.value = "";
+    };
+  }
+  window.addEventListener("paste", handlePaste);
+  const composerBox = document.querySelector(".composer");
+  if (composerBox) {
+    composerBox.addEventListener("dragover", (e) => { e.preventDefault(); composerBox.classList.add("drag-over"); });
+    composerBox.addEventListener("dragleave", () => composerBox.classList.remove("drag-over"));
+    composerBox.addEventListener("drop", (e) => {
+      e.preventDefault(); composerBox.classList.remove("drag-over");
+      if (e.dataTransfer?.files) {
+        Array.from(e.dataTransfer.files).filter((f) => f.type.startsWith("image/")).forEach((f) => {
+          const r = new FileReader();
+          r.onload = (ev) => addImage(ev.target.result, f.name);
+          r.readAsDataURL(f);
+        });
+      }
+    });
+  }
+
   $("messages").addEventListener("click", async (e) => {
     const block = e.target.closest(".codeblock");
     if (!block) return;
@@ -749,7 +897,11 @@ async function init() {
   await checkHealth();
   await loadConversations();
   const want = new URLSearchParams(location.search).get("c");
-  if (want) { try { await openConversation(want, true); } catch { toast("No encontré esa conversación"); } }
+  const restore = want || savedConv();
+  if (restore) {
+    try { await openConversation(restore, true); }
+    catch { saveConv(""); if (want) toast("No encontré esa conversación"); }
+  }
   setInterval(checkHealth, 15000);
   setInterval(loadConversations, 10000);
   input.focus();

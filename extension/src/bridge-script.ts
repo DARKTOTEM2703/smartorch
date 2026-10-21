@@ -26,6 +26,11 @@ export function bridgeScript(workspace: string): string {
   window.SmartOrchNative = {
     workspace: ${JSON.stringify(workspace)},
     post: (msg) => vscode.postMessage(msg),
+    // Estado persistente del webview: la conversación sobrevive a recargas y cambios de ventana.
+    store: {
+      get: () => { try { return (vscode.getState() || {}).conv || ""; } catch { return ""; } },
+      set: (conv) => { try { vscode.setState({ ...(vscode.getState() || {}), conv: conv || "" }); } catch { /* sin estado */ } },
+    },
     transport: {
       request,
       stream: (path, body, onEvent, signal) => new Promise((resolve, reject) => {

@@ -43,32 +43,37 @@ def _ask_line(prompt: str) -> str:
         return ""
 
 
+_DIFF_TOOLS = {"write_file", "edit_file", "multi_replace", "append_file", "edit_function", "add_to_class", "add_test"}
+
+
 def _print_preview(name: str, preview: str) -> None:
     if not preview:
         return
     print()
-    for line in preview.splitlines()[:60]:
-        if name in ("write_file", "edit_file") and line.startswith("+") and not line.startswith("+++"):
+    is_diff = name in _DIFF_TOOLS
+    for line in preview.splitlines()[:80]:
+        if is_diff and line.startswith("+") and not line.startswith("+++"):
             print("    " + _c(C.GREEN, line))
-        elif name in ("write_file", "edit_file") and line.startswith("-") and not line.startswith("---"):
+        elif is_diff and line.startswith("-") and not line.startswith("---"):
             print("    " + _c(C.RED, line))
         elif line.startswith("@@"):
             print("    " + _c(C.CYAN, line))
         else:
             print("    " + _c(C.GRAY, line))
-    if len(preview.splitlines()) > 60:
+    if len(preview.splitlines()) > 80:
         print(_c(C.GRAY, "    [... vista previa recortada]"))
     print()
 
 
-def run_agent(task: str, *, plan: bool = False, effort: str = "normal", approval: str = "ask", web: bool = False,
+def run_agent(task: str, *, plan: bool = False, effort: str = "normal", approval: str = "ask",
+              web: bool = False, pentest: bool = False,
               workspace: str | None = None, messages: list[dict] | None = None) -> dict:
     """Corre una tarea y devuelve {"final": str, "plan": bool}."""
     workspace = os.path.abspath(workspace or os.getcwd())
     body = {
         "messages": messages or [{"role": "user", "content": task}],
         "workspace": workspace, "mode": "plan" if plan else "agent", "approval": approval,
-        "effort": effort, "web": web, "source": "cli", "title": task[:60],
+        "effort": effort, "web": web, "pentest": pentest, "source": "cli", "title": task[:60],
     }
     if cli._conv_id:
         body["conversation_id"] = cli._conv_id
@@ -150,17 +155,18 @@ def run_agent(task: str, *, plan: bool = False, effort: str = "normal", approval
     return result
 
 
-def agent_command(task: str, *, plan: bool, effort: str, approval: str, web: bool, workspace: str | None, yes: bool = False) -> None:
+def agent_command(task: str, *, plan: bool, effort: str, approval: str, web: bool, pentest: bool = False,
+                  workspace: str | None, yes: bool = False) -> None:
     """Punto de entrada: `smartorch agent ...`. Con --plan ofrece ejecutar el plan al terminar."""
     effort = effort if effort in EFFORTS else "normal"
     approval = "auto_edits" if yes and approval == "ask" else (approval if approval in APPROVALS else "ask")
     print()
-    result = run_agent(task, plan=plan, effort=effort, approval=approval, web=web, workspace=workspace)
+    result = run_agent(task, plan=plan, effort=effort, approval=approval, web=web, pentest=pentest, workspace=workspace)
     if plan and result["final"] and result["plan"]:
         print()
         answer = _ask_line(_c(C.YELLOW + C.BOLD, "  ¿Ejecutar este plan? [s/N] ")).lower()
         if answer in ("s", "si", "sí", "y", "yes"):
             print()
             run_agent("Ejecuta el siguiente plan aprobado, paso a paso, y verifica al terminar:\n\n" + result["final"],
-                      plan=False, effort=effort, approval=approval, web=web, workspace=workspace)
+                      plan=False, effort=effort, approval=approval, web=web, pentest=pentest, workspace=workspace)
     print()

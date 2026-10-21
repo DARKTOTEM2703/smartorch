@@ -30,6 +30,20 @@ class GatingTests(unittest.TestCase):
         self.assertFalse(gating.wants_project_context(""))
         self.assertTrue(gating.is_trivial(""))
 
+    def test_casual_messages(self):
+        for text in ["hola", "ola", "riollo", "gracias", "buenos días", "ok!!!", "qué tal"]:
+            self.assertTrue(gating.is_casual(text), text)
+
+    def test_messages_with_content_are_not_casual(self):
+        for text in [
+            "hola, ¿qué hago con el servidor?",
+            "arregla el bug del login",
+            "explícame los decoradores de python",
+            "cómo funciona el watcher",
+            "add a function to compute discounts",
+        ]:
+            self.assertFalse(gating.is_casual(text), text)
+
 
 if __name__ == "__main__":
     unittest.main()

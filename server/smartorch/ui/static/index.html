@@ -74,8 +74,11 @@
         <label class="webtoggle" id="webLabel" title="Permite buscar en internet. Cada consulta te la muestra y la apruebas tú." hidden><input type="checkbox" id="webToggle"> 🌐 Web</label>
         <span class="ws" id="wsChip" hidden></span>
       </div>
+      <div class="attachments" id="attachments" hidden></div>
       <div class="box">
-        <textarea id="input" rows="1" placeholder="Escribe un mensaje o / para comandos…  (Enter envía · Shift+Enter nueva línea)" aria-label="Mensaje"></textarea>
+        <input type="file" id="fileInput" accept="image/*" multiple hidden>
+        <button class="icon-btn attach-btn" id="attachBtn" type="button" title="Adjuntar imagen o captura (o pega con Ctrl+V)" aria-label="Adjuntar imagen">📷</button>
+        <textarea id="input" rows="1" placeholder="Escribe un mensaje o pega una captura con Ctrl+V… (/ para comandos)" aria-label="Mensaje"></textarea>
         <button class="btn primary send" id="sendBtn">Enviar</button>
         <button class="btn danger send" id="stopBtn" hidden>Detener</button>
       </div>

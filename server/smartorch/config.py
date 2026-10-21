@@ -51,6 +51,20 @@ CONTEXT_WINDOWS_BY_MODEL: dict[str, int] = {
 SPECULATIVE_ENABLED  = os.environ.get("SPECULATIVE", "true").lower() == "true"
 SPECULATIVE_MIN_TOKENS = int(os.environ.get("SPECULATIVE_MIN_TOKENS", "300"))
 
+# ── Offloading GPU + RAM ──────────────────────────────
+# num_gpu = -1  → Ollama decide automáticamente (default: intenta todo en VRAM)
+# num_gpu =  0  → CPU only (usa RAM, sin GPU)
+# num_gpu = 25  → 25 capas en GPU, el resto en RAM (útil para 14B con 8GB VRAM)
+# Recomendaciones por hardware:
+#   8GB VRAM + 14B model  → NUM_GPU=25  (~6.5GB VRAM + ~4GB RAM)
+#   8GB VRAM + 7B model   → NUM_GPU=-1  (entra completo)
+#   sin GPU               → NUM_GPU=0
+NUM_GPU = int(os.environ.get("OLLAMA_NUM_GPU", "-1"))
+
+# Tiempo que Ollama mantiene el modelo cargado en memoria (segundos, -1 = siempre)
+# Útil cuando tienes varios modelos: aumenta latencia del primero, elimina recargas
+KEEP_ALIVE = int(os.environ.get("OLLAMA_KEEP_ALIVE", "300"))  # 5 minutos por defecto
+
 # ── Servidor ──────────────────────────────────────────
 HOST       = os.environ.get("SMARTORCH_HOST", "127.0.0.1")  # solo local; Docker/remoto lo cambian con SMARTORCH_HOST
 PORT       = int(os.environ.get("SMARTORCH_PORT", "8080"))

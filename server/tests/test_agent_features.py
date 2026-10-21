@@ -128,7 +128,7 @@ class AgentFeatureTests(unittest.TestCase):
 
     def test_project_memory_file_is_added_to_the_system_prompt(self):
         Path(self.root, "SMARTORCH.md").write_text("Usa siempre type hints y nombres en español.\n", encoding="utf-8")
-        _, fake = self.play([final("ok")], user="hola")
+        _, fake = self.play([final("ok")], user="explícame cómo está organizado este proyecto")
         system = fake.received[0][0]["content"]
         self.assertIn("Instrucciones del proyecto (SMARTORCH.md)", system)
         self.assertIn("type hints", system)

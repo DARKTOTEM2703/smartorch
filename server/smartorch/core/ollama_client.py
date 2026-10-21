@@ -3,7 +3,7 @@ import json
 import urllib.request
 import urllib.error
 from typing import Generator, Union
-from smartorch.config import OLLAMA_URL, MAX_TOKENS_OUT
+from smartorch.config import OLLAMA_URL, MAX_TOKENS_OUT, NUM_GPU, KEEP_ALIVE
 
 
 def chat(
@@ -23,14 +23,16 @@ def chat(
         "total_duration_ms": int,   # duración total en ms
       }
     """
+    options: dict = {"temperature": temperature, "num_predict": max_tokens}
+    if NUM_GPU >= 0:
+        options["num_gpu"] = NUM_GPU
+
     payload = json.dumps({
-        "model": model,
-        "messages": messages,
-        "stream": False,
-        "options": {
-            "temperature": temperature,
-            "num_predict": max_tokens,
-        }
+        "model":      model,
+        "messages":   messages,
+        "stream":     False,
+        "keep_alive": KEEP_ALIVE,
+        "options":    options,
     }).encode()
 
     req = urllib.request.Request(
@@ -84,11 +86,16 @@ def chat_stream(
       - dict {"type":"token_stats", "prompt_tokens": int, "completion_tokens": int,
                "tokens_per_sec": float} como último evento al finalizar
     """
+    stream_options: dict = {"temperature": temperature, "num_predict": max_tokens}
+    if NUM_GPU >= 0:
+        stream_options["num_gpu"] = NUM_GPU
+
     payload = json.dumps({
-        "model": model,
-        "messages": messages,
-        "stream": True,
-        "options": {"temperature": temperature, "num_predict": max_tokens},
+        "model":      model,
+        "messages":   messages,
+        "stream":     True,
+        "keep_alive": KEEP_ALIVE,
+        "options":    stream_options,
     }).encode()
 
     req = urllib.request.Request(
@@ -133,11 +140,16 @@ def generate(model: str, prompt: str, max_tokens: int = 128, temperature: float 
     Con `suffix` el modelo rellena el hueco entre prompt y suffix (FIM) si lo soporta.
     strip=False conserva la indentacion exacta, necesaria para completar en linea.
     """
+    gen_options: dict = {"temperature": temperature, "num_predict": max_tokens}
+    if NUM_GPU >= 0:
+        gen_options["num_gpu"] = NUM_GPU
+
     body = {
-        "model":   model,
-        "prompt":  prompt,
-        "stream":  False,
-        "options": {"temperature": temperature, "num_predict": max_tokens},
+        "model":      model,
+        "prompt":     prompt,
+        "stream":     False,
+        "keep_alive": KEEP_ALIVE,
+        "options":    gen_options,
     }
     if suffix is not None:
         body["suffix"] = suffix

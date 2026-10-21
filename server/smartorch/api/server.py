@@ -117,6 +117,7 @@ async def verify_key(authorization: Optional[str] = Header(None)):
 class Message(BaseModel):
     role: str
     content: str
+    images: Optional[list[str]] = None
 
 class ChatRequest(BaseModel):
     messages: list[Message]
@@ -308,7 +309,7 @@ def _derive_conversation(req: ChatRequest, msgs: list[dict], source: Optional[st
 
 @app.post("/v1/chat/completions", dependencies=[Depends(verify_key)])
 async def chat(req: ChatRequest, x_smartorch_source: Optional[str] = Header(None)):
-    msgs = [{"role": m.role, "content": m.content} for m in req.messages]
+    msgs = [{"role": m.role, "content": m.content, **({"images": m.images} if m.images else {})} for m in req.messages]
     if not msgs:
         raise HTTPException(status_code=400, detail="messages requeridos")
     _derive_conversation(req, msgs, x_smartorch_source)
@@ -522,6 +523,7 @@ class AgentRequest(BaseModel):
     approval: Optional[str] = None           # ask | auto_edits | readonly
     effort: Optional[str] = "normal"         # rapido | normal | maximo
     web: Optional[bool] = False              # busqueda web (cada consulta se aprueba)
+    pentest: Optional[bool] = False          # herramientas de pentesting (nmap, gobuster, sqlmap, ffuf, nikto)
     conversation_id: Optional[str] = None
     source: Optional[str] = "api"
     title: Optional[str] = None
@@ -558,7 +560,7 @@ async def agent_run(req: AgentRequest):
         final, log = "", []
         try:
             for ev in agent_loop.run(msgs, workspace or "", req.model, approval or "ask",
-                                     req.effort or "normal", plan, bool(req.web)):
+                                     req.effort or "normal", plan, bool(req.web), bool(req.pentest)):
                 if ev["type"] == "final" and "agent" not in ev:
                     final = ev["content"]
                 elif ev["type"] == "done":

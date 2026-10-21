@@ -102,7 +102,7 @@ def check_command(command: str) -> Optional[str]:
 
 def is_mutating(tool: str) -> bool:
     """Herramientas que modifican archivos o ejecutan codigo: piden aprobacion y no corren en solo lectura."""
-    return tool in ("write_file", "edit_file", "append_file", "add_to_class", "add_test", "edit_function", "replace_in_files", "run_command", "run_tests")
+    return tool in ("write_file", "edit_file", "multi_replace", "append_file", "add_to_class", "add_test", "edit_function", "replace_in_files", "run_command", "run_tests")
 
 
 def is_network(tool: str) -> bool:
@@ -321,6 +321,36 @@ def edit_file(sb: Sandbox, path: str, old_text: str, new_text: str) -> ToolOutco
     p, _, updated = _edited(sb, path, old_text, new_text)
     p.write_text(updated, encoding="utf-8", newline="")
     return ToolOutcome(True, f"Editado {sb.rel(p)}", file=sb.rel(p))
+
+
+def _multi_edited(sb: Sandbox, path: str, replacements: list[dict]) -> tuple[Path, str, str]:
+    p = sb.resolve(path)
+    sb.check_not_sensitive(p)
+    if p.is_dir():
+        raise SandboxError(f"'{path}' es una carpeta; multi_replace necesita la ruta de un archivo.")
+    if not p.is_file():
+        raise SandboxError(f"'{path}' no existe")
+    if not replacements:
+        raise SandboxError("replacements no puede estar vacío")
+    current = p.read_text(encoding="utf-8", errors="replace")
+    updated = current
+    for item in replacements:
+        old_text = item.get("old_text", "")
+        new_text = item.get("new_text", "")
+        updated = _replace_unique(updated, old_text, new_text)
+    return p, current, updated
+
+
+def preview_multi_replace(sb: Sandbox, path: str, replacements: list[dict]) -> str:
+    p, current, updated = _multi_edited(sb, path, replacements)
+    return _truncate(_diff(current, updated, sb.rel(p)), 6000)
+
+
+def multi_replace(sb: Sandbox, path: str, replacements: list[dict]) -> ToolOutcome:
+    p, _, updated = _multi_edited(sb, path, replacements)
+    p.write_text(updated, encoding="utf-8", newline="")
+    return ToolOutcome(True, f"Aplicados {len(replacements)} reemplazos en {sb.rel(p)}", file=sb.rel(p))
+
 
 
 MAX_REPLACE_FILES = 60
@@ -668,6 +698,8 @@ def proposed_content(sb: Sandbox, name: str, args: dict) -> Optional[dict]:
             _check_overwrite(path, sb.rel(path), content, bool(args.get("overwrite")))
         elif name == "edit_file":
             path, _, content = _edited(sb, args.get("path", ""), args.get("old_text", ""), args.get("new_text", ""))
+        elif name == "multi_replace":
+            path, _, content = _multi_edited(sb, args.get("path", ""), args.get("replacements", []))
         elif name == "append_file":
             path, _, content = _appended(sb, args.get("path", ""), args.get("content", ""))
         elif name == "edit_function":
@@ -705,6 +737,11 @@ TOOL_SPECS = [
     _spec("edit_file", "Reemplaza un fragmento exacto y unico de un archivo. Requiere aprobacion del usuario.",
           {"path": {"type": "string"}, "old_text": {"type": "string"}, "new_text": {"type": "string"}},
           ["path", "old_text", "new_text"]),
+    _spec("multi_replace", "Realiza múltiples reemplazos no contiguos en un mismo archivo de código en un solo paso. Requiere aprobación.",
+          {"path": {"type": "string"},
+           "replacements": {"type": "array", "items": {"type": "object", "properties": {
+               "old_text": {"type": "string"}, "new_text": {"type": "string"}}, "required": ["old_text", "new_text"]}}},
+          ["path", "replacements"]),
     _spec("run_command", "Ejecuta un comando de shell en la raiz del proyecto. Requiere aprobacion del usuario.",
           {"command": {"type": "string"}, "timeout": {"type": "integer", "description": "segundos, maximo 120"}}, ["command"]),
 ]
@@ -752,14 +789,17 @@ EXTRA_SPECS = {
                         {"query": {"type": "string"}}, ["query"]),
     "web_fetch": _spec("web_fetch", "Lee el texto de una pagina publica. El usuario aprueba la URL.",
                        {"url": {"type": "string"}}, ["url"]),
+    "web_inspect": _spec("web_inspect", "Inspecciona un servidor web local (dev server) verificando su estado HTTP, título y contenido.",
+                         {"url": {"type": "string", "description": "URL local o dev server, p. ej. http://127.0.0.1:8080"}}, ["url"]),
 }
 
-READ_TOOLS = ["list_files", "glob", "read_file", "search_text", "symbol_context", "todo_write"]
-EDIT_TOOLS = ["write_file", "edit_file", "edit_function", "append_file", "add_to_class", "add_test", "replace_in_files", "run_command", "run_tests"]
+READ_TOOLS = ["list_files", "glob", "read_file", "search_text", "symbol_context", "todo_write", "web_inspect"]
+EDIT_TOOLS = ["write_file", "edit_file", "multi_replace", "edit_function", "append_file", "add_to_class", "add_test", "replace_in_files", "run_command", "run_tests"]
 
 
-def specs_for(plan: bool = False, explore: bool = False, web: bool = False, edits: bool = True) -> list[dict]:
-    """Herramientas ofrecidas al modelo segun el modo (plan = solo investigar), esfuerzo y si hay web."""
+def specs_for(plan: bool = False, explore: bool = False, web: bool = False, edits: bool = True,
+              pentest: bool = False, root: str = "") -> list[dict]:
+    """Herramientas ofrecidas al modelo segun el modo (plan = solo investigar), esfuerzo, si hay web y MCPs."""
     by_name = {s["function"]["name"]: s for s in TOOL_SPECS}
     by_name.update(EXTRA_SPECS)
     # ask_user solo en modo plan: en modo agente un modelo chico lo usa para esquivar el trabajo
@@ -768,7 +808,16 @@ def specs_for(plan: bool = False, explore: bool = False, web: bool = False, edit
         names.append("explore")
     if web:
         names += ["web_search", "web_fetch"]
-    return [by_name[n] for n in names]
+    if pentest:
+        names += PENTEST_SPECS
+    tools_list = [by_name[n] for n in names]
+    if root:
+        try:
+            from smartorch.agent.mcp_client import MCPManager
+            tools_list.extend(MCPManager.for_root(root).get_tool_specs())
+        except Exception:
+            pass
+    return tools_list
 
 
 _graph_built: dict[str, float] = {}
@@ -790,11 +839,110 @@ def symbol_context(sb: Sandbox, name: str) -> ToolOutcome:
     return ToolOutcome(not text.startswith("No hay ningún símbolo"), text)
 
 
+def web_inspect(sb: Sandbox, url: str) -> ToolOutcome:
+    from smartorch.agent.web import inspect_local_web
+    res = inspect_local_web(url)
+    if res.get("error"):
+        return ToolOutcome(False, f"Error al inspeccionar {url}: {res['error']}")
+    return ToolOutcome(True, f"Estado HTTP: {res['status']}\nTítulo: {res['title']}\nTexto:\n{res['text']}")
+
+
+def web_search(sb: Sandbox, query: str) -> ToolOutcome:
+    from smartorch.agent import web as W
+    if not W.enabled():
+        return ToolOutcome(False, "La búsqueda web está desactivada (SMARTORCH_WEB=0).")
+    try:
+        results = W.search(query)
+        return ToolOutcome(True, W.format_results(results))
+    except W.WebError as e:
+        return ToolOutcome(False, f"Búsqueda fallida: {e}")
+
+
+def web_fetch(sb: Sandbox, url: str) -> ToolOutcome:
+    from smartorch.agent import web as W
+    if not W.enabled():
+        return ToolOutcome(False, "El acceso web está desactivado (SMARTORCH_WEB=0).")
+    try:
+        result = W.fetch(url)
+        body = f"URL: {result['url']}\nTítulo: {result['title']}\n\n{result['text']}"
+        return ToolOutcome(True, W.wrap_untrusted(body, result['url']))
+    except W.WebError as e:
+        return ToolOutcome(False, f"No se pudo leer {url}: {e}")
+
+
+# ── Herramientas de pentesting ───────────────────────────────────────────────
+
+def _pentest_cmd(tool: str, args_str: str, timeout: int = 60) -> ToolOutcome:
+    if not shutil.which(tool):
+        return ToolOutcome(False, f"'{tool}' no está instalado. Instálalo y reinicia el servidor.")
+    cmd = f"{tool} {args_str}"
+    reason = check_command(cmd)
+    if reason:
+        return ToolOutcome(False, reason)
+    try:
+        r = subprocess.run(cmd, shell=True, capture_output=True, text=True,
+                           timeout=min(timeout, MAX_COMMAND_SECONDS), encoding="utf-8", errors="replace")
+    except subprocess.TimeoutExpired:
+        return ToolOutcome(False, f"{tool} excedió {timeout}s")
+    combined = (r.stdout + ("\n[stderr]\n" + r.stderr if r.stderr.strip() else "")).strip()
+    return ToolOutcome(r.returncode == 0 or bool(r.stdout.strip()),
+                       _truncate(combined or "(sin salida)"))
+
+
+def nmap_scan(sb: Sandbox, target: str, flags: str = "-sV -T4 --top-ports 1000") -> ToolOutcome:
+    """Escaneo de puertos y servicios con nmap."""
+    if not target or not target.strip():
+        return ToolOutcome(False, "target no puede estar vacío")
+    safe_target = re.sub(r"[^a-zA-Z0-9./:_-]", "", target.strip())
+    return _pentest_cmd("nmap", f"{flags} {safe_target}", timeout=120)
+
+
+def gobuster_scan(sb: Sandbox, url: str, wordlist: str = "/usr/share/wordlists/dirb/common.txt",
+                  flags: str = "-t 50 -q") -> ToolOutcome:
+    """Enumeración de directorios y archivos con gobuster."""
+    if not url or not url.strip():
+        return ToolOutcome(False, "url no puede estar vacío")
+    if not url.startswith(("http://", "https://")):
+        return ToolOutcome(False, "url debe empezar con http:// o https://")
+    wl = wordlist if os.path.isfile(wordlist) else "common.txt"
+    return _pentest_cmd("gobuster", f"dir -u {url} -w {wl} {flags}", timeout=120)
+
+
+def ffuf_scan(sb: Sandbox, url: str, wordlist: str = "/usr/share/wordlists/dirb/common.txt",
+              flags: str = "-mc 200,301,302,403") -> ToolOutcome:
+    """Fuzzing de URLs/parámetros con ffuf."""
+    if not url or "FUZZ" not in url:
+        return ToolOutcome(False, "url debe contener el marcador FUZZ (p. ej. http://target/FUZZ)")
+    wl = wordlist if os.path.isfile(wordlist) else "common.txt"
+    return _pentest_cmd("ffuf", f"-u {url} -w {wl} {flags}", timeout=120)
+
+
+def sqlmap_scan(sb: Sandbox, url: str, flags: str = "--batch --level=2 --risk=1") -> ToolOutcome:
+    """Detección de inyecciones SQL con sqlmap."""
+    if not url or not url.strip():
+        return ToolOutcome(False, "url no puede estar vacío")
+    if not url.startswith(("http://", "https://")):
+        return ToolOutcome(False, "url debe empezar con http:// o https://")
+    return _pentest_cmd("sqlmap", f"-u {url} {flags}", timeout=120)
+
+
+def nikto_scan(sb: Sandbox, target: str, flags: str = "-nointeractive") -> ToolOutcome:
+    """Escaneo de vulnerabilidades web con nikto."""
+    if not target or not target.strip():
+        return ToolOutcome(False, "target no puede estar vacío")
+    return _pentest_cmd("nikto", f"-h {target} {flags}", timeout=120)
+
+
+PENTEST_TOOLS = {"nmap_scan", "gobuster_scan", "ffuf_scan", "sqlmap_scan", "nikto_scan"}
+
 TOOLS = {
     "symbol_context": symbol_context,
     "list_files": list_files, "read_file": read_file, "search_text": search_text,
-    "write_file": write_file, "edit_file": edit_file, "run_command": run_command,
+    "write_file": write_file, "edit_file": edit_file, "multi_replace": multi_replace, "run_command": run_command,
     "glob": glob_files, "run_tests": run_tests, "replace_in_files": replace_in_files, "append_file": append_file, "add_to_class": add_to_class, "add_test": add_test, "edit_function": edit_function,
+    "web_inspect": web_inspect, "web_search": web_search, "web_fetch": web_fetch,
+    "nmap_scan": nmap_scan, "gobuster_scan": gobuster_scan, "ffuf_scan": ffuf_scan,
+    "sqlmap_scan": sqlmap_scan, "nikto_scan": nikto_scan,
 }
 
 
@@ -804,6 +952,8 @@ def preview(sb: Sandbox, name: str, args: dict) -> str:
         return preview_write(sb, args.get("path", ""), args.get("content", ""), bool(args.get("overwrite")))
     if name == "edit_file":
         return preview_edit(sb, args.get("path", ""), args.get("old_text", ""), args.get("new_text", ""))
+    if name == "multi_replace":
+        return preview_multi_replace(sb, args.get("path", ""), args.get("replacements", []))
     if name == "run_command":
         return str(args.get("command", ""))
     if name == "run_tests":

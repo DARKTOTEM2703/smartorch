@@ -42,6 +42,16 @@ def build(user_text: str, fallback: Optional[Callable[[str], str]] = None) -> st
             parts.append(DIRECTIVE)
             parts.append(structure)
 
+        try:
+            from smartorch.core.skills import find_skills, format_skills_for_prompt
+            loaded_skills = find_skills(root)
+            if loaded_skills:
+                skills_text = format_skills_for_prompt(loaded_skills, user_text)
+                if skills_text:
+                    parts.append(skills_text)
+        except Exception as e:
+            logger.warning(f"[CONTEXT] error cargando skills: {e}")
+
     fragments = ""
     try:
         from smartorch.rag.retriever import search_formatted
