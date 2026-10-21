@@ -634,19 +634,75 @@ def _failure_context(st: RunState, specs: list[dict], tag: Optional[str] = None)
     return block + "\n\nEl fallo está en el código fuente de arriba, no en los tests: corrígelo con edit_function."
 
 
+def _targeted_test_files(edited: set, root: Path) -> list[str]:
+    """
+    Dado el conjunto de archivos editados, devuelve los archivos de tests correspondientes.
+    Estrategia: busca test_<stem>.py o <stem>_test.py en cualquier carpeta tests/ del proyecto.
+    Si no encuentra ninguno, devuelve lista vacia (= correr todos).
+    """
+    stems = set()
+    for rel in edited:
+        p = Path(rel)
+        if "test" not in p.stem.lower():
+            stems.add(p.stem.lower())
+
+    if not stems:
+        return []
+
+    candidates = []
+    for pat in ("tests", "test"):
+        test_dir = root / pat
+        if test_dir.is_dir():
+            for tf in test_dir.rglob("*.py"):
+                name = tf.stem.lower()
+                if any(s in name for s in stems):
+                    candidates.append(str(tf.relative_to(root)))
+    return candidates
+
+
 def _auto_verify(st: RunState, specs: list[dict], convo: list[dict], tag: Optional[str]):
     """
-    Esfuerzo maximo: tras editar, el propio bucle corre los tests (con aprobacion del usuario) y le
-    devuelve el resultado al modelo como una herramienta mas. Devuelve True si el modelo debe corregir.
+    Tras editar, corre los tests relevantes (o todos si no hay coincidencia) y devuelve
+    el resultado al modelo. Devuelve True si el modelo debe corregir.
     """
     if st.plan or not st.eff.run_tests or not st.edited or st.tests_fresh:
         return False
     if "run_tests" not in {s["function"]["name"] for s in specs} or T.detect_test_command(st.root) is None:
         return False
-    result = yield from _execute(st, specs, "run_tests", {}, tag, 0)
-    st.log.append(_describe("run_tests", {}) + ("" if result["ok"] else " — falló"))
-    output = result["output"]
-    must_fix = (not result["ok"]) and st.last_tests_ok is False and st.repairs < st.eff.repair_attempts
+
+    # intentar correr solo los tests del archivo editado
+    targeted = _targeted_test_files(st.edited, st.root)
+    if targeted:
+        import subprocess, sys as _sys
+        env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
+        try:
+            r = subprocess.run(
+                [_sys.executable, "-m", "pytest", *targeted, "-x", "-q", "--tb=short"],
+                cwd=str(st.root), capture_output=True, text=True, timeout=60,
+                encoding="utf-8", errors="replace", env=env,
+            )
+            ok = r.returncode == 0
+            text = (r.stdout + ("\n" + r.stderr if r.stderr.strip() else "")).strip()
+            if len(text) > 3000:
+                text = "[... recortado]\n" + text[-3000:]
+            verdict = "TESTS OK" if ok else "TESTS FALLARON"
+            output = f"{verdict} — {' '.join(targeted)}\n{text or '(sin salida)'}"
+            st.last_tests_ok = ok
+            st.tests_fresh = True
+        except Exception as e:
+            # fallback: correr todos con la herramienta normal
+            targeted = []
+            output = ""
+
+    if not targeted:
+        result = yield from _execute(st, specs, "run_tests", {}, tag, 0)
+        st.log.append(_describe("run_tests", {}) + ("" if result["ok"] else " — falló"))
+        output = result["output"]
+        ok = result["ok"]
+    else:
+        st.log.append(f"targeted_tests({', '.join(targeted)})" + ("" if ok else " — falló"))
+
+    must_fix = (not ok) and st.last_tests_ok is False and st.repairs < st.eff.repair_attempts
     if must_fix:
         st.repairs += 1
         output += (f"\n→ Los tests fallan. Corrige el código con edit_file; los volveré a ejecutar al terminar "
@@ -741,6 +797,34 @@ def run(messages: list[dict], workspace: str, model: Optional[str] = None, appro
     focus = yield from _failure_context(st, specs)
     if focus and convo[-1]["role"] == "user":
         convo[-1] = {**convo[-1], "content": convo[-1]["content"] + "\n\n" + focus}
+
+    # ── Scratchpad pass: el modelo razona brevemente antes de actuar ──────────
+    # Solo en esfuerzo normal/maximo para tareas de accion. El resultado se inyecta
+    # como contexto: el modelo ya sabe que va a hacer antes de empezar a editar.
+    if (not plan and not casual and is_action(user_text)
+            and eff.name in ("normal", "maximo") and task_type in ("bugfix", "feature", "refactor")):
+        scratch_system = (
+            "Eres un ingeniero de software experto. Antes de tocar cualquier archivo, "
+            "razona brevemente sobre la tarea: identifica la causa raiz, los archivos afectados "
+            "y el cambio minimo necesario. Escribe tu razonamiento en 3-5 puntos. "
+            "NO uses herramientas. NO escribas codigo aun. Solo piensa."
+        )
+        scratch_convo = [
+            {"role": "system", "content": scratch_system},
+            {"role": "user", "content": f"Tarea: {user_text[:500]}"},
+        ]
+        try:
+            scratch_msg = _chat(model, scratch_convo, [], eff)
+            scratch_text = (scratch_msg.get("content") or "").strip()
+            if scratch_text and len(scratch_text) > 50:
+                yield {"type": "text", "content": f"💭 Análisis previo:\n{scratch_text}"}
+                if convo[-1]["role"] == "user":
+                    convo[-1] = {**convo[-1],
+                                 "content": convo[-1]["content"]
+                                 + f"\n\n[Análisis previo del problema:]\n{scratch_text[:1200]}"}
+        except Exception:
+            pass  # el scratchpad es opcional; si falla no interrumpe el flujo
+
     base_convo = list(convo)
     _set_active(+1)
     try:
