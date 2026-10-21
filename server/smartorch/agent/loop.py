@@ -733,7 +733,6 @@ def run(messages: list[dict], workspace: str, model: Optional[str] = None, appro
     st = RunState(root=root, sandbox=T.Sandbox(str(root)), eff=eff, approval=approval, plan=plan, web=web_on, model=model)
     user_text = next((m["content"] for m in reversed(messages) if m.get("role") == "user"), "")
     st.protect_tests = _protects_tests(user_text)
-    st.task_type = LN._task_type(user_text)
     # Cuando "Incluir archivo activo" está marcado, el mensaje lleva el contenido del archivo
     # ANTES del texto real del usuario: "Archivo `x.ts` (ts):\n```ts\n...\n```\n\n<texto>".
     # Para saber si el usuario solo saludó, miramos solo lo que escribió, no el adjunto.
@@ -760,6 +759,7 @@ def run(messages: list[dict], workspace: str, model: Optional[str] = None, appro
     ask_rule = ("- Si falta información o hay varias opciones razonables, pregunta con ask_user en vez de adivinar.\n" if plan else
                 "- Si te falta información crítica, termina tu respuesta preguntándola; en lo demás, decide tú y actúa.\n")
     task_type = LN._task_type(user_text) if not casual else "general"
+    st.task_type = task_type
     struct_rules = TASK_STRUCTURE.get(task_type, "") if (not plan and is_action(user_text)) else ""
     system = (CASUAL_SYSTEM if casual else SYSTEM.format(
         ask_rule=ask_rule, name=root.name, extra_auto=extra_auto, needs_approval=needs or "ninguna",
@@ -991,8 +991,7 @@ def run(messages: list[dict], workspace: str, model: Optional[str] = None, appro
         # actualizar patron de error con la estrategia ganadora si hubo reintentos exitosos
         if outcome == "success" and st.first_failure:
             try:
-                import re as _re3
-                m3 = _re3.search(r"(\w*Error|\w*Exception|AssertionError)", st.first_failure)
+                m3 = re.search(r"(\w*Error|\w*Exception|AssertionError)", st.first_failure)
                 if m3:
                     files_str = ", ".join(files_changed[:3]) or "desconocido"
                     strategy = f"Modificar {files_str} ({final[:120]})"
@@ -1090,11 +1089,9 @@ def _retry_hint(st: "RunState", attempt: int = 2, tried_files: Optional[list] = 
                      + "\n".join(f"  • intento {i+1}: {f}" for i, f in enumerate(tried_files)))
 
     failure = st.last_failure or "(sin detalle)"
-    # extraer el tipo de error si es un traceback de Python
-    import re as _re
     err_type = ""
     err_class = ""
-    m = _re.search(r"(\w*Error|\w*Exception|AssertionError)[^\n]*", failure)
+    m = re.search(r"(\w*Error|\w*Exception|AssertionError)[^\n]*", failure)
     if m:
         err_type = f" El error concreto fue: {m.group()[:120]}"
         err_class = m.group().split(":")[0].strip()
@@ -1481,12 +1478,9 @@ def _execute(st: RunState, specs: list[dict], name: str, args: dict, tag: Option
                 st.first_failure = st.first_failure or st.last_failure
                 # guardar patron de error en learning.db para guiar futuros reintentos
                 try:
-                    import re as _re2
-                    from smartorch.core import learning as _LRN2
-                    m2 = _re2.search(r"(\w*Error|\w*Exception|AssertionError)", outcome.output)
+                    m2 = re.search(r"(\w*Error|\w*Exception|AssertionError)", outcome.output)
                     if m2:
-                        # la estrategia se completara cuando el reintento tenga exito
-                        _LRN2.record_error_pattern(m2.group(), st.task_type, "pendiente")
+                        LN.record_error_pattern(m2.group(), st.task_type, "pendiente")
                 except Exception:
                     pass
     yield result(outcome.ok, outcome.output, file=outcome.file)

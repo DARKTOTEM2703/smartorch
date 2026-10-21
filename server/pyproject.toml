@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "smartorch"
-version = "2.1.0"
+version = "2.2.0"
 description = "Local AI coding assistant powered by Ollama — self-critique, PRM, few-shot learning, security RAG"
 readme = "../README.md"
 requires-python = ">=3.10"
