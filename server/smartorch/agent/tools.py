@@ -814,6 +814,28 @@ EXTRA_SPECS = {
                         {"target": {"type": "string", "description": "IP, hostname o URL del objetivo"},
                          "flags": {"type": "string", "description": "flags adicionales"}},
                         ["target"]),
+    # ── Security analysis tools ─────────────────────────────────────────────
+    "sast_scan": _spec("sast_scan", "Análisis estático de seguridad con bandit (Python). Detecta vulnerabilidades en código.",
+                       {"path": {"type": "string", "description": "directorio o archivo Python a escanear"},
+                        "severity": {"type": "string", "description": "nivel mínimo: low|medium|high (default: medium)"}},
+                       []),
+    "secret_scan": _spec("secret_scan", "Busca secretos hardcodeados (API keys, passwords, tokens) en el proyecto.",
+                         {"path": {"type": "string", "description": "directorio a escanear (default: workspace raíz)"}},
+                         []),
+    "dep_audit": _spec("dep_audit", "Audita dependencias Python y npm en busca de vulnerabilidades conocidas (CVEs).",
+                       {"path": {"type": "string", "description": "directorio del proyecto"}},
+                       []),
+    "yara_scan": _spec("yara_scan", "Escanea archivos con una regla YARA. Útil para detectar malware, patrones o IOCs.",
+                       {"rule": {"type": "string", "description": "texto de la regla YARA completa"},
+                        "target": {"type": "string", "description": "archivo o directorio a escanear"}},
+                       ["rule", "target"]),
+    "binary_info": _spec("binary_info", "Analiza un archivo binario: tipo, tamaño, entropía, magic bytes.",
+                         {"path": {"type": "string", "description": "ruta al archivo binario"}},
+                         ["path"]),
+    "binary_strings": _spec("binary_strings", "Extrae strings ASCII/UTF-16 de un binario (como el comando 'strings').",
+                            {"path": {"type": "string", "description": "ruta al archivo binario"},
+                             "min_length": {"type": "integer", "description": "longitud mínima de string (default: 6)"}},
+                            ["path"]),
 }
 
 READ_TOOLS = ["list_files", "glob", "read_file", "search_text", "symbol_context", "todo_write", "web_inspect"]
@@ -832,7 +854,7 @@ def specs_for(plan: bool = False, explore: bool = False, web: bool = False, edit
     if web:
         names += ["web_search", "web_fetch"]
     if pentest:
-        names += list(PENTEST_TOOLS)
+        names += list(PENTEST_TOOLS) + SECURITY_ANALYSIS_TOOLS
     tools_list = [by_name[n] for n in names]
     if root:
         try:
@@ -957,6 +979,60 @@ def nikto_scan(sb: Sandbox, target: str, flags: str = "-nointeractive") -> ToolO
 
 
 PENTEST_TOOLS = {"nmap_scan", "gobuster_scan", "ffuf_scan", "sqlmap_scan", "nikto_scan"}
+SECURITY_ANALYSIS_TOOLS = ["sast_scan", "secret_scan", "dep_audit", "yara_scan", "binary_info", "binary_strings"]
+
+
+def sast_scan(sb: Sandbox, path: str = ".", severity: str = "medium") -> ToolOutcome:
+    """Análisis estático de seguridad (bandit) en código Python."""
+    from smartorch.security.sast import run_bandit, format_findings
+    resolved = str(sb.root) if path == "." else str(sb.resolve(path))
+    result = run_bandit(resolved, severity=severity)
+    return ToolOutcome(result.get("error") is None, format_findings(result))
+
+
+def secret_scan(sb: Sandbox, path: str = ".") -> ToolOutcome:
+    """Detecta secretos hardcodeados en el proyecto."""
+    from smartorch.security.secrets import scan_project, format_findings
+    resolved = str(sb.root) if path == "." else str(sb.resolve(path))
+    result = scan_project(resolved)
+    return ToolOutcome(True, format_findings(result))
+
+
+def dep_audit(sb: Sandbox, path: str = ".") -> ToolOutcome:
+    """Audita vulnerabilidades en dependencias Python y npm."""
+    from smartorch.security.deps import scan_python_deps, scan_npm_deps, format_findings
+    resolved = str(sb.root) if path == "." else str(sb.resolve(path))
+    py_result = scan_python_deps(resolved)
+    npm_result = scan_npm_deps(resolved)
+    return ToolOutcome(True, format_findings(py_result, npm_result))
+
+
+def yara_scan(sb: Sandbox, rule: str, target: str) -> ToolOutcome:
+    """Escanea archivos con una regla YARA."""
+    from smartorch.security.yara_runner import scan_with_rule, format_matches
+    resolved = str(sb.resolve(target))
+    try:
+        matches = scan_with_rule(rule, resolved, is_text=True)
+        return ToolOutcome(True, format_matches(matches))
+    except (RuntimeError, ValueError) as e:
+        return ToolOutcome(False, str(e))
+
+
+def binary_info(sb: Sandbox, path: str) -> ToolOutcome:
+    """Analiza un archivo binario."""
+    from smartorch.security.binary import file_info, format_info
+    info = file_info(str(sb.resolve(path)))
+    return ToolOutcome("error" not in info, format_info(info))
+
+
+def binary_strings(sb: Sandbox, path: str, min_length: int = 6) -> ToolOutcome:
+    """Extrae strings de un binario."""
+    from smartorch.security.binary import file_info, extract_strings, format_info
+    resolved = str(sb.resolve(path))
+    info = file_info(resolved)
+    strings = extract_strings(resolved, min_length=min_length)
+    return ToolOutcome(True, format_info(info, strings))
+
 
 TOOLS = {
     "symbol_context": symbol_context,
@@ -966,6 +1042,8 @@ TOOLS = {
     "web_inspect": web_inspect, "web_search": web_search, "web_fetch": web_fetch,
     "nmap_scan": nmap_scan, "gobuster_scan": gobuster_scan, "ffuf_scan": ffuf_scan,
     "sqlmap_scan": sqlmap_scan, "nikto_scan": nikto_scan,
+    "sast_scan": sast_scan, "secret_scan": secret_scan, "dep_audit": dep_audit,
+    "yara_scan": yara_scan, "binary_info": binary_info, "binary_strings": binary_strings,
 }
 
 
