@@ -185,6 +185,7 @@ class RunState:
     repairs: int = 0
     listing: dict = field(default_factory=dict)
     log: list = field(default_factory=list)
+    task_type: str = "general"
 
 
 # ── Utilidades ───────────────────────────────────────────────────────────────
@@ -732,6 +733,7 @@ def run(messages: list[dict], workspace: str, model: Optional[str] = None, appro
     st = RunState(root=root, sandbox=T.Sandbox(str(root)), eff=eff, approval=approval, plan=plan, web=web_on, model=model)
     user_text = next((m["content"] for m in reversed(messages) if m.get("role") == "user"), "")
     st.protect_tests = _protects_tests(user_text)
+    st.task_type = LN._task_type(user_text)
     # Cuando "Incluir archivo activo" está marcado, el mensaje lleva el contenido del archivo
     # ANTES del texto real del usuario: "Archivo `x.ts` (ts):\n```ts\n...\n```\n\n<texto>".
     # Para saber si el usuario solo saludó, miramos solo lo que escribió, no el adjunto.
@@ -1101,7 +1103,7 @@ def _retry_hint(st: "RunState", attempt: int = 2, tried_files: Optional[list] = 
     pattern_hint = ""
     try:
         from smartorch.core import learning as _LRN
-        patterns = _LRN.get_error_patterns(getattr(st, "task_type_hint", "general"), err_class)
+        patterns = _LRN.get_error_patterns(st.task_type, err_class)
         patterns = [p for p in patterns if p != "pendiente"]
         if patterns:
             pattern_hint = "\n[Estrategias que funcionaron para este tipo de error antes:]\n" + \
@@ -1484,7 +1486,7 @@ def _execute(st: RunState, specs: list[dict], name: str, args: dict, tag: Option
                     m2 = _re2.search(r"(\w*Error|\w*Exception|AssertionError)", outcome.output)
                     if m2:
                         # la estrategia se completara cuando el reintento tenga exito
-                        _LRN2.record_error_pattern(m2.group(), getattr(st, "task_type_hint", "general"), "pendiente")
+                        _LRN2.record_error_pattern(m2.group(), st.task_type, "pendiente")
                 except Exception:
                     pass
     yield result(outcome.ok, outcome.output, file=outcome.file)
