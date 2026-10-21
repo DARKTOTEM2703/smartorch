@@ -791,6 +791,29 @@ EXTRA_SPECS = {
                        {"url": {"type": "string"}}, ["url"]),
     "web_inspect": _spec("web_inspect", "Inspecciona un servidor web local (dev server) verificando su estado HTTP, título y contenido.",
                          {"url": {"type": "string", "description": "URL local o dev server, p. ej. http://127.0.0.1:8080"}}, ["url"]),
+    # ── Pentest tools ───────────────────────────────────────────────────────────
+    "nmap_scan": _spec("nmap_scan", "Escaneo de puertos y servicios con nmap. Requiere aprobación del usuario.",
+                       {"target": {"type": "string", "description": "IP o hostname a escanear"},
+                        "flags": {"type": "string", "description": "flags adicionales, por defecto -sV -T4 --top-ports 1000"}},
+                       ["target"]),
+    "gobuster_scan": _spec("gobuster_scan", "Enumeración de directorios y archivos con gobuster. Requiere aprobación.",
+                           {"url": {"type": "string", "description": "URL base, debe empezar con http:// o https://"},
+                            "wordlist": {"type": "string", "description": "ruta al wordlist"},
+                            "flags": {"type": "string", "description": "flags adicionales"}},
+                           ["url"]),
+    "ffuf_scan": _spec("ffuf_scan", "Fuzzing de URLs con ffuf. La URL debe contener el marcador FUZZ. Requiere aprobación.",
+                       {"url": {"type": "string", "description": "URL con marcador FUZZ, p. ej. http://target/FUZZ"},
+                        "wordlist": {"type": "string", "description": "ruta al wordlist"},
+                        "flags": {"type": "string", "description": "flags adicionales"}},
+                       ["url"]),
+    "sqlmap_scan": _spec("sqlmap_scan", "Detección de inyecciones SQL con sqlmap. Requiere aprobación.",
+                         {"url": {"type": "string", "description": "URL con parámetro vulnerable"},
+                          "flags": {"type": "string", "description": "flags adicionales, por defecto --batch --level=2 --risk=1"}},
+                         ["url"]),
+    "nikto_scan": _spec("nikto_scan", "Escaneo de vulnerabilidades web con nikto. Requiere aprobación.",
+                        {"target": {"type": "string", "description": "IP, hostname o URL del objetivo"},
+                         "flags": {"type": "string", "description": "flags adicionales"}},
+                        ["target"]),
 }
 
 READ_TOOLS = ["list_files", "glob", "read_file", "search_text", "symbol_context", "todo_write", "web_inspect"]
@@ -809,7 +832,7 @@ def specs_for(plan: bool = False, explore: bool = False, web: bool = False, edit
     if web:
         names += ["web_search", "web_fetch"]
     if pentest:
-        names += PENTEST_SPECS
+        names += list(PENTEST_TOOLS)
     tools_list = [by_name[n] for n in names]
     if root:
         try:
