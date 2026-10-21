@@ -1,0 +1,163 @@
+"""
+Self-critique y PRM (Process Reward Model) ligeros para SmartOrch.
+
+Self-critique: tras generar codigo, el modelo draft (1.5b) evalua la respuesta
+con una rubrica especifica al tipo de tarea. Si encuentra problemas, se inyectan
+como contexto y el modelo principal corrige.
+
+PRM: para tareas de bugfix en esfuerzo maximo, genera dos candidatos con
+temperaturas distintas y el modelo draft elige el mejor segun criterios objetivos.
+
+Consumo:
+  - Self-critique: ~1-2s extra (modelo 1.5b, prompt corto)
+  - PRM: solo en esfuerzo maximo y con failure context (tarea real de bugfix)
+"""
+import json
+import re
+from typing import Optional
+
+from smartorch.config import MODELS, OLLAMA_URL
+
+_CRITIC_MODEL = MODELS.get("draft", "qwen2.5-coder:1.5b")
+
+# ── Rubricas por tipo de tarea ────────────────────────────────────────────────
+
+_RUBRICS = {
+    "bugfix": """Revisa esta solucion de bugfix. Responde SOLO con JSON: {"issues": [...], "ok": bool}
+Criterios:
+1. La solucion modifica el archivo correcto donde esta el bug (no un test)
+2. El fix no introduce nuevas llamadas que puedan fallar (None.method, indice fuera de rango)
+3. Si habia un caso edge (lista vacia, division por cero, None), esta cubierto
+4. No borra ni cambia el comportamiento de otras funciones no relacionadas""",
+
+    "feature": """Revisa esta implementacion de feature. Responde SOLO con JSON: {"issues": [...], "ok": bool}
+Criterios:
+1. La funcion nueva tiene los parametros correctos segun la tarea
+2. El valor de retorno tiene el tipo correcto (no None cuando se espera lista)
+3. Hay validacion de entrada si el usuario puede pasar datos invalidos
+4. Si la tarea pedia un test, existe en el archivo correcto""",
+
+    "refactor": """Revisa este refactor. Responde SOLO con JSON: {"issues": [...], "ok": bool}
+Criterios:
+1. La interfaz publica (nombre de funcion, parametros) no cambio sin necesidad
+2. No se elimino funcionalidad existente
+3. Los imports innecesarios se quitaron
+4. El codigo resultante es mas corto o mas legible que el original""",
+
+    "test": """Revisa estos tests. Responde SOLO con JSON: {"issues": [...], "ok": bool}
+Criterios:
+1. Cada test prueba UNA cosa (no mezcla assertions de conceptos distintos)
+2. El import del modulo bajo test es correcto (ruta relativa vs absoluta)
+3. Hay al menos un caso edge (lista vacia, valor 0, None, string vacio)
+4. Los nombres de los tests describen lo que prueban""",
+
+    "general": """Revisa esta respuesta de codigo. Responde SOLO con JSON: {"issues": [...], "ok": bool}
+Criterios:
+1. El codigo es sintaticamente correcto (no hay SyntaxError obvio)
+2. Las variables usadas estan definidas antes de usarse
+3. Los returns tienen el tipo esperado
+4. No hay codigo muerto o comentarios que reemplacen a codigo real""",
+}
+
+# ── PRM prompt ────────────────────────────────────────────────────────────────
+
+_PRM_PROMPT = """Tienes dos soluciones para el mismo bug. Elige la mejor.
+Responde SOLO con JSON: {{"winner": 1 o 2, "reason": "una frase"}}
+
+BUG ORIGINAL:
+{failure}
+
+SOLUCION 1:
+{sol1}
+
+SOLUCION 2:
+{sol2}
+
+Criterios de evaluacion (en orden de importancia):
+1. Cual corrige la causa raiz del bug (no solo el sintoma)
+2. Cual maneja mejor los casos edge
+3. Cual es mas simple y legible"""
+
+
+def _ollama_chat(prompt: str, system: str = "", temperature: float = 0.0) -> str:
+    """Llamada directa a Ollama para el modelo draft (sin historial, sin tools)."""
+    import urllib.request
+    import urllib.error
+
+    body = json.dumps({
+        "model": _CRITIC_MODEL,
+        "messages": ([{"role": "system", "content": system}] if system else []) + [{"role": "user", "content": prompt}],
+        "stream": False,
+        "options": {"temperature": temperature, "num_predict": 300},
+    }).encode()
+    req = urllib.request.Request(
+        OLLAMA_URL + "/api/chat",
+        data=body,
+        headers={"Content-Type": "application/json"},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            data = json.loads(resp.read())
+            return data.get("message", {}).get("content", "")
+    except Exception:
+        return ""
+
+
+def _parse_json(text: str) -> Optional[dict]:
+    match = re.search(r"\{.*\}", text, re.S)
+    if not match:
+        return None
+    try:
+        return json.loads(match.group())
+    except (json.JSONDecodeError, ValueError):
+        return None
+
+
+# ── Self-critique ─────────────────────────────────────────────────────────────
+
+def critique(task: str, solution_summary: str, task_type: str = "general") -> Optional[list[str]]:
+    """
+    Evalua la solucion con el modelo draft segun una rubrica.
+    Devuelve lista de issues encontrados, o None si todo esta bien.
+    El resultado se inyecta en el contexto para que el modelo principal corrija.
+    """
+    rubric = _RUBRICS.get(task_type, _RUBRICS["general"])
+    prompt = f"{rubric}\n\nTarea: {task[:300]}\n\nSolucion aplicada:\n{solution_summary[:800]}"
+    raw = _ollama_chat(prompt, temperature=0.0)
+    result = _parse_json(raw)
+    if not result:
+        return None
+    issues = result.get("issues", [])
+    ok = result.get("ok", True)
+    if ok or not issues:
+        return None
+    return [str(i) for i in issues if i]
+
+
+def format_critique(issues: list[str]) -> str:
+    """Texto para inyectar como mensaje del sistema antes de la correccion."""
+    lines = ["[Auto-revision detectó posibles problemas en la solución anterior:]"]
+    for i, issue in enumerate(issues, 1):
+        lines.append(f"  {i}. {issue}")
+    lines.append("Por favor corrige estos puntos antes de responder al usuario.")
+    return "\n".join(lines)
+
+
+# ── PRM ───────────────────────────────────────────────────────────────────────
+
+def pick_best(failure_ctx: str, sol1: str, sol2: str) -> int:
+    """
+    Elige entre dos soluciones candidatas para un bugfix.
+    Devuelve 1 o 2. En caso de empate o error, devuelve 1.
+    """
+    prompt = _PRM_PROMPT.format(
+        failure=failure_ctx[:600],
+        sol1=sol1[:600],
+        sol2=sol2[:600],
+    )
+    raw = _ollama_chat(prompt, temperature=0.0)
+    result = _parse_json(raw)
+    if not result:
+        return 1
+    winner = result.get("winner", 1)
+    return int(winner) if winner in (1, 2) else 1

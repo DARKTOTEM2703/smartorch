@@ -593,6 +593,14 @@ def _repl(resume_id: str | None = None):
             _cmd_status()
             continue
 
+        if raw in ("/learn", "/learning"):
+            _cmd_learning()
+            continue
+
+        if raw == "/export":
+            _cmd_export()
+            continue
+
         if raw in ("/reconectar", "/reconnect"):
             if _ensure_ollama(ask=False):
                 print(_c(C.GREEN, "  Ollama conectado."))
@@ -765,6 +773,46 @@ def _cmd_status():
         print(f"  Hit rate:    {_c(hr_color, f'{hit_rate:.1f}%')}")
         print(f"  Entradas:    {_c(C.GRAY, str(cache.get('entries', 0)))}")
 
+    print()
+
+
+def _cmd_learning():
+    """Muestra estadisticas del aprendizaje acumulado."""
+    try:
+        data = _request("GET", "/smartorch/learning", timeout=8)
+    except Exception as e:
+        print(_c(C.RED, f"  Error: {e}"))
+        return
+    print()
+    print(_c(C.BOLD, "  SmartOrch — Aprendizaje acumulado"))
+    print(_c(C.GRAY, "  " + "─" * 40))
+    print(f"  Experiencias:   {_c(C.WHITE, str(data.get('total', 0)))}")
+    print(f"  Exitosas:       {_c(C.GREEN, str(data.get('success', 0)))} ({int(data.get('success_rate', 0) * 100)}%)")
+    by_type = data.get("by_type", {})
+    if by_type:
+        print(_c(C.BOLD, "\n  Por tipo:"))
+        for ttype, count in sorted(by_type.items(), key=lambda x: -x[1]):
+            bar = "█" * min(count, 20)
+            print(f"    {ttype:<12} {_c(C.CYAN, bar)} {count}")
+    print()
+    print(_c(C.GRAY, "  Escribe /export para exportar el dataset de fine-tuning"))
+    print()
+
+
+def _cmd_export():
+    """Exporta el dataset de fine-tuning en formato Alpaca (JSONL)."""
+    try:
+        data = _request("POST", "/smartorch/learning/export", {}, timeout=15)
+    except Exception as e:
+        print(_c(C.RED, f"  Error: {e}"))
+        return
+    rows = data.get("exported", 0)
+    path = data.get("path", "")
+    if rows:
+        print(_c(C.GREEN, f"  Dataset exportado: {rows} ejemplos → {path}"))
+        print(_c(C.GRAY, "  Para fine-tuning con LoRA: usa unsloth con ese JSONL como datos de entrenamiento"))
+    else:
+        print(_c(C.YELLOW, "  Aun no hay suficientes ejemplos. Usa el agente y deja que aprenda."))
     print()
 
 

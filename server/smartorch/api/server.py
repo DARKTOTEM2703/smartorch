@@ -515,6 +515,21 @@ async def data_dir_info():
     return await asyncio.to_thread(datadir.info)
 
 
+@app.get("/smartorch/learning", dependencies=[Depends(verify_key)])
+async def learning_stats():
+    """Estadisticas del aprendizaje acumulado."""
+    from smartorch.core import learning as LN
+    return await asyncio.to_thread(LN.stats)
+
+
+@app.post("/smartorch/learning/export", dependencies=[Depends(verify_key)])
+async def export_dataset():
+    """Exporta el dataset de fine-tuning como JSONL (formato Alpaca)."""
+    from smartorch.core import learning as LN
+    rows = await asyncio.to_thread(LN.export_dataset)
+    return {"exported": rows, "path": LN._EXPORT_PATH}
+
+
 class AgentRequest(BaseModel):
     messages: list[Message]
     workspace: Optional[str] = None
