@@ -143,6 +143,42 @@ def format_critique(issues: list[str]) -> str:
     return "\n".join(lines)
 
 
+# ── Confidence scoring ────────────────────────────────────────────────────────
+
+_CONFIDENCE_PROMPT = """Evalua esta solucion de programacion. Responde SOLO con JSON:
+{{"score": 0-10, "reason": "una frase breve"}}
+
+Criterios (cada uno vale ~2 puntos):
+1. La solucion modifica el archivo correcto (no un archivo de tests)
+2. El cambio es especifico (no borra ni agrega codigo innecesario)
+3. Cubre el caso edge mas probable (None, division por cero, lista vacia...)
+4. El codigo nuevo es sintacticamente correcto
+5. La solucion es coherente con la descripcion de la tarea
+
+Tarea: {task}
+
+Solucion generada:
+{solution}"""
+
+
+def confidence_score(task: str, solution: str) -> tuple[int, str]:
+    """
+    Pide al modelo draft que evalue la confianza en la solucion (0-10).
+    Devuelve (score, razon). Si falla, devuelve (7, "") — confianza neutral.
+    """
+    prompt = _CONFIDENCE_PROMPT.format(task=task[:300], solution=solution[:800])
+    raw = _ollama_chat(prompt, temperature=0.0)
+    result = _parse_json(raw)
+    if not result:
+        return 7, ""
+    score = result.get("score", 7)
+    try:
+        score = max(0, min(10, int(score)))
+    except (TypeError, ValueError):
+        score = 7
+    return score, result.get("reason", "")
+
+
 # ── Ensemble voting ───────────────────────────────────────────────────────────
 
 _ENSEMBLE_PROMPT = """Analiza este problema de programacion y responde SOLO con JSON:

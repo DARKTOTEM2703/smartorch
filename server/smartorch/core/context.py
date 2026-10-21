@@ -29,8 +29,10 @@ def _structure(root: str) -> str:
     return "Estructura real del proyecto (analizada):\n" + analysis.overview(profile)
 
 
-def build(user_text: str, fallback: Optional[Callable[[str], str]] = None) -> str:
-    """Devuelve el contexto a inyectar, o '' si el mensaje no lo necesita."""
+def build(user_text: str, fallback: Optional[Callable[[str], str]] = None,
+          task_type: str = "general") -> str:
+    """Devuelve el contexto a inyectar, o '' si el mensaje no lo necesita.
+    task_type se pasa al retriever para activar el boost por call-graph en bugfixes."""
     if not gating.wants_project_context(user_text):
         return ""
     parts: list[str] = []
@@ -56,7 +58,8 @@ def build(user_text: str, fallback: Optional[Callable[[str], str]] = None) -> st
     try:
         from smartorch.rag.retriever import search_formatted
         knobs = effort_mod.current().chat
-        fragments = search_formatted(user_text, top_k=knobs.rag_top_k, max_chars=knobs.rag_chars)
+        fragments = search_formatted(user_text, top_k=knobs.rag_top_k,
+                                     max_chars=knobs.rag_chars, task_type=task_type)
     except ImportError:
         fragments = ""
     if not fragments and fallback:

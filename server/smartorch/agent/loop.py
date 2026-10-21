@@ -798,6 +798,34 @@ def run(messages: list[dict], workspace: str, model: Optional[str] = None, appro
     if focus and convo[-1]["role"] == "user":
         convo[-1] = {**convo[-1], "content": convo[-1]["content"] + "\n\n" + focus}
 
+    # ── TDD automático: escribe el test que falla ANTES de editar código ────────
+    # Solo bugfix en normal/maximo con tests detectables. El modelo tiene un pase
+    # restringido (solo add_test): debe escribir un test que reproduce el bug.
+    # Ese test queda en el repo y el loop principal lo usará como señal de éxito.
+    tdd_test_written = False
+    if (not plan and not casual and task_type == "bugfix"
+            and eff.name in ("normal", "maximo") and is_action(user_text)
+            and T.detect_test_command(st.root) is not None):
+        tdd_specs = [s for s in specs if s["function"]["name"] in
+                     ("read_file", "glob", "symbol_context", "search_text", "add_test", "run_tests")]
+        if any(s["function"]["name"] == "add_test" for s in tdd_specs):
+            tdd_convo = list(convo)
+            tdd_msg = (
+                "FASE TDD: Antes de arreglar nada, escribe un test que reproduzca el bug descrito. "
+                "Usa add_test con assertions que fallen ahora y pasen cuando el bug esté corregido. "
+                "Solo puedes leer archivos y agregar un test. NO edites código fuente aún."
+            )
+            if tdd_convo[-1]["role"] == "user":
+                tdd_convo[-1] = {**tdd_convo[-1], "content": tdd_convo[-1]["content"] + "\n\n" + tdd_msg}
+            yield {"type": "text", "content": "🧪 TDD: escribiendo test que reproduce el bug..."}
+            tdd_before = set(st.edited)
+            tdd_final, _ = yield from _loop(tdd_convo, st, tdd_specs, user_text, 4, tag=None, depth=1)
+            tdd_test_written = bool(st.edited - tdd_before)
+            if tdd_test_written:
+                yield {"type": "text", "content": "✅ Test escrito. Ahora arreglo el código para que pase."}
+            else:
+                yield {"type": "text", "content": "⚠ No se pudo escribir el test TDD, continuando sin él."}
+
     # ── Scratchpad pass: el modelo razona brevemente antes de actuar ──────────
     # Solo en esfuerzo normal/maximo para tareas de accion. El resultado se inyecta
     # como contexto: el modelo ya sabe que va a hacer antes de empezar a editar.
@@ -884,9 +912,16 @@ def run(messages: list[dict], workspace: str, model: Optional[str] = None, appro
         _set_active(-1)
 
     # ── Self-critique: el modelo draft revisa la solucion antes de cerrar ──────
+    # Activa en normal/maximo, O en cualquier esfuerzo si confidence < 6
     critique_result = None
+    conf_score, conf_reason = 10, ""
+    if not plan and not casual and not st.errored and st.edited and final and task_type in ("bugfix", "feature", "test"):
+        conf_score, conf_reason = _safe(CR.confidence_score, user_text, final) or (7, "")
+        if conf_score < 6:
+            yield {"type": "text", "content": f"⚠ Confianza baja ({conf_score}/10): {conf_reason} — activando revisión..."}
     if (not plan and not casual and not st.errored and st.edited
-            and eff.name in ("normal", "maximo") and task_type in ("bugfix", "feature", "test")):
+            and (eff.name in ("normal", "maximo") or conf_score < 6)
+            and task_type in ("bugfix", "feature", "test")):
         issues = _safe(CR.critique, user_text, final or "", task_type)
         if issues:
             critique_result = issues
@@ -898,6 +933,33 @@ def run(messages: list[dict], workspace: str, model: Optional[str] = None, appro
                 correction, _ = yield from _loop(convo, st, specs, user_text, 2, tag=None, depth=1)
                 if correction:
                     final = correction
+
+    # ── Escalado adaptativo de esfuerzo ─────────────────────────────────────
+    # Si los tests siguen fallando tras agotar los reintentos en esfuerzo normal,
+    # escala automaticamente a maximo y reintenta con todas las tecnicas activas.
+    if (not plan and not casual and not st.errored and eff.name == "normal"
+            and st.last_tests_ok is False and is_action(user_text)
+            and task_type in ("bugfix", "feature")):
+        yield {"type": "text", "content": "⬆ Escalando a esfuerzo máximo para resolver los tests fallidos..."}
+        eff_max = effort_mod.get("maximo")
+        st.eff = eff_max
+        st.repairs = 0
+        specs_max = T.specs_for(plan=False, explore=eff_max.explore and big and not casual,
+                                web=web_on, pentest=pentest, edits=True)
+        limit_max = eff_max.max_steps
+        # ensemble para el escalado
+        ens_ctx = _safe(CR.ensemble_vote, user_text, st.last_failure or "", 3)
+        escalate_convo = list(base_convo)
+        escalate_hint = (
+            f"[ESCALADO A MAXIMO] Los intentos anteriores fallaron. "
+            f"Ahora tienes más pasos y todas las técnicas activas.\n"
+            + (ens_ctx or "") + "\nLee el código antes de editar. Causa raíz primero."
+        )
+        escalate_convo[-1] = {**escalate_convo[-1],
+                               "content": escalate_convo[-1]["content"] + "\n\n" + escalate_hint}
+        _rollback(st)
+        final, more = yield from _loop(escalate_convo, st, specs_max, user_text, limit_max, tag=None, depth=0)
+        steps += more
 
     # ── Registro en learning.py ──────────────────────────────────────────────
     if not plan and not casual and st.edited and final:
