@@ -28,6 +28,45 @@ import time
 import urllib.error
 import urllib.request
 
+
+def _detect_ram_gb() -> float:
+    """Devuelve la RAM total del sistema en GB (best-effort, 0 si no se puede detectar)."""
+    try:
+        if platform.system() == "Windows":
+            import ctypes
+            class _MEMSTATUS(ctypes.Structure):
+                _fields_ = [("dwLength", ctypes.c_ulong), ("dwMemoryLoad", ctypes.c_ulong),
+                             ("ullTotalPhys", ctypes.c_ulonglong), ("ullAvailPhys", ctypes.c_ulonglong),
+                             ("ullTotalPageFile", ctypes.c_ulonglong), ("ullAvailPageFile", ctypes.c_ulonglong),
+                             ("ullTotalVirtual", ctypes.c_ulonglong), ("ullAvailVirtual", ctypes.c_ulonglong),
+                             ("ullAvailExtendedVirtual", ctypes.c_ulonglong)]
+            ms = _MEMSTATUS()
+            ms.dwLength = ctypes.sizeof(_MEMSTATUS)
+            ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(ms))
+            return ms.ullTotalPhys / 1_073_741_824
+        elif platform.system() == "Linux":
+            with open("/proc/meminfo") as f:
+                for line in f:
+                    if line.startswith("MemTotal:"):
+                        return int(line.split()[1]) / 1_048_576
+        elif platform.system() == "Darwin":
+            out = subprocess.check_output(["sysctl", "-n", "hw.memsize"], text=True)
+            return int(out.strip()) / 1_073_741_824
+    except Exception:
+        pass
+    return 0.0
+
+
+def _recommend_model(ram_gb: float) -> str:
+    """Elige el modelo más capaz que cabe en la RAM/VRAM disponible."""
+    if ram_gb >= 20:
+        return "qwen2.5-coder:32b"
+    if ram_gb >= 9:
+        return "qwen2.5-coder:14b"
+    if ram_gb >= 6:
+        return "qwen2.5-coder:7b"
+    return "qwen2.5-coder:1.5b"
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 SERVER_DIR = os.path.join(HERE, "server")
 VENV_DIR = os.path.join(SERVER_DIR, ".venv")
@@ -42,7 +81,8 @@ MODELS = [
     ("qwen2.5-coder:14b",  9,  "14B — calidad alta (RTX 2070 8GB)"),
     ("qwen2.5-coder:32b",  20, "32B — maxima calidad (requiere 20+ GB VRAM o RAM)"),
 ]
-DEFAULT_MODEL = "qwen2.5-coder:14b"
+_RAM_GB     = _detect_ram_gb()
+DEFAULT_MODEL = _recommend_model(_RAM_GB)
 
 IS_WIN = platform.system() == "Windows"
 
@@ -287,6 +327,8 @@ def main():
 
     print(_c("\nSmartOrch — Asistente de programacion local con IA", "bold"))
     print(_c("=" * 52, "blue"))
+    if _RAM_GB:
+        print(f"  RAM detectada: {_RAM_GB:.1f} GB  →  modelo recomendado: {_c('bold', DEFAULT_MODEL)}")
 
     step_python()
     step_venv()

@@ -1,10 +1,14 @@
 {
   "name": "smartorch",
-  "displayName": "SmartOrch — IA local",
-  "description": "Chat, autocompletado y agente con modelos locales (Ollama) y RAG sobre tu proyecto. Tu código no sale de tu máquina.",
+  "displayName": "SmartOrch — Local AI Assistant",
+  "description": "Local AI coding assistant: chat, agent, autocomplete and security RAG powered by Ollama. Self-critique, PRM and few-shot learning. Your code never leaves your machine.",
   "version": "2.1.0",
   "publisher": "smartorch",
   "license": "MIT",
+  "qna": "https://github.com/DARKTOTEM2703/smartorch/discussions",
+  "sponsor": {
+    "url": "https://github.com/DARKTOTEM2703/smartorch"
+  },
   "engines": {
     "vscode": "^1.85.0"
   },
@@ -30,6 +34,19 @@
     "color": "#0d1117",
     "theme": "dark"
   },
+  "preview": false,
+  "badges": [
+    {
+      "url": "https://img.shields.io/github/license/DARKTOTEM2703/smartorch",
+      "href": "https://github.com/DARKTOTEM2703/smartorch/blob/main/LICENSE",
+      "description": "MIT License"
+    },
+    {
+      "url": "https://img.shields.io/badge/Ollama-local%20AI-blue",
+      "href": "https://ollama.com",
+      "description": "Powered by Ollama"
+    }
+  ],
   "repository": {
     "type": "git",
     "url": "https://github.com/DARKTOTEM2703/smartorch"

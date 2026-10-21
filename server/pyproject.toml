@@ -1,15 +1,32 @@
 [build-system]
-requires = ["setuptools>=45", "wheel"]
+requires = ["setuptools>=67", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "smartorch"
-version = "0.1.0"
-description = "SmartOrch — AI local con Ollama: SOLID/DRY, YARA/Sigma, anti-alucinaciones"
-readme = "README.md"
+version = "2.1.0"
+description = "Local AI coding assistant powered by Ollama — self-critique, PRM, few-shot learning, security RAG"
+readme = "../README.md"
 requires-python = ">=3.10"
-license = { text = "MIT" }
-authors = [{ name = "146054039+DARKTOTEM2703@users.noreply.github.com" }]
+license = { file = "../LICENSE" }
+authors = [
+    { name = "Jafeth Gamboa", email = "146054039+DARKTOTEM2703@users.noreply.github.com" }
+]
+keywords = [
+    "ai", "ollama", "coding-assistant", "local-llm", "rag",
+    "pentest", "self-critique", "fine-tuning", "lora"
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Software Development :: Code Generators",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
 
 dependencies = [
     "fastapi>=0.111",
@@ -18,7 +35,21 @@ dependencies = [
     "chromadb>=0.5",
     "scikit-learn>=1.5",
     "numpy>=1.26",
+    "sentence-transformers>=3.0",
 ]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+    "pytest-anyio>=0.0.0",
+    "httpx>=0.27",
+]
+
+[project.urls]
+Homepage = "https://github.com/DARKTOTEM2703/smartorch"
+Repository = "https://github.com/DARKTOTEM2703/smartorch"
+Issues = "https://github.com/DARKTOTEM2703/smartorch/issues"
+Changelog = "https://github.com/DARKTOTEM2703/smartorch/blob/main/CHANGELOG.md"
 
 [project.scripts]
 smartorch = "smartorch.cli:main"
@@ -28,4 +59,14 @@ where = ["."]
 include = ["smartorch*"]
 
 [tool.setuptools.package-data]
-smartorch = ["py.typed", "ui/static/*"]
+smartorch = ["py.typed", "ui/static/*", "ui/static/**/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+python_files = ["test_*.py"]
+python_classes = ["Test*"]
+python_functions = ["test_*"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py310"
