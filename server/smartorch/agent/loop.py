@@ -825,6 +825,16 @@ def run(messages: list[dict], workspace: str, model: Optional[str] = None, appro
         except Exception:
             pass  # el scratchpad es opcional; si falla no interrumpe el flujo
 
+    # ── Ensemble voting: N analisis del problema antes de actuar (solo maximo+bugfix) ──
+    if (not plan and not casual and eff.name == "maximo"
+            and task_type == "bugfix" and is_action(user_text)):
+        ensemble_ctx = _safe(CR.ensemble_vote, user_text, st.first_failure or "", 3)
+        if ensemble_ctx:
+            yield {"type": "text", "content": f"🗳️ Ensemble ({3} análisis): {ensemble_ctx.splitlines()[0]}"}
+            if convo[-1]["role"] == "user":
+                convo[-1] = {**convo[-1],
+                             "content": convo[-1]["content"] + f"\n\n{ensemble_ctx}"}
+
     base_convo = list(convo)
     _set_active(+1)
     try:
@@ -841,10 +851,15 @@ def run(messages: list[dict], workspace: str, model: Optional[str] = None, appro
         # PRM: en maximo+bugfix con failure context, guarda candidatos y elige el mejor
         use_prm = (eff.name == "maximo" and task_type == "bugfix" and bool(st.first_failure))
         candidates: list[tuple[str, str]] = [(final, "")]  # (final_text, hint_usado)
+        # backtracking: registra que archivos se intentaron en cada vuelta
+        tried_files: list[str] = []
         attempt = 1
         while not st.errored and _wants_retry(st, user_text, attempt):
             attempt += 1
-            hint = _retry_hint(st)
+            # backtracking inteligente: agrega los archivos del intento fallido al historial
+            last_tried = sorted(e for e in st.edited if not e.startswith("replace_in_files:"))[:4]
+            tried_files.append(", ".join(last_tried) if last_tried else "desconocido")
+            hint = _retry_hint(st, attempt, tried_files[:-1])
             restored = _rollback(st)
             st.log.append(f"↺ intento {attempt}/{eff.candidates}: se deshicieron {restored} cambio(s)")
             yield {"type": "candidate", "attempt": attempt, "of": eff.candidates, "restored": restored}
@@ -965,11 +980,37 @@ def _wants_retry(st: "RunState", user_text: str, attempt: int) -> bool:
             and st.last_tests_ok is False and st.snapshot_paths is not None and is_action(user_text))
 
 
-def _retry_hint(st: "RunState") -> str:
-    files = ", ".join(sorted(e for e in st.edited if not e.startswith("replace_in_files:"))[:4]) or "algunos archivos"
-    return (f"[Intento anterior fallido] Editaste {files}, pero los tests siguieron fallando con: {st.last_failure or '(sin detalle)'}. "
-            "Esos cambios se deshicieron. Prueba un enfoque DISTINTO: considera otra causa (otro archivo o función), "
-            "y mira el código con read_file o symbol_context antes de editar.")
+def _retry_hint(st: "RunState", attempt: int = 2, tried_files: Optional[list] = None) -> str:
+    """
+    Backtracking inteligente: el hint registra exactamente QUE se intentó y por qué falló,
+    para que el modelo no repita el mismo error sino explore una estrategia diferente.
+    """
+    files = sorted(e for e in st.edited if not e.startswith("replace_in_files:"))[:4]
+    files_str = ", ".join(files) if files else "algunos archivos"
+
+    # historial de intentos previos para evitar repetir
+    tried_str = ""
+    if tried_files:
+        tried_str = ("\n[Enfoques ya intentados que fallaron:]\n"
+                     + "\n".join(f"  • intento {i+1}: {f}" for i, f in enumerate(tried_files)))
+
+    failure = st.last_failure or "(sin detalle)"
+    # extraer el tipo de error si es un traceback de Python
+    import re as _re
+    err_type = ""
+    m = _re.search(r"(Error|Exception|assert)[^\n]*", failure)
+    if m:
+        err_type = f" El error concreto fue: {m.group()[:120]}"
+
+    return (
+        f"[Intento {attempt-1} FALLIDO] Editaste {files_str} pero los tests siguieron fallando.{err_type}\n"
+        f"Esos cambios se deshicieron.{tried_str}\n\n"
+        "Para este intento:\n"
+        "1. Lee el código con read_file o symbol_context ANTES de editar (no asumas dónde está el bug).\n"
+        "2. Prueba un archivo o función DIFERENTE a los que ya tocaste.\n"
+        "3. Considera: ¿el bug está en quien llama a la función, no en la función misma?\n"
+        "4. Si el error es de tipo, considera que el problema puede ser un None inesperado o un índice fuera de rango."
+    )
 
 
 _active_runs = 0

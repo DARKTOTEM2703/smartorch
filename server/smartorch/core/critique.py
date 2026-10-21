@@ -143,6 +143,64 @@ def format_critique(issues: list[str]) -> str:
     return "\n".join(lines)
 
 
+# ── Ensemble voting ───────────────────────────────────────────────────────────
+
+_ENSEMBLE_PROMPT = """Analiza este problema de programacion y responde SOLO con JSON:
+{{"root_cause": "una frase", "file_to_change": "ruta/al/archivo.py", "approach": "descripcion breve del fix"}}
+
+Problema: {task}
+
+Contexto del fallo (si hay):
+{failure}"""
+
+_VOTE_PROMPT = """Tienes {n} analisis del mismo problema. Elige el mas especifico y correcto.
+Responde SOLO con JSON: {{"winner": 0-{max_idx}, "merged_approach": "combinacion del mejor razonamiento"}}
+
+Analisis:
+{analyses}"""
+
+
+def ensemble_vote(task: str, failure_ctx: str = "", n: int = 3) -> Optional[str]:
+    """
+    Pide al modelo draft N analisis del problema con temperaturas distintas.
+    Vota el mejor y devuelve el enfoque ganador como string para inyectar en contexto.
+    Util antes de que el modelo principal empiece a editar.
+    """
+    temps = [0.0, 0.3, 0.6][:n]
+    prompt = _ENSEMBLE_PROMPT.format(task=task[:400], failure=failure_ctx[:400])
+    analyses = []
+    for t in temps:
+        raw = _ollama_chat(prompt, temperature=t)
+        parsed = _parse_json(raw)
+        if parsed and parsed.get("approach"):
+            analyses.append(parsed)
+
+    if not analyses:
+        return None
+    if len(analyses) == 1:
+        a = analyses[0]
+        return f"Archivo probable: {a.get('file_to_change','?')} — {a.get('approach','')}"
+
+    analyses_text = "\n".join(
+        f"[{i}] archivo={a.get('file_to_change','?')} causa={a.get('root_cause','?')} enfoque={a.get('approach','?')}"
+        for i, a in enumerate(analyses)
+    )
+    vote_prompt = _VOTE_PROMPT.format(n=len(analyses), max_idx=len(analyses)-1, analyses=analyses_text)
+    vote_raw = _ollama_chat(vote_prompt, temperature=0.0)
+    vote = _parse_json(vote_raw)
+    if not vote:
+        a = analyses[0]
+        return f"Archivo probable: {a.get('file_to_change','?')} — {a.get('approach','')}"
+
+    idx = int(vote.get("winner", 0)) if vote.get("winner", 0) in range(len(analyses)) else 0
+    merged = vote.get("merged_approach") or analyses[idx].get("approach", "")
+    winner = analyses[idx]
+    return (f"[Ensemble de {len(analyses)} análisis coincide en:]\n"
+            f"Archivo: {winner.get('file_to_change','?')}\n"
+            f"Causa raíz: {winner.get('root_cause','?')}\n"
+            f"Enfoque: {merged}")
+
+
 # ── PRM ───────────────────────────────────────────────────────────────────────
 
 def pick_best(failure_ctx: str, sol1: str, sol2: str) -> int:
