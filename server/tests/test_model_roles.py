@@ -50,6 +50,20 @@ class ModelRolesTests(unittest.TestCase):
         self.assertEqual(model_roles.choose_model("deepseek", {}, "maximo"),
                          "deepseek-v4-pro")
 
+    def test_role_override_forces_deep_or_fast(self):
+        token = model_roles.set_role("fast")
+        try:
+            self.assertEqual(model_roles.choose_model("deepseek", self.DEEPSEEK, "maximo"),
+                             "deepseek-flash")
+        finally:
+            model_roles.reset_role(token)
+        token = model_roles.set_role("deep")
+        try:
+            self.assertEqual(model_roles.choose_model("deepseek", self.DEEPSEEK, "rapido"),
+                             "deepseek-v4-pro")
+        finally:
+            model_roles.reset_role(token)
+
 
 if __name__ == "__main__":
     unittest.main()

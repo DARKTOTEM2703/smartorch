@@ -96,4 +96,6 @@ class RunState:
     task_type: str = "general"
     provider: str = "ollama"   # de donde vino la ultima respuesta; si cambia a una API remota se avisa
     session_id: Optional[str] = None  # x-opencode-session estable por conversación (OpenCode Go)
+    role: Optional[str] = None        # "deep" (arquitecto/crítico) o "fast" (editor)
     cancelled: threading.Event = field(default_factory=threading.Event)  # el usuario pulsó detener
+    budget: Optional[object] = None  # core.budget.TaskBudget compartido con subagentes

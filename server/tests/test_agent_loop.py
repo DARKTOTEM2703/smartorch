@@ -409,6 +409,25 @@ class AgentLoopTests(unittest.TestCase):
         self.assertIn("SKILL: revisar", system)
         self.assertIn("busca secretos", system)
 
+    def test_architect_plans_with_deep_model_then_edits_with_fast(self):
+        roles_seen = []
+
+        def fake(model, messages, specs=None, eff=None, role=None, **_):
+            roles_seen.append(role)
+            if role == "deep":
+                return {"role": "assistant", "content": "1. Edita app.py cambiando el retorno."}
+            return {"role": "assistant", "content": "listo"}
+
+        with mock.patch.object(loop, "_strong_cloud", return_value=True), \
+             mock.patch.object(loop.providers, "active_roles", return_value={"fast": "flash", "deep": "pro"}), \
+             mock.patch.object(loop, "_chat", fake):
+            events = list(loop.run([{"role": "user", "content": "arregla el bug"}], self.root, effort="maximo"))
+
+        self.assertIn("deep", roles_seen)
+        self.assertIn("fast", roles_seen)
+        self.assertTrue(any("Arquitecto" in e.get("content", "") for e in events))
+        self.assertTrue(any("Editor (Flash)" in e.get("content", "") for e in events))
+
     def test_cancel_stops_the_run_before_the_next_tool(self):
         started = threading.Event()
         release = threading.Event()

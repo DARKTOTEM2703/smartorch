@@ -175,6 +175,16 @@ def current_provider() -> str:
     return "ollama"
 
 
+def active_roles() -> dict:
+    """Roles fast/deep del proveedor activo ({} si no tiene roles configurados)."""
+    found = _active_entry()
+    if not found:
+        return {}
+    pid, entry = found
+    from smartorch.core.model_roles import roles_for
+    return roles_for(pid, entry)
+
+
 # ── Ventana de contexto del proveedor activo ──────────────────────────────────
 # Los modelos locales usan `effort.num_ctx` (8k/12k/14k); un modelo cloud suele
 # tener 64k–128k. Sin esto, el agente compactaba a ~32k chars aunque DeepSeek
@@ -190,6 +200,7 @@ CLOUD_CONTEXT_WINDOWS: dict[str, int] = {
     "openrouter":        65536,
 }
 CLOUD_CONTEXT_FALLBACK = int(os.environ.get("CLOUD_CONTEXT_TOKENS", "65536"))
+CLOUD_CONTEXT_CAP = CLOUD_CONTEXT_FALLBACK  # alias explícito para /smartorch/usage
 
 
 def active_context_window() -> int | None:

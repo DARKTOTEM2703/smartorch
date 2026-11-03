@@ -20,6 +20,9 @@ sobrescribir los roles con `model_roles: {fast, deep}`; un proveedor sin roles c
 """
 from __future__ import annotations
 
+from contextvars import ContextVar
+from typing import Optional
+
 # Valores por defecto por id de proveedor. Mantener separado del catálogo permite que el
 # enrutamiento funcione aunque el usuario tenga una config vieja sin `model_roles`.
 DEFAULT_MODEL_ROLES: dict[str, dict[str, str]] = {
@@ -28,6 +31,22 @@ DEFAULT_MODEL_ROLES: dict[str, dict[str, str]] = {
 }
 
 _DEEP_EFFORTS = {"maximo", "máximo", "max", "high"}
+
+# Fase del run: "deep" (arquitecto/crítico) o "fast" (editor). Lo fija el bucle y lo aplica
+# `_chat` alrededor de cada llamada cloud, sin filtrarse al siguiente turno.
+_role: ContextVar[Optional[str]] = ContextVar("smartorch_model_role", default=None)
+
+
+def set_role(role: Optional[str]):
+    return _role.set(role)
+
+
+def reset_role(token) -> None:
+    _role.reset(token)
+
+
+def current_role() -> Optional[str]:
+    return _role.get()
 
 
 def roles_for(provider_id: str, entry: dict | None = None) -> dict[str, str]:
@@ -52,6 +71,9 @@ def choose_model(provider_id: str, entry: dict | None = None, effort: str = "nor
     current = str(entry.get("model", "") or "").strip()
     if not roles:
         return current
+    override = current_role()
+    if override in ("fast", "deep"):
+        return roles.get(override) or current or roles.get("fast") or roles.get("deep") or ""
     fast, deep = roles.get("fast", ""), roles.get("deep", "")
     if (effort or "normal").strip().lower() in _DEEP_EFFORTS and deep and (not current or current == fast):
         return deep

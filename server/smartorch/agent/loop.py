@@ -178,7 +178,7 @@ def _chat_with_progress(st: RunState, convo: list[dict], specs: list[dict], tag)
 
     def run():
         try:
-            box["message"] = ctx.run(_chat, st.model, convo, specs, st.eff, session_id=st.session_id)
+            box["message"] = ctx.run(_chat, st.model, convo, specs, st.eff, session_id=st.session_id, role=st.role)
         except BaseException as e:  # se relanza en el hilo del agente
             box["error"] = e
         finally:
@@ -480,6 +480,33 @@ def _run(root: Path, messages: list[dict], model: Optional[str] = None, approval
     if focus and convo[-1]["role"] == "user":
         convo[-1] = {**convo[-1], "content": convo[-1]["content"] + "\n\n" + focus}
 
+    # ── Arquitecto (modelo deep) + editor (modelo fast) ─────────────────────────
+    # Aider-style: en esfuerzo máximo con un proveedor cloud que tenga roles (DeepSeek),
+    # Pro planifica y Flash aplica. Si el arquitecto falla, se sigue con el modelo deep.
+    if (not plan and not casual and action and strong_cloud and eff.name == "maximo"
+            and os.environ.get("SMARTORCH_ARCHITECT", "1") != "0" and providers.active_roles()):
+        yield {"type": "text", "content": "🏛 Arquitecto (Pro): planificando el cambio…"}
+        st.role = "deep"
+        architect_msgs = list(convo) + [{"role": "user", "content": (
+            "Como arquitecto de software, entrega un plan numerado y concreto para esta tarea: "
+            "archivos exactos a tocar, cambio mínimo en cada uno, casos borde y cómo verificarlo. "
+            "No escribas el código completo ni uses herramientas.")}]
+        try:
+            plan_msg = yield from _chat_with_progress(st, architect_msgs, [], "architect")
+            architect_plan = (plan_msg.get("content") or "").strip()
+        except Exception:
+            architect_plan = ""
+        if architect_plan:
+            yield {"type": "text", "content": f"🗺️ Plan del arquitecto:\n{architect_plan[:1200]}"}
+            if convo[-1]["role"] == "user":
+                convo[-1] = {**convo[-1],
+                             "content": convo[-1]["content"]
+                             + "\n\n[PLAN DEL ARQUITECTO — síguelo al editar:]\n" + architect_plan[:6000]}
+            st.role = "fast"
+            yield {"type": "text", "content": "✍️ Editor (Flash): aplicando el plan…"}
+        else:
+            st.role = "deep"  # sin plan no bajamos de modelo
+
     # ── TDD automático ──────────────────────────────────────────────────────────
     tdd_test_written = False
     if (not plan and not casual and task_type == "bugfix" and (not strong_cloud or eff.name == "maximo")
@@ -608,6 +635,7 @@ def _run(root: Path, messages: list[dict], model: Optional[str] = None, approval
     finally:
         _set_active(-1)
 
+    st.role = "deep"  # la crítica final y el escalado usan el modelo fuerte
     # ── Self-critique ───────────────────────────────────────────────────────────
     critique_result = None
     conf_score, conf_reason = 10, ""
