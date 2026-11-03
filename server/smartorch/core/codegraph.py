@@ -429,3 +429,109 @@ def stats(root: str) -> dict:
             "symbols": conn.execute("SELECT COUNT(*) FROM symbols").fetchone()[0],
             "edges": conn.execute("SELECT COUNT(*) FROM edges").fetchone()[0],
         }
+
+
+# ── Repo map estilo Aider: PageRank sobre el grafo de símbolos ────────────────
+
+_REPO_MAP_CACHE: dict[str, tuple[float, str, str]] = {}
+
+
+def repo_map(root: str, query: str = "", max_chars: int = 6000, ttl: float = 20.0) -> str:
+    """Mapa compacto del repositorio: los símbolos más importantes y sus firmas.
+
+    Rankea el grafo de llamadas/imports con PageRank (sin embeddings) y personaliza con
+    los archivos/identificadores que menciona la petición. Es la versión de SmartOrch del
+    repo map de Aider: sirve para que el modelo sepa qué existe y qué leer, sin volcar todo.
+    """
+    import time as _time
+    root_path = str(Path(root).resolve())
+    key = os.path.normcase(root_path)
+    now = _time.time()
+    qkey = (query or "")[:200]
+    cached = _REPO_MAP_CACHE.get(key)
+    if cached and now - cached[0] < ttl and cached[1] == qkey:
+        return cached[2]
+
+    build(root_path)
+    with _connect(root_path) as conn:
+        symbols = conn.execute("SELECT file, name, qual, kind, line, sig FROM symbols").fetchall()
+        edges = conn.execute("SELECT src, dst FROM edges").fetchall()
+    n = len(symbols)
+    if not n:
+        return ""
+
+    by_name: dict[str, list[int]] = {}
+    by_qual: dict[str, list[int]] = {}
+    for i, s in enumerate(symbols):
+        by_name.setdefault((s["name"] or "").lower(), []).append(i)
+        by_qual.setdefault((s["qual"] or "").lower(), []).append(i)
+
+    out: list[list[int]] = [[] for _ in range(n)]
+    for e in edges:
+        src = (e["src"] or "").lower()
+        dst = (e["dst"] or "").lower()
+        if not src or not dst:
+            continue
+        src_ids = by_qual.get(src) or by_name.get(src) or []
+        dst_ids = by_name.get(dst) or by_qual.get(dst) or []
+        for a in src_ids[:2]:
+            for b in dst_ids[:3]:
+                if a != b and b not in out[a]:
+                    out[a].append(b)
+
+    # Personalización: archivos mencionados y símbolos nombrados en la petición.
+    weights = [1.0] * n
+    q = (query or "").lower()
+    if q:
+        qfiles = [f.lower().lstrip("./") for f in re.findall(r"[\w./\\-]+\.[A-Za-z0-9]{1,6}", query)]
+        qids = {w.lower() for w in re.findall(r"\b\w{4,}\b", query)}
+        for i, s in enumerate(symbols):
+            file = (s["file"] or "").lower()
+            if any(file == f or file.endswith("/" + f) for f in qfiles):
+                weights[i] += 3.0
+            if (s["name"] or "").lower() in qids or (s["qual"] or "").lower() in qids:
+                weights[i] += 5.0
+    total = sum(weights) or 1.0
+    teleport = [w / total for w in weights]
+
+    damping = 0.85
+    score = [1.0 / n] * n
+    for _ in range(20):
+        new = [0.0] * n
+        dangling = 0.0
+        for i in range(n):
+            targets = out[i]
+            if targets:
+                share = damping * score[i] / len(targets)
+                for j in targets:
+                    new[j] += share
+            else:
+                dangling += score[i]
+        base = (1.0 - damping) + damping * dangling
+        for i in range(n):
+            new[i] += base * teleport[i]
+        score = new
+
+    order = sorted(range(n), key=lambda i: score[i], reverse=True)
+    lines: list[str] = []
+    used = 0
+    per_file: dict[str, int] = {}
+    seen: set[str] = set()
+    for i in order:
+        s = symbols[i]
+        line = f"{s['file']}:{s['line']}  {s['sig'] or s['name']}"
+        if line in seen:
+            continue
+        seen.add(line)
+        file = s["file"] or ""
+        if per_file.get(file, 0) >= 8:
+            continue
+        if used + len(line) + 1 > max_chars:
+            break
+        lines.append(line)
+        used += len(line) + 1
+        per_file[file] = per_file.get(file, 0) + 1
+
+    text = "\n".join(lines)
+    _REPO_MAP_CACHE[key] = (now, qkey, text)
+    return text

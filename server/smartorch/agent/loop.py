@@ -419,9 +419,11 @@ def _run(root: Path, messages: list[dict], model: Optional[str] = None, approval
             overview = analysis.overview(analysis.get_profile(str(root)), 8000 if big_ctx else 1800)
         except Exception:
             overview = "(sin análisis disponible)"
-        summary = projectmap.render(str(root), 16000 if big_ctx else 1400)
+        summary = codegraph.repo_map(str(root), user_text, 24000 if big_ctx else 5000)
+        if not summary:
+            summary = projectmap.render(str(root), 16000 if big_ctx else 1400)
         if summary:
-            overview = "Resumen del proyecto (generado leyendo cada archivo):\n" + summary + "\n\n" + overview
+            overview = "Mapa del repositorio (símbolos rankeados por dependencias):\n" + summary + "\n\n" + overview
 
     extra_auto = ", explore" if (eff.explore and not casual and len(_project_files_cached(st)) >= EXPLORE_MIN_FILES) else ""
     needs = "web_search, web_fetch" if web_on else ""
