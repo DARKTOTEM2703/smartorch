@@ -151,7 +151,7 @@ def is_mutating(tool: str) -> bool:
 
 def is_network(tool: str) -> bool:
     """Herramientas que salen a internet: siempre piden aprobacion (se muestra la consulta o la URL)."""
-    return tool in ("web_search", "web_fetch")
+    return tool in ("web_search", "web_fetch", "platform_audit", "trivy_scan", "nuclei_scan")
 
 
 # ── Implementaciones ─────────────────────────────────────────────────────────
@@ -677,9 +677,17 @@ def diagnostics(sb: Sandbox, path: str = ".") -> ToolOutcome:
     """Errores de sintaxis (y de tipos si hay checker instalado) de un archivo o carpeta.
 
     Es el "LSP-lite" del agente: se llama despues de editar para cerrar el bucle sin
-    ejecutar toda la suite. Para carpetas revisa hasta 80 archivos y, si el proyecto es
-    TypeScript con `node_modules/.bin/tsc`, corre `tsc --noEmit`.
+    ejecutar toda la suite. Si la extension de VS Code empujo diagnosticos frescos (Pylance,
+    tsc, ESLint...), se usan esos; si no, revisa hasta 80 archivos y, en TypeScript con
+    `node_modules/.bin/tsc`, corre `tsc --noEmit`.
     """
+    try:
+        from smartorch.core import diagnostics_store
+        pushed = diagnostics_store.format_for(sb.root, path)
+    except Exception:
+        pushed = None
+    if pushed is not None:
+        return ToolOutcome("ERROR " not in pushed, "LSP (VS Code): " + pushed)
     target = sb.resolve(path)
     problems: list[str] = []
     if target.is_file():
@@ -1162,6 +1170,11 @@ EXTRA_SPECS = {
                         {"target": {"type": "string", "description": "IP, hostname o URL del objetivo"},
                          "flags": {"type": "string", "description": "flags adicionales"}},
                         ["target"]),
+    "nuclei_scan": _spec("nuclei_scan",
+                         "Escaneo activo con plantillas de Nuclei (web, CVEs, exposiciones). Solo objetivos autorizados; requiere modo pentest y aprobación.",
+                         {"url": {"type": "string", "description": "URL objetivo, p. ej. https://midominio.com"},
+                          "flags": {"type": "string", "description": "flags adicionales, p. ej. -severity critical,high"}},
+                         ["url"]),
     # ── Security analysis tools ─────────────────────────────────────────────
     "sast_scan": _spec("sast_scan", "Análisis estático de seguridad con bandit (Python). Detecta vulnerabilidades en código.",
                        {"path": {"type": "string", "description": "directorio o archivo Python a escanear"},
@@ -1184,6 +1197,16 @@ EXTRA_SPECS = {
                             {"path": {"type": "string", "description": "ruta al archivo binario"},
                              "min_length": {"type": "integer", "description": "longitud mínima de string (default: 6)"}},
                             ["path"]),
+    "platform_audit": _spec("platform_audit",
+                            "Auditoría pasiva de una plataforma web (solo lectura): estado HTTP, cabeceras de seguridad, cookies, certificado/protocolo TLS y DNS (A/AAAA/PTR). Sale a internet, pide aprobación; no ejecuta exploits.",
+                            {"url": {"type": "string", "description": "URL completa, p. ej. https://midominio.com"}},
+                            ["url"]),
+    "trivy_scan": _spec("trivy_scan",
+                        "Escanea vulnerabilidades con Trivy: sistema de archivos, imagen de contenedor o IaC (Dockerfile, Kubernetes, Terraform). Necesita trivy instalado y aprobación (actualiza su base de datos).",
+                        {"target": {"type": "string", "description": "ruta o imagen, p. ej. . o alpine:latest"},
+                         "scan_type": {"type": "string", "description": "fs | image | config | repo (default: fs)"},
+                         "severity": {"type": "string", "description": "HIGH,CRITICAL (default)"}},
+                        ["target"]),
 }
 
 READ_TOOLS = ["list_files", "glob", "read_file", "search_text", "symbol_context", "todo_write", "process_status", "diagnostics", "web_inspect"]
@@ -1191,7 +1214,8 @@ EDIT_TOOLS = ["write_file", "edit_file", "multi_replace", "edit_function", "appe
 
 
 def specs_for(plan: bool = False, explore: bool = False, web: bool = False, edits: bool = True,
-              pentest: bool = False, root: str = "", agents: bool = False) -> list[dict]:
+              pentest: bool = False, root: str = "", agents: bool = False,
+              security: bool = True) -> list[dict]:
     """Herramientas ofrecidas al modelo segun el modo (plan = solo investigar), esfuerzo, si hay web y MCPs."""
     by_name = {s["function"]["name"]: s for s in TOOL_SPECS}
     by_name.update(EXTRA_SPECS)
@@ -1203,8 +1227,11 @@ def specs_for(plan: bool = False, explore: bool = False, web: bool = False, edit
         names.append("spawn_agents")
     if web:
         names += ["web_search", "web_fetch"]
+    if security:
+        # Análisis defensivo (SAST, secretos, dependencias, YARA, binarios): no requiere autorización.
+        names += list(SECURITY_ANALYSIS_TOOLS)
     if pentest:
-        names += list(PENTEST_TOOLS) + SECURITY_ANALYSIS_TOOLS
+        names += list(PENTEST_TOOLS)
     tools_list = [by_name[n] for n in names]
     if root:
         try:
@@ -1269,7 +1296,8 @@ def web_fetch(sb: Sandbox, url: str) -> ToolOutcome:
 
 def _pentest_cmd(tool: str, args_str: str, timeout: int = 60) -> ToolOutcome:
     if not shutil.which(tool):
-        return ToolOutcome(False, f"'{tool}' no está instalado. Instálalo y reinicia el servidor.")
+        hint = INSTALL_HINTS.get(tool, "Instálalo y reinicia el servidor.")
+        return ToolOutcome(False, f"'{tool}' no está instalado. {hint}")
     cmd = f"{tool} {args_str}"
     reason = check_command(cmd)
     if reason:
@@ -1328,8 +1356,47 @@ def nikto_scan(sb: Sandbox, target: str, flags: str = "-nointeractive") -> ToolO
     return _pentest_cmd("nikto", f"-h {target} {flags}", timeout=120)
 
 
-PENTEST_TOOLS = {"nmap_scan", "gobuster_scan", "ffuf_scan", "sqlmap_scan", "nikto_scan"}
-SECURITY_ANALYSIS_TOOLS = ["sast_scan", "secret_scan", "dep_audit", "yara_scan", "binary_info", "binary_strings"]
+PENTEST_TOOLS = {"nmap_scan", "gobuster_scan", "ffuf_scan", "sqlmap_scan", "nikto_scan", "nuclei_scan"}
+PENTEST_BINARIES = {
+    "nmap_scan": "nmap",
+    "gobuster_scan": "gobuster",
+    "ffuf_scan": "ffuf",
+    "sqlmap_scan": "sqlmap",
+    "nikto_scan": "nikto",
+    "nuclei_scan": "nuclei",
+}
+SECURITY_BINARIES = {"trivy_scan": "trivy"}
+INSTALL_HINTS = {
+    "nmap": "Windows: winget install Insecure.Nmap · Debian/Ubuntu: sudo apt install nmap · macOS: brew install nmap",
+    "gobuster": "go install github.com/OJ/gobuster/v3@latest (o descarga el binario de GitHub)",
+    "ffuf": "go install github.com/ffuf/ffuf/v2@latest (o descarga el binario de GitHub)",
+    "sqlmap": "pip install sqlmap (o git clone https://github.com/sqlmapproject/sqlmap)",
+    "nikto": "Debian/Ubuntu: sudo apt install nikto · macOS: brew install nikto",
+    "nuclei": "go install github.com/projectdiscovery/nuclei/v3/cmd/nuclei@latest",
+    "trivy": "Windows: winget install aquasecurity.trivy · Debian/Ubuntu: sudo apt install trivy · macOS: brew install trivy",
+}
+
+
+def pentest_binaries_status() -> dict:
+    """Qué binarios de pentest están instalados y cuáles faltan."""
+    return {
+        tool: {"binary": binary, "installed": bool(shutil.which(binary))}
+        for tool, binary in PENTEST_BINARIES.items()
+    }
+
+
+def security_binaries_status() -> dict:
+    """Qué binarios de auditoría defensiva externa están instalados."""
+    return {
+        tool: {"binary": binary, "installed": bool(shutil.which(binary))}
+        for tool, binary in SECURITY_BINARIES.items()
+    }
+
+
+SECURITY_ANALYSIS_TOOLS = [
+    "sast_scan", "secret_scan", "dep_audit", "yara_scan", "binary_info", "binary_strings",
+    "platform_audit", "trivy_scan",
+]
 
 
 def sast_scan(sb: Sandbox, path: str = ".", severity: str = "medium") -> ToolOutcome:
@@ -1384,6 +1451,46 @@ def binary_strings(sb: Sandbox, path: str, min_length: int = 6) -> ToolOutcome:
     return ToolOutcome(True, format_info(info, strings))
 
 
+def platform_audit(sb: Sandbox, url: str) -> ToolOutcome:
+    """Auditoría pasiva de una plataforma web (HTTP, cabeceras, TLS y DNS)."""
+    from smartorch.security.platform import platform_audit as _audit, format_report
+    try:
+        report = _audit(url)
+        return ToolOutcome(not report.get("error"), format_report(report))
+    except ValueError as e:
+        return ToolOutcome(False, str(e))
+    except Exception as e:
+        return ToolOutcome(False, f"Error auditando {url}: {e}")
+
+
+def trivy_scan(sb: Sandbox, target: str = ".", scan_type: str = "fs",
+               severity: str = "HIGH,CRITICAL") -> ToolOutcome:
+    """Escaneo de vulnerabilidades con Trivy (fs/image/config/repo)."""
+    if not shutil.which("trivy"):
+        return ToolOutcome(False, "trivy no está instalado. " + INSTALL_HINTS["trivy"])
+    kind = scan_type if scan_type in ("fs", "image", "config", "repo") else "fs"
+    path = str(sb.root) if target in ("", ".") else str(sb.resolve(target))
+    cmd = ["trivy", kind, path, "--format", "table", "--severity", severity, "--quiet", "--no-progress"]
+    reason = check_command(" ".join(cmd))
+    if reason:
+        return ToolOutcome(False, reason)
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=MAX_COMMAND_SECONDS,
+                           encoding="utf-8", errors="replace")
+    except subprocess.TimeoutExpired:
+        return ToolOutcome(False, f"trivy excedió {MAX_COMMAND_SECONDS}s")
+    out = (r.stdout + ("\n[stderr]\n" + r.stderr if r.stderr.strip() else "")).strip()
+    return ToolOutcome(r.returncode == 0 or bool(r.stdout.strip()), _truncate(out or "(sin hallazgos)"))
+
+
+def nuclei_scan(sb: Sandbox, url: str, flags: str = "-severity critical,high") -> ToolOutcome:
+    """Escaneo activo con plantillas de Nuclei (solo pentest autorizado)."""
+    if not url or not url.startswith(("http://", "https://")):
+        return ToolOutcome(False, "url debe empezar con http:// o https://")
+    safe_url = re.sub(r"[^a-zA-Z0-9:/?&=._~%+-]", "", url)
+    return _pentest_cmd("nuclei", f"-u {safe_url} {flags}", timeout=180)
+
+
 TOOLS = {
     "symbol_context": symbol_context,
     "list_files": list_files, "read_file": read_file, "search_text": search_text,
@@ -1393,9 +1500,10 @@ TOOLS = {
     "glob": glob_files, "run_tests": run_tests, "replace_in_files": replace_in_files, "append_file": append_file, "add_to_class": add_to_class, "add_test": add_test, "edit_function": edit_function,
     "web_inspect": web_inspect, "web_search": web_search, "web_fetch": web_fetch,
     "nmap_scan": nmap_scan, "gobuster_scan": gobuster_scan, "ffuf_scan": ffuf_scan,
-    "sqlmap_scan": sqlmap_scan, "nikto_scan": nikto_scan,
+    "sqlmap_scan": sqlmap_scan, "nikto_scan": nikto_scan, "nuclei_scan": nuclei_scan,
     "sast_scan": sast_scan, "secret_scan": secret_scan, "dep_audit": dep_audit,
     "yara_scan": yara_scan, "binary_info": binary_info, "binary_strings": binary_strings,
+    "platform_audit": platform_audit, "trivy_scan": trivy_scan,
 }
 
 
@@ -1409,6 +1517,12 @@ def preview(sb: Sandbox, name: str, args: dict) -> str:
         return preview_multi_replace(sb, args.get("path", ""), args.get("replacements", []))
     if name == "run_command":
         return str(args.get("command", "")) + ("  [segundo plano]" if args.get("background") else "")
+    if name == "platform_audit":
+        return f"Auditar plataforma: {args.get('url', '')}"
+    if name == "nuclei_scan":
+        return f"Nuclei: {args.get('url', '')} {args.get('flags', '')}"
+    if name == "trivy_scan":
+        return f"Trivy {args.get('scan_type', 'fs')}: {args.get('target', '.')}"
     if name == "process_status":
         return f"Proceso {args.get('id') or '(listar activos)'}"
     if name == "process_stop":

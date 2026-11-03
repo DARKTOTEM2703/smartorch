@@ -591,6 +591,7 @@ async def security_rag_status():
         "chunks":  S.chunk_count(),
         "dir":     str(S.RAG_SECURITY_DIR),
         "pentest_binaries": T.pentest_binaries_status(),
+        "security_binaries": T.security_binaries_status(),
     }
 
 
@@ -819,6 +820,11 @@ class CheckpointUndo(BaseModel):
     id: Optional[str] = None
 
 
+class DiagnosticsPush(BaseModel):
+    workspace: str
+    diagnostics: list = []
+
+
 @app.get("/smartorch/checkpoints", dependencies=[Depends(verify_key)])
 async def checkpoints_list(workspace: Optional[str] = None):
     """Puntos de deshacer del proyecto (los crea el agente al editar)."""
@@ -841,6 +847,22 @@ async def checkpoints_undo(body: CheckpointUndo):
     if not result.get("ok"):
         raise HTTPException(status_code=400, detail=result.get("error", "no se pudo deshacer"))
     return result
+
+
+@app.post("/smartorch/diagnostics", dependencies=[Depends(verify_key)])
+async def diagnostics_push(body: DiagnosticsPush):
+    """La extensión de VS Code empuja aquí los diagnósticos del LSP."""
+    from smartorch.core import diagnostics_store
+    return {"stored": diagnostics_store.save(body.workspace, body.diagnostics)}
+
+
+@app.get("/smartorch/diagnostics", dependencies=[Depends(verify_key)])
+async def diagnostics_get(workspace: Optional[str] = None):
+    from smartorch.core import diagnostics_store
+    root = workspace or workspaces.current_root()
+    if not root:
+        raise HTTPException(status_code=400, detail="indica un workspace")
+    return {"diagnostics": diagnostics_store.get(root) or []}
 
 
 @app.get("/smartorch/capabilities", dependencies=[Depends(verify_key)])

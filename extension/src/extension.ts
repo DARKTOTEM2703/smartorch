@@ -6,6 +6,7 @@ import * as vscode from "vscode";
 
 import { CompletionProvider } from "./completion";
 import { activateSmartOrch } from "./core";
+import { registerDiagnostics } from "./diagnostics";
 import { ChatPanel, registerProposedProvider } from "./panel";
 import { startSmartOrchServer } from "./runtime";
 import { apiFetch } from "./bridge";
@@ -140,6 +141,7 @@ export function activate(context: vscode.ExtensionContext) {
   }
 
   activateSmartOrch(context);
+  registerDiagnostics(context);
   void startSmartOrchServer(context);
 }
 
