@@ -7,3 +7,4 @@ tsconfig.json
 .gitignore
 *.vsix
 .git_old/**
+media/smartorch-logo.svg

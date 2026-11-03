@@ -29,7 +29,7 @@
       <div class="top-actions">
         <span class="chip" id="sourceChip" hidden></span>
         <button class="chip provider-badge" id="providerBadge" title="Ver rendimiento y fallos" hidden>⬤ ollama</button>
-        <button class="icon-btn" id="cloudConfigBtn" title="Configurar proveedores de IA" hidden>⚙</button>
+        <button class="icon-btn" id="cloudConfigBtn" title="Configurar proveedores de IA">⚙</button>
         <button class="btn" id="vscodeBtn" title="Abrir esta conversación en VS Code" hidden>Abrir en VS Code</button>
         <button class="btn" id="copyMdBtn" title="Copiar la conversación como Markdown" hidden>Copiar MD</button>
       </div>
@@ -59,27 +59,27 @@
       <div class="slash-menu" id="slashMenu" hidden></div>
       <div class="toolbar" id="agentBar">
         <div class="seg" id="modeSeg" role="group" aria-label="Modo">
-          <button type="button" data-mode="ask" title="Chat con el contexto de tu proyecto. No usa herramientas.">💬 Preguntar</button>
-          <button type="button" data-mode="plan" title="Investiga tu proyecto y propone un plan. No modifica nada.">🧭 Plan</button>
-          <button type="button" data-mode="agent" title="Lee, edita y ejecuta, siempre con tu aprobación.">🛠 Agente</button>
+          <button type="button" data-mode="ask" title="Chat con el contexto de tu proyecto. No usa herramientas.">Preguntar</button>
+          <button type="button" data-mode="plan" title="Investiga tu proyecto y propone un plan. No modifica nada.">Plan</button>
+          <button type="button" data-mode="agent" title="Lee, edita y ejecuta, siempre con tu aprobación.">Agente</button>
         </div>
         <div class="seg" id="effortSeg" role="group" aria-label="Esfuerzo">
-          <button type="button" data-effort="rapido" title="Un paso, sin verificación extra. Respuestas en segundos.">⚡ Rápido</button>
+          <button type="button" data-effort="rapido" title="Un paso, sin verificación extra. Respuestas en segundos.">Rápido</button>
           <button type="button" data-effort="normal" title="Equilibrio entre velocidad y calidad.">Normal</button>
-          <button type="button" data-effort="maximo" title="Planifica, investiga, verifica con tests y reintenta. Más lento, más fiable.">🔥 Máximo</button>
+          <button type="button" data-effort="maximo" title="Planifica, investiga, verifica con tests y reintenta. Más lento, más fiable.">Máximo</button>
         </div>
         <select id="approvalMode" title="Qué puede hacer sin preguntarte" hidden>
           <option value="ask">Preguntar siempre</option>
           <option value="auto_edits">Editar archivos solo</option>
           <option value="readonly">Solo lectura</option>
         </select>
-        <label class="webtoggle" id="webLabel" title="Permite buscar en internet. Cada consulta te la muestra y la apruebas tú." hidden><input type="checkbox" id="webToggle"> 🌐 Web</label>
+        <label class="webtoggle" id="webLabel" title="Permite buscar en internet. Cada consulta te la muestra y la apruebas tú." hidden><input type="checkbox" id="webToggle"> Web</label>
         <span class="ws" id="wsChip" hidden></span>
       </div>
       <div class="attachments" id="attachments" hidden></div>
       <div class="box">
         <input type="file" id="fileInput" accept="image/*" multiple hidden>
-        <button class="icon-btn attach-btn" id="attachBtn" type="button" title="Adjuntar imagen o captura (o pega con Ctrl+V)" aria-label="Adjuntar imagen">📷</button>
+        <button class="icon-btn attach-btn" id="attachBtn" type="button" title="Adjuntar imagen o captura (o pega con Ctrl+V)" aria-label="Adjuntar imagen"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M21.2 11.4l-8.5 8.5a6 6 0 0 1-8.5-8.5l8.5-8.5a4 4 0 0 1 5.7 5.7l-8.6 8.5a1.7 1.7 0 0 1-2.4-2.4l8.5-8.4"/></svg></button>
         <textarea id="input" rows="1" placeholder="Escribe un mensaje o pega una captura con Ctrl+V… (/ para comandos)" aria-label="Mensaje"></textarea>
         <button class="btn primary send" id="sendBtn">Enviar</button>
         <button class="btn danger send" id="stopBtn" hidden>Detener</button>
