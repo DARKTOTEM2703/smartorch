@@ -467,7 +467,7 @@ def run(messages: list[dict], temperature: float = 0.3, max_tokens: int = MAX_TO
         }
 
     # 6. Multi-pass refinement — código pasa por un segundo loop de autocrítica
-    if task_type == "code" and len(response_text) >= _VERIFY_MIN_CHARS:
+    if knobs.refine and task_type == "code" and len(response_text) >= _VERIFY_MIN_CHARS:
         response_text = _refine_code(response_text, fitted, model, max_tokens)
 
     # 7. Confidence scoring — detectar alucinaciones
@@ -477,7 +477,8 @@ def run(messages: list[dict], temperature: float = 0.3, max_tokens: int = MAX_TO
 
     # 8. Auto-verificación — tareas críticas O baja confianza
     needs_verify = (
-        task_type in _VERIFY_TASK_TYPES
+        knobs.verify
+        and task_type in _VERIFY_TASK_TYPES
         and len(response_text) >= _VERIFY_MIN_CHARS
         and (conf < 0.7 or task_type == "security")
     )

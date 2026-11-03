@@ -2,7 +2,7 @@
 
 ## [0.1.1] — 2026-10-05
 - Fix: icono de barra de actividad apuntaba a archivo inexistente
-- Mejora: ícono SVG monocromático compatible con temas claro/oscuro
+- Mejora: ícono SVG monocromático compatible con temas claro/oscuro y accesible
 
 ## [0.1.0] — 2026-10-04
 - Primera versión pública

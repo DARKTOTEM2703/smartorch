@@ -411,7 +411,8 @@ async def _stream_chat(msgs, max_tokens, temperature, req: Optional["ChatRequest
             await asyncio.sleep(0)
 
         # Step 4: LLM stream — capturando token_stats al final
-        yield f"data: {json.dumps({'type':'status','step':'llm_start','model':model})}\n\n"
+        prov = providers.current_provider()
+        yield f"data: {json.dumps({'type':'status','step':'llm_start','model':model,'provider':prov,'remote':prov != 'ollama'})}\n\n"
         await asyncio.sleep(0)
 
         stream_prompt_tokens = 0
@@ -419,8 +420,13 @@ async def _stream_chat(msgs, max_tokens, temperature, req: Optional["ChatRequest
         stream_tok_per_sec   = 0.0
 
         async def _thought_chunks():
-            """Respuesta tras razonar en dos pasos (no admite streaming real): se entrega por trozos."""
-            _, answer = await asyncio.to_thread(orchestrator._thinking_generate, fitted, model, max_tokens, temperature)
+            """Respuesta tras razonar en dos pasos (no admite streaming real): se entrega por trozos.
+            El razonamiento se emite como evento `thinking` para que la UI lo muestre plegado."""
+            import time as _time
+            t0_think = _time.time()
+            thinking_text, answer = await asyncio.to_thread(orchestrator._thinking_generate, fitted, model, max_tokens, temperature)
+            if thinking_text:
+                yield {"type": "thinking", "text": thinking_text, "elapsed": round(_time.time() - t0_think, 1)}
             for i in range(0, len(answer), 90):
                 yield answer[i:i + 90]
                 await asyncio.sleep(0)
@@ -428,15 +434,18 @@ async def _stream_chat(msgs, max_tokens, temperature, req: Optional["ChatRequest
         source = _thought_chunks() if think else iterate_in_threadpool(providers.chat_stream(
             model=model, messages=fitted, temperature=temperature, max_tokens=max_tokens))
         async for chunk in source:
-            if isinstance(chunk, dict) and chunk.get("type") == "token_stats":
-                # Último evento del stream: estadísticas de tokens reales
-                stream_prompt_tokens = chunk.get("prompt_tokens", 0)
-                stream_compl_tokens  = chunk.get("completion_tokens", 0)
-                stream_tok_per_sec   = chunk.get("tokens_per_sec", 0.0)
-            else:
-                collected.append(chunk)
-                data = json.dumps({"choices": [{"delta": {"content": chunk}, "finish_reason": None}]})
-                yield f"data: {data}\n\n"
+            if isinstance(chunk, dict):
+                if chunk.get("type") == "token_stats":
+                    # Último evento del stream: estadísticas de tokens reales
+                    stream_prompt_tokens = chunk.get("prompt_tokens", 0)
+                    stream_compl_tokens  = chunk.get("completion_tokens", 0)
+                    stream_tok_per_sec   = chunk.get("tokens_per_sec", 0.0)
+                elif chunk.get("type") == "thinking":
+                    yield f"data: {json.dumps(chunk, ensure_ascii=False)}\n\n"
+                continue
+            collected.append(chunk)
+            data = json.dumps({"choices": [{"delta": {"content": chunk}, "finish_reason": None}]})
+            yield f"data: {data}\n\n"
 
         if req is not None:
             _persist_turn(req, msgs, "".join(collected))
@@ -558,47 +567,90 @@ async def clear_failures():
 
 
 @app.get("/smartorch/provider", dependencies=[Depends(verify_key)])
-async def get_provider():
-    """Proveedor LLM activo ahora mismo y métricas de carga."""
+async def get_provider(watch: bool = False):
+    """Proveedor LLM activo ahora mismo y métricas de carga. `watch` = hay un panel abierto: medir VRAM."""
+    if watch:
+        load_monitor.touch()
     return {
         "provider": providers.current_provider(),
         "load":     load_monitor.get_stats(),
     }
 
 
+def _mask_key(v: str) -> str:
+    return ("*" * (len(v) - 4) + v[-4:]) if len(v) > 4 else ("*" * len(v) if v else "")
+
+
+@app.get("/smartorch/providers/catalog", dependencies=[Depends(verify_key)])
+async def providers_catalog():
+    """Proveedores conocidos que la UI puede ofrecer para 'agregar con un clic'."""
+    from smartorch.core import cloud_settings
+    return {"catalog": cloud_settings.catalog()}
+
+
 @app.get("/smartorch/cloud-config", dependencies=[Depends(verify_key)])
 async def get_cloud_config():
-    """Lee la configuración de cloud providers (las keys se enmascaran)."""
+    """Config de proveedores cloud guardados (las keys se enmascaran, nunca se devuelven enteras)."""
     from smartorch.core import cloud_settings
     cfg = await asyncio.to_thread(cloud_settings.load)
-    masked = dict(cfg)
-    for k in ("deepseek_api_key", "openai_api_key"):
-        v = masked.get(k, "")
-        masked[k] = ("*" * (len(v) - 4) + v[-4:]) if len(v) > 4 else ("*" * len(v) if v else "")
-    return masked
+    cfg["providers"] = {pid: {**p, "api_key": _mask_key(p.get("api_key", ""))}
+                       for pid, p in cfg.get("providers", {}).items()}
+    return cfg
+
+
+class ProviderPatch(BaseModel):
+    label:    Optional[str] = None
+    base_url: Optional[str] = None
+    api_key:  Optional[str] = None
+    model:    Optional[str] = None
+    free:     Optional[bool] = None
 
 
 class CloudConfigUpdate(BaseModel):
-    cloud_provider:    Optional[str] = None
-    deepseek_api_key:  Optional[str] = None
-    deepseek_base_url: Optional[str] = None
-    deepseek_model:    Optional[str] = None
-    openai_api_key:    Optional[str] = None
-    openai_base_url:   Optional[str] = None
-    openai_model:      Optional[str] = None
+    cloud_mode:        Optional[str] = None   # "ollama" | "auto" | "<provider_id>"
+    active_provider:   Optional[str] = None
     offload_vram_pct:  Optional[int] = None
     offload_cpu_pct:   Optional[int] = None
     offload_ram_pct:   Optional[int] = None
-    offload_latency_ms: Optional[int] = None
+    providers: Optional[dict[str, Optional[ProviderPatch]]] = None  # None en un id = borrar ese proveedor
 
 
 @app.post("/smartorch/cloud-config", dependencies=[Depends(verify_key)])
 async def save_cloud_config(body: CloudConfigUpdate):
-    """Guarda la configuración de cloud providers en disco."""
+    """Guarda la configuración de proveedores cloud en disco (merge, no reemplaza lo no enviado)."""
     from smartorch.core import cloud_settings
-    data = {k: v for k, v in body.model_dump().items() if v is not None}
-    await asyncio.to_thread(cloud_settings.save, data)
-    return {"status": "ok", "provider": providers.current_provider()}
+    patch = body.model_dump(exclude_unset=True)
+    if "providers" in patch:
+        patch["providers"] = {pid: (p if p is None else {k: v for k, v in p.items() if v is not None})
+                              for pid, p in patch["providers"].items()}
+    saved = await asyncio.to_thread(cloud_settings.save, patch)
+    return {"status": "ok", "provider": providers.current_provider(),
+            "configured": list(saved.get("providers", {}))}
+
+
+@app.get("/smartorch/providers/models", dependencies=[Depends(verify_key)])
+async def discover_models(provider_id: Optional[str] = None, base_url: Optional[str] = None, api_key: Optional[str] = None):
+    """
+    Lista los modelos que ofrece una API compatible con OpenAI (GET {base_url}/models).
+    Si `provider_id` ya está guardado se usan su base_url/key; si no, hay que pasar ambos.
+    Marca cuáles son gratis cuando el catálogo conoce la regla (p. ej. sufijo ':free' en OpenRouter).
+    """
+    from smartorch.core import cloud_settings
+    free_filter = None
+    if provider_id:
+        saved = cloud_settings.load()["providers"].get(provider_id, {})
+        base_url = base_url or saved.get("base_url", "")
+        api_key  = api_key or saved.get("api_key", "")
+        entry = next((p for p in cloud_settings.PROVIDER_CATALOG if p["id"] == provider_id), None)
+        free_filter = entry.get("free_filter") if entry else None
+    if not base_url or not api_key:
+        raise HTTPException(status_code=400, detail="Falta base_url o api_key (propios o de un provider_id guardado)")
+    try:
+        ids = await asyncio.to_thread(providers.list_models, base_url, api_key)
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=str(e))
+    models = [{"id": mid, "free": bool(free_filter == "suffix:free" and mid.endswith(":free"))} for mid in ids]
+    return {"models": models}
 
 
 @app.post("/smartorch/security/index", dependencies=[Depends(verify_key)])
@@ -662,7 +714,8 @@ async def agent_run(req: AgentRequest):
         final, log = "", []
         try:
             for ev in agent_loop.run(msgs, workspace or "", req.model, approval or "ask",
-                                     req.effort or "normal", plan, bool(req.web), bool(req.pentest)):
+                                     req.effort or "normal", plan, bool(req.web), bool(req.pentest),
+                                     session_id=req.conversation_id):
                 if ev["type"] == "final" and "agent" not in ev:
                     final = ev["content"]
                 elif ev["type"] == "done":

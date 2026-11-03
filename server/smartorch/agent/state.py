@@ -80,3 +80,5 @@ class RunState:
     listing: dict = field(default_factory=dict)
     log: list = field(default_factory=list)
     task_type: str = "general"
+    provider: str = "ollama"   # de donde vino la ultima respuesta; si cambia a una API remota se avisa
+    session_id: Optional[str] = None  # x-opencode-session estable por conversación (OpenCode Go)

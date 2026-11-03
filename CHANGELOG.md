@@ -2,6 +2,23 @@
 
 All notable changes to SmartOrch are documented here.
 
+## [Unreleased]
+
+### Added
+- **"Pensando…" colapsable en el chat**: en modo `/ask` con effort que activa thinking, el servidor emite el razonamiento como evento `thinking` (`_thought_chunks` ya no lo descarta) y la UI lo muestra como un bloque plegable `💭 Pensando · Xs` (markdown) encima de la respuesta; visible igual en la web y en el panel de VS Code (misma fuente en `media/chat`)
+
+### Added
+- **OpenCode Go provider**: `OPENCODE_GO_API_KEY`/`OPENCODE_GO_BASE_URL`/`OPENCODE_GO_MODEL` in `config.py`; seeded as provider `opencode-go` on first run (legacy `CLOUD_PROVIDER=opencode` is normalized to `opencode-go`); selectable from the web UI (catalog → "OpenCode Go") or `cloud_config.json`
+- **OpenCode client headers**: all requests to `opencode.ai` send `User-Agent: smartorch/<version>` and a stable `x-opencode-session` per conversation (threaded from `conversation_id` through the agent loop); other providers also get the self-identifying UA
+- **Provider catalog**: `opencode-go` entry added to `PROVIDER_CATALOG` (one-click add in the UI)
+- **Unit tests** for session id normalization, OpenCode headers, env seeding, legacy migration and forced-provider selection (test_providers.py)
+
+### Changed
+- `CLOUD_PROVIDER` now accepts `auto | ollama | "<provider_id>"` (e.g. `opencode-go`); unseeded ids degrade to `auto`
+- `providers.chat/chat_stream/cloud_agent_chat/cloud_agent_json` accept an optional `session_id`
+
+---
+
 ## [2.2.0] — 2026-10-21
 
 ### Added

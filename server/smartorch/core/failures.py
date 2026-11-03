@@ -9,6 +9,8 @@ import threading
 from pathlib import Path
 
 _lock = threading.Lock()
+_MAX_BYTES = 256 * 1024   # al pasar de aqui se conservan solo las ultimas _KEEP entradas
+_KEEP = 500
 
 
 def _log_path() -> Path:
@@ -39,8 +41,12 @@ def record(
     }
     with _lock:
         try:
-            with open(_log_path(), "a", encoding="utf-8") as f:
+            path = _log_path()
+            with open(path, "a", encoding="utf-8") as f:
                 f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+            if path.stat().st_size > _MAX_BYTES:
+                lines = path.read_text(encoding="utf-8").splitlines()[-_KEEP:]
+                path.write_text("\n".join(lines) + "\n", encoding="utf-8")
         except Exception:
             pass
 

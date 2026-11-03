@@ -148,6 +148,7 @@ def chunk_file(path: str, root: str = "") -> list[dict]:
                 "root":       root,
                 "start_line": i + 1,
                 "end_line":   i + len(segment),
+                "h":          hashlib.md5(chunk_text.encode("utf-8", "ignore")).hexdigest()[:16],
             },
         })
 

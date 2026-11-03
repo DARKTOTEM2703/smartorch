@@ -27,6 +27,12 @@ def get_model():
     if _model is None:
         logger.info(f"[EMBED] Cargando modelo {MODEL_NAME}...")
         from sentence_transformers import SentenceTransformer
+        try:  # los embeddings no deben acaparar todos los nucleos mientras Ollama genera
+            import os
+            import torch
+            torch.set_num_threads(max(1, (os.cpu_count() or 2) // 2))
+        except Exception:
+            pass
         _model = SentenceTransformer(MODEL_NAME)
         logger.info("[EMBED] Modelo listo")
     return _model

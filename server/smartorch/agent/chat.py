@@ -1,15 +1,29 @@
 """Comunicación con el modelo Ollama."""
 import json
+import logging
+import time
 import urllib.error
 import urllib.request
 from typing import Optional
 
 from smartorch.config import OLLAMA_URL
-from smartorch.core import effort as effort_mod
+from smartorch.core import effort as effort_mod, providers
 from smartorch.agent.state import RunState
 
 
-def _chat(model: str, messages: list[dict], specs: list[dict], eff: "effort_mod.Effort") -> dict:
+logger = logging.getLogger(__name__)
+
+
+def _chat(model: str, messages: list[dict], specs: list[dict], eff: "effort_mod.Effort",
+          session_id: Optional[str] = None) -> dict:
+    """Un turno del modelo. El mensaje trae `_provider`/`_model` para que el bucle avise si salio de la maquina."""
+    target = providers.cloud_target()
+    if target:
+        try:
+            return providers.cloud_agent_chat(target, messages, specs, eff.num_predict, session_id=session_id)
+        except ConnectionError as e:
+            logger.warning(f"[AGENT] {target[0]} fallo ({e}); sigo en local")
+    t0 = time.time()
     payload = json.dumps({
         "model": model, "messages": messages, "tools": specs, "stream": False,
         "options": {"temperature": 0.2, "num_ctx": eff.num_ctx, "num_predict": eff.num_predict},
@@ -17,13 +31,25 @@ def _chat(model: str, messages: list[dict], specs: list[dict], eff: "effort_mod.
     req = urllib.request.Request(f"{OLLAMA_URL}/api/chat", data=payload, headers={"Content-Type": "application/json"})
     try:
         with urllib.request.urlopen(req, timeout=300) as resp:
-            return json.loads(resp.read().decode())["message"]
+            data = json.loads(resp.read().decode())
     except urllib.error.URLError as e:
+        providers.record_call("ollama", model, error=str(e))
         raise ConnectionError(f"Ollama no disponible en {OLLAMA_URL}. ¿Está corriendo?") from e
+    providers.record_call("ollama", model, {"total_duration_ms": round((time.time() - t0) * 1000),
+                                            "prompt_tokens": data.get("prompt_eval_count", 0),
+                                            "completion_tokens": data.get("eval_count", 0)})
+    return {**data["message"], "_provider": "ollama", "_model": model}
 
 
-def _chat_json(model: str, messages: list[dict], schema: dict, eff: "effort_mod.Effort") -> str:
-    """Respuesta restringida por un esquema JSON (Ollama la fuerza al decodificar)."""
+def _chat_json(model: str, messages: list[dict], schema: dict, eff: "effort_mod.Effort",
+               session_id: Optional[str] = None) -> str:
+    """Respuesta restringida por un esquema JSON (Ollama la fuerza al decodificar; la nube solo garantiza JSON valido)."""
+    target = providers.cloud_target()
+    if target:
+        try:
+            return providers.cloud_agent_json(target, messages, eff.num_predict, session_id=session_id)
+        except ConnectionError as e:
+            logger.warning(f"[AGENT] {target[0]} fallo ({e}); sigo en local")
     payload = json.dumps({
         "model": model, "messages": messages, "stream": False, "format": schema,
         "options": {"temperature": 0.1, "num_ctx": eff.num_ctx, "num_predict": eff.num_predict},
@@ -68,7 +94,7 @@ def _forced_calls(st: RunState, convo: list[dict], specs: list[dict], narration:
         messages = [m for m in convo if m.get("role") != "system" or m is convo[0]]
         messages += [{"role": "assistant", "content": narration or "Terminé."}, {"role": "user", "content": ask}]
     try:
-        data = json.loads(_chat_json(st.model, messages, schema, st.eff))
+        data = json.loads(_chat_json(st.model, messages, schema, st.eff, session_id=st.session_id))
     except (ValueError, ConnectionError):
         return []
     if completion_of is not None and data.get("complete", True):

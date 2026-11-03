@@ -44,6 +44,17 @@ def chunk_count() -> int:
         return 0
 
 
+def _changed_only(col, chunks: list[dict]) -> list[dict]:
+    """Descarta los fragmentos cuyo texto no cambio desde la ultima vez: calcular embeddings es lo mas caro del reindexado."""
+    stored: dict[str, str] = {}
+    ids = [c["id"] for c in chunks]
+    for i in range(0, len(ids), 500):
+        got = col.get(ids=ids[i : i + 500], include=["metadatas"])
+        for cid, meta in zip(got["ids"], got["metadatas"] or []):
+            stored[cid] = (meta or {}).get("h", "")
+    return [c for c in chunks if not c.get("metadata", {}).get("h") or stored.get(c["id"]) != c["metadata"]["h"]]
+
+
 def upsert_chunks(chunks: list[dict]):
     """
     Indexa chunks en ChromaDB con embeddings semánticos.
@@ -54,7 +65,10 @@ def upsert_chunks(chunks: list[dict]):
 
     from .embedder import embed
 
-    col        = _get_collection()
+    col = _get_collection()
+    chunks = _changed_only(col, chunks)
+    if not chunks:
+        return
     batch_size = 64
 
     for i in range(0, len(chunks), batch_size):

@@ -160,6 +160,34 @@ Genera un archivo `finetune_dataset.jsonl` en formato Alpaca, listo para usar co
 
 ---
 
+## OpenCode Go (opcional) — modelos de coding incluidos por $10/mes
+
+SmartOrch puede usar [OpenCode Go](https://opencode.ai/console/go) como proveedor cloud: suscripción de **$10/mes** con modelos de coding incluidos (p. ej. `glm-5.3-flash`, `kimi-k2.7-code`, `deepseek-v4.1-flash`). OpenCode exige a los coding agents dos cosas, y SmartOrch las envía automáticamente:
+
+- **User-Agent propio**: `smartorch/<versión>`
+- **`x-opencode-session`**: ID estable por conversación (el `conversation_id` del historial; si no hay, uno por proceso con prefijo `ses_`)
+
+### Configuración
+
+1. Crea la key en la [Console](https://opencode.ai/console) → **Account → Personal API keys → Add API key** (formato `oc_sk_...`).
+2. Suscríbete a Go (o usa saldo pay-as-you-go).
+3. En SmartOrch:
+   - **Web UI**: Configuración cloud (icono en la barra superior) → **Agregar proveedor → OpenCode Go** → pega la key (`oc_sk_...`), elige el modelo con **↻ Modelos** y marca ese proveedor como activo (el radio de la fila).
+   - **Variables de entorno** (siembra el proveedor `opencode-go` en la primera ejecución):
+
+```bash
+CLOUD_PROVIDER=opencode-go        # o "auto": cloud solo cuando la carga local se satura
+OPENCODE_GO_API_KEY=oc_sk_tu_key
+OPENCODE_GO_BASE_URL=https://opencode.ai/inference/go/openai/v1
+OPENCODE_GO_MODEL=glm-5.3-flash   # o kimi-k2.7-code, deepseek-v4.1-flash, ...
+```
+
+> **Nota**: los modelos free de Console (Pulse Alpha Free, Big Pickle…) solo funcionan dentro de OpenCode; desde otros clientes responden HTTP 403. Go y pay-as-you-go sí están pensados para coding agents externos.
+
+> **Privacidad**: al activar Go/pay-as-you-go tu código sale de la máquina; el RAG local queda igual, pero los prompts del agente se envían a opencode.ai.
+
+---
+
 ## API
 
 El servidor expone una API REST + SSE:

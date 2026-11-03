@@ -104,6 +104,12 @@ def run_agent(task: str, *, plan: bool = False, effort: str = "normal", approval
             mode = "plan (solo investigo)" if ev["plan"] else "agente"
             extras = f" · esfuerzo {ev['effort']}" + (" · web" if ev.get("web") else "")
             print(_c(C.GRAY, f"  {os.path.basename(ev['workspace'])} · modo {mode}{extras}"))
+        elif kind == "provider":
+            if ev.get("remote"):
+                print(_c(C.YELLOW + C.BOLD, f"  ☁ Desde aquí responde {ev['provider']} ({ev.get('model', '')}), una API remota: "
+                         "el contexto y tu código salen de tu máquina."))
+            else:
+                print(_c(C.GREEN, "  🏠 De vuelta en Ollama local: nada sale de tu máquina."))
         elif kind == "text":
             print(_c(C.DIM, f"{indent}{ev['content'][:200]}"))
         elif kind == "tool_call":

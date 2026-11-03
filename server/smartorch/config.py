@@ -105,18 +105,27 @@ OPENAI_API_KEY  = os.environ.get("OPENAI_API_KEY", "")
 OPENAI_BASE_URL = os.environ.get("OPENAI_BASE_URL", "https://api.openai.com/v1")
 OPENAI_MODEL    = os.environ.get("OPENAI_MODEL", "gpt-4o-mini")
 
-# auto     → cloud solo cuando la carga supera el umbral
-# deepseek → siempre usa DeepSeek si hay key
-# openai   → siempre usa OpenAI si hay key
-# ollama   → siempre local (sin cloud, default cuando no hay keys)
+# OpenCode Go (https://opencode.ai/console/go) — suscripción de $10/mes con modelos de
+# coding incluidos (p. ej. glm-5.3-flash, kimi-k2.7-code). OpenCode exige a los coding
+# agents: User-Agent propio (smartorch/<versión>) y un header `x-opencode-session`
+# estable por conversación. La key se crea en Console → Account → Personal API keys.
+OPENCODE_GO_API_KEY  = os.environ.get("OPENCODE_GO_API_KEY", "")
+OPENCODE_GO_BASE_URL = os.environ.get("OPENCODE_GO_BASE_URL", "https://opencode.ai/inference/go/openai/v1")
+OPENCODE_GO_MODEL    = os.environ.get("OPENCODE_GO_MODEL", "glm-5.3-flash")
+
+# CLOUD_PROVIDER = auto | ollama | "<provider_id>" (p. ej. opencode-go, openrouter, groq…)
+#   auto    → cloud solo cuando la carga supera el umbral
+#   ollama  → siempre local
+#   <id>    → siempre ese proveedor (debe existir en cloud_config.json → providers; ver /smartorch/cloud-config)
+# "opencode" se acepta como alias de "opencode-go". Con keys por defecto (DEEPSEEK_API_KEY,
+# OPENAI_API_KEY, OPENCODE_GO_API_KEY) se siembran proveedores en la primera ejecución.
 CLOUD_PROVIDER = os.environ.get("CLOUD_PROVIDER", "auto")
 
-# Umbrales de carga para activar fallback a cloud (porcentaje)
-OFFLOAD_VRAM_PCT = int(os.environ.get("OFFLOAD_VRAM_PCT", "85"))
-OFFLOAD_CPU_PCT  = int(os.environ.get("OFFLOAD_CPU_PCT", "85"))
+# Umbrales de carga para activar fallback a cloud (porcentaje).
+# CPU = promedio de ~30 s; RAM = memoria del sistema. VRAM: 101 = desactivado (el propio modelo ya la llena).
+OFFLOAD_VRAM_PCT = int(os.environ.get("OFFLOAD_VRAM_PCT", "101"))
+OFFLOAD_CPU_PCT  = int(os.environ.get("OFFLOAD_CPU_PCT", "90"))
 OFFLOAD_RAM_PCT  = int(os.environ.get("OFFLOAD_RAM_PCT", "90"))
-# Tiempo de respuesta promedio (ms) que también activa el fallback
-OFFLOAD_LATENCY_MS = int(os.environ.get("OFFLOAD_LATENCY_MS", "12000"))
 
 
 def model_context_window(model_name: str) -> int:

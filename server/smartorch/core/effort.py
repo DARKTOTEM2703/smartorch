@@ -21,6 +21,8 @@ class ChatKnobs:
     rag_chars: int = 3000
     max_tokens: int = 2048
     full_cot: bool = True                # False: prompt minimo salvo preguntas de proyecto
+    refine: bool = False                 # segunda pasada de autocritica sobre el codigo (otra llamada al modelo)
+    verify: bool = True                  # auto-verificacion cuando la confianza es baja o la tarea es de seguridad
 
 
 @dataclass(frozen=True)
@@ -47,7 +49,7 @@ EFFORTS: dict[str, Effort] = {
         max_steps=4, num_ctx=8192, num_predict=512, syntax_check=False, run_tests=False, repair_attempts=0,
         explore=False, plan_first=False,
         chat=ChatKnobs(thinking=False, ensemble=False, speculative=False, decompose=False,
-                       rag_top_k=3, rag_chars=1500, max_tokens=768, full_cot=False),
+                       rag_top_k=3, rag_chars=1500, max_tokens=768, full_cot=False, verify=False),
     ),
     "normal": Effort(
         name="normal", label="Normal", description="Equilibrio: verifica con los tests y repara dos veces si fallan.",
@@ -60,7 +62,7 @@ EFFORTS: dict[str, Effort] = {
         max_steps=18, num_ctx=14336, num_predict=1536, syntax_check=True, run_tests=True, repair_attempts=3,
         explore=True, plan_first=True, candidates=3,
         chat=ChatKnobs(thinking=True, ensemble=True, speculative=False, decompose=True,
-                       rag_top_k=8, rag_chars=6000, max_tokens=3072),
+                       rag_top_k=8, rag_chars=6000, max_tokens=3072, refine=True),
     ),
 }
 
