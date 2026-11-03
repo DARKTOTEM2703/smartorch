@@ -17,7 +17,7 @@ import shutil
 import subprocess
 import sys
 import textwrap
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
 
@@ -84,6 +84,7 @@ class ToolOutcome:
     ok: bool
     output: str
     file: "Optional[str]" = None  # ruta relativa del archivo escrito/editado (para abrir con un click)
+    files: list = field(default_factory=list)  # varios archivos (apply_patch)
 
 
 def _truncate(text: str, limit: int = MAX_OUTPUT_CHARS) -> str:
@@ -145,7 +146,7 @@ def is_safe_command(command: str) -> bool:
 
 def is_mutating(tool: str) -> bool:
     """Herramientas que modifican archivos o ejecutan codigo: piden aprobacion y no corren en solo lectura."""
-    return tool in ("write_file", "edit_file", "multi_replace", "append_file", "add_to_class", "add_test", "edit_function", "replace_in_files", "run_command", "run_tests", "process_stop")
+    return tool in ("write_file", "edit_file", "multi_replace", "append_file", "add_to_class", "add_test", "edit_function", "replace_in_files", "apply_patch", "run_command", "run_tests", "process_stop")
 
 
 def is_network(tool: str) -> bool:
@@ -672,6 +673,207 @@ def process_stop(sb: Sandbox, id: str) -> ToolOutcome:
     return ToolOutcome(True, P.stop(info))
 
 
+# ── apply_patch: crear/editar/borrar varios archivos con un solo patch de texto ──
+# Formato (Codex/OpenCode):
+#   *** Begin Patch
+#   *** Add File: ruta/nueva.py
+#   +linea
+#   *** Update File: ruta/existente.py
+#   @@
+#    contexto
+#   -viejo
+#   +nuevo
+#   *** Delete File: ruta/vieja.py
+#   *** End Patch
+
+PATCH_BEGIN = "*** Begin Patch"
+PATCH_END = "*** End Patch"
+MAX_PATCH_CHARS = 400_000
+
+
+class PatchError(Exception):
+    """Patch mal formado o que no encaja con el archivo."""
+
+
+@dataclass
+class PatchFile:
+    op: str                      # add | update | delete
+    path: str
+    content: str = ""            # Add File
+    hunks: list = field(default_factory=list)  # Update File (lineas crudas)
+
+
+def parse_patch(text: str) -> list[PatchFile]:
+    """Lee el patch de texto. Tolerante a espacios y a fences de markdown."""
+    raw = (text or "").replace("\r\n", "\n").replace("\r", "\n")
+    if not raw.strip():
+        raise PatchError("el patch esta vacio")
+    if len(raw) > MAX_PATCH_CHARS:
+        raise PatchError(f"el patch es demasiado grande ({len(raw)} caracteres)")
+    lines = raw.split("\n")
+    files: list[PatchFile] = []
+    current: Optional[PatchFile] = None
+    for line in lines:
+        stripped = line.strip()
+        if stripped.startswith("```"):
+            continue
+        if stripped == PATCH_BEGIN or stripped == "" and current is None:
+            continue
+        if stripped == PATCH_END:
+            break
+        m = re.match(r"^\*\*\* (Add|Update|Delete) File:\s*(.+?)\s*$", stripped, re.IGNORECASE)
+        if m:
+            current = PatchFile(op=m.group(1).lower(), path=m.group(2).strip().strip("`"))
+            files.append(current)
+            continue
+        if stripped.lower().startswith("*** move to:"):
+            continue
+        if current is None:
+            raise PatchError("el patch debe empezar con '*** Begin Patch' y declarar '*** Add/Update/Delete File:'")
+        if current.op == "add":
+            if line.startswith("+"):
+                current.content += line[1:] + "\n"
+            elif line.startswith(" ") or line == "":
+                current.content += line[1:] + "\n" if line.startswith(" ") else "\n"
+            else:
+                raise PatchError(f"linea invalida en Add File {current.path}: {line[:80]!r}")
+        else:
+            current.hunks.append(line)
+    if not files:
+        raise PatchError("el patch no declara ningun archivo")
+    return files
+
+
+def patch_paths(patch: str) -> list[str]:
+    """Rutas del patch sin aplicarlo (para snapshot/aprobacion)."""
+    try:
+        return [f.path for f in parse_patch(patch)]
+    except PatchError:
+        return []
+
+
+def _find_block(lines: list[str], block: list[str], start: int) -> int:
+    if not block:
+        return -1
+    n = len(block)
+    for i in range(max(0, start), len(lines) - n + 1):
+        if all(lines[i + j].rstrip() == block[j].rstrip() for j in range(n)):
+            return i
+    return -1
+
+
+def _apply_hunks(text: str, raw_lines: list[str], path: str) -> str:
+    lines = text.split("\n")
+    hunks: list[list[str]] = []
+    current: list[str] = []
+    for line in raw_lines:
+        if line.strip().startswith("@@"):
+            if current:
+                hunks.append(current)
+                current = []
+            continue
+        if line.startswith("\\"):  # "\ No newline at end of file"
+            continue
+        if line[:1] not in (" ", "+", "-"):
+            if line.strip() == "":
+                continue  # linea en blanco entre hunks: tolerante
+            raise PatchError(f"linea invalida en Update File {path}: {line[:80]!r}")
+        current.append(line)
+    if current:
+        hunks.append(current)
+    cursor = 0
+    for hunk in hunks:
+        old = [ln[1:] for ln in hunk if ln[:1] in (" ", "-")]
+        new = [ln[1:] for ln in hunk if ln[:1] in (" ", "+")]
+        if not old or (not any(ln[:1] == "-" for ln in hunk) and not any(ln[:1] == " " for ln in hunk)):
+            raise PatchError(f"cada bloque de Update File {path} necesita contexto (' ') y lineas '-' o '+'")
+        found = _find_block(lines, old, cursor)
+        if found < 0:
+            found = _find_block(lines, old, 0)
+        if found < 0:
+            raise PatchError(
+                f"no encontre el contexto en {path}. Copia lineas exactas del archivo "
+                f"(con el prefijo ' ' para contexto, '-' para quitar). Contexto buscado:\n" + "\n".join(old[:6])
+            )
+        lines[found:found + len(old)] = new
+        cursor = found + len(new)
+    return "\n".join(lines)
+
+
+def apply_patch(sb: Sandbox, patch: str) -> ToolOutcome:
+    """Aplica un patch de texto con varios archivos. Requiere aprobacion.
+
+    Primero valida y calcula todos los cambios; solo despues escribe. Asi un error en el
+    ultimo archivo no deja los anteriores a medias.
+    """
+    try:
+        files = parse_patch(patch)
+    except PatchError as e:
+        return ToolOutcome(False, f"Patch invalido: {e}")
+    planned: list[tuple[PatchFile, Path, Optional[str]]] = []
+    for f in files:
+        try:
+            p = sb.resolve(f.path)
+            sb.check_not_sensitive(p)
+        except SandboxError as e:
+            return ToolOutcome(False, f"Error: {e}")
+        if f.op == "add":
+            if p.exists():
+                return ToolOutcome(False, f"Error: {f.path} ya existe; usa '*** Update File:'")
+            planned.append((f, p, f.content))
+        elif f.op == "delete":
+            if not p.is_file():
+                return ToolOutcome(False, f"Error: {f.path} no existe")
+            planned.append((f, p, None))
+        else:
+            if not p.is_file():
+                return ToolOutcome(False, f"Error: {f.path} no existe; usa '*** Add File:'")
+            try:
+                current = p.read_text(encoding="utf-8", errors="replace")
+                planned.append((f, p, _apply_hunks(current, f.hunks, f.path)))
+            except (PatchError, OSError) as e:
+                return ToolOutcome(False, f"Error: {e}")
+    changed: list[str] = []
+    for f, p, content in planned:
+        try:
+            if f.op == "delete":
+                p.unlink()
+            else:
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_text(content or "", encoding="utf-8", newline="")
+            changed.append(sb.rel(p))
+        except OSError as e:
+            return ToolOutcome(False, f"Error de escritura en {f.path}: {e}")
+    if not changed:
+        return ToolOutcome(False, "el patch no cambio nada")
+    return ToolOutcome(True, "Patch aplicado:\n" + "\n".join(f"- {c}" for c in changed),
+                       file=changed[0], files=changed)
+
+
+def preview_apply_patch(sb: Sandbox, patch: str) -> str:
+    """Resumen y diff de lo que hara el patch, sin escribir nada."""
+    try:
+        files = parse_patch(patch)
+    except PatchError as e:
+        return f"Patch invalido: {e}"
+    out: list[str] = []
+    for f in files:
+        out.append(f"{f.op.upper()} {f.path}")
+        if f.op == "add":
+            out.append(_truncate(f.content, 2000))
+        elif f.op == "update":
+            try:
+                p = sb.resolve(f.path)
+                current = p.read_text(encoding="utf-8", errors="replace")
+                updated = _apply_hunks(current, f.hunks, f.path)
+                diff = "".join(difflib.unified_diff(current.splitlines(True), updated.splitlines(True),
+                                                    f"{f.path} (antes)", f"{f.path} (despues)", n=2))
+                out.append(_truncate(diff or "(sin cambios)", 4000))
+            except (SandboxError, OSError, PatchError) as e:
+                out.append(f"  (no se pudo previsualizar: {e})")
+    return "\n".join(out)
+
+
 def glob_files(sb: Sandbox, pattern: str) -> ToolOutcome:
     """Busca archivos por patron (p. ej. '*.py', 'src/**/*.ts', 'test_*')."""
     if not pattern or not pattern.strip():
@@ -825,6 +1027,11 @@ TOOL_SPECS = [
           {"id": {"type": "string"}, "wait_seconds": {"type": "integer"}}, []),
     _spec("process_stop", "Detiene un proceso en segundo plano (servidor, watcher, build largo).",
           {"id": {"type": "string"}}, ["id"]),
+    _spec("apply_patch",
+          "Aplica un patch de texto para crear, editar o borrar VARIOS archivos de una vez. "
+          "Formato: *** Begin Patch / *** Add File: ruta / +lineas / *** Update File: ruta / @@ / contexto con ' ', '-' para quitar, '+' para anadir / *** Delete File: ruta / *** End Patch. "
+          "Sin numeros de linea. Requiere aprobacion.",
+          {"patch": {"type": "string"}}, ["patch"]),
 ]
 
 EXTRA_SPECS = {
@@ -928,7 +1135,7 @@ EXTRA_SPECS = {
 }
 
 READ_TOOLS = ["list_files", "glob", "read_file", "search_text", "symbol_context", "todo_write", "process_status", "web_inspect"]
-EDIT_TOOLS = ["write_file", "edit_file", "multi_replace", "edit_function", "append_file", "add_to_class", "add_test", "replace_in_files", "run_command", "run_tests", "process_stop"]
+EDIT_TOOLS = ["write_file", "edit_file", "multi_replace", "edit_function", "append_file", "add_to_class", "add_test", "replace_in_files", "apply_patch", "run_command", "run_tests", "process_stop"]
 
 
 def specs_for(plan: bool = False, explore: bool = False, web: bool = False, edits: bool = True,
@@ -1129,7 +1336,7 @@ TOOLS = {
     "symbol_context": symbol_context,
     "list_files": list_files, "read_file": read_file, "search_text": search_text,
     "write_file": write_file, "edit_file": edit_file, "multi_replace": multi_replace, "run_command": run_command,
-    "process_status": process_status, "process_stop": process_stop,
+    "process_status": process_status, "process_stop": process_stop, "apply_patch": apply_patch,
     "glob": glob_files, "run_tests": run_tests, "replace_in_files": replace_in_files, "append_file": append_file, "add_to_class": add_to_class, "add_test": add_test, "edit_function": edit_function,
     "web_inspect": web_inspect, "web_search": web_search, "web_fetch": web_fetch,
     "nmap_scan": nmap_scan, "gobuster_scan": gobuster_scan, "ffuf_scan": ffuf_scan,
@@ -1153,6 +1360,8 @@ def preview(sb: Sandbox, name: str, args: dict) -> str:
         return f"Proceso {args.get('id') or '(listar activos)'}"
     if name == "process_stop":
         return f"Detener proceso {args.get('id', '')}"
+    if name == "apply_patch":
+        return preview_apply_patch(sb, str(args.get("patch", "")))
     if name == "run_tests":
         return preview_tests(sb)
     if name == "append_file":

@@ -11,6 +11,7 @@ Reglas:
 - Para entender o cambiar una función, método o clase usa symbol_context(nombre): trae solo su código, quién la llama y a quién llama. Es más preciso y barato que leer archivos enteros.
 - Para preguntas generales sobre el proyecto, abre con read_file el README y los archivos principales antes de responder; nunca respondas con «probablemente» sobre un archivo que no abriste.
 - Para CORREGIR o reescribir una función o método de Python usa edit_function(path, name, new_code): das el nombre y la función completa corregida, sin copiar el texto viejo. Para otros cambios usa edit_file con un old_text exacto y único. write_file solo para archivos nuevos o reescrituras completas.
+- Para cambios en VARIOS archivos o varios bloques del mismo archivo usa apply_patch: un solo bloque *** Begin Patch ... *** End Patch con *** Add/Update/Delete File: ruta; en Update usa ' ' contexto, '-' quitar y '+' añadir (sin números de línea). Es más fiable y barato que encadenar edit_file.
 - Para AGREGAR código nuevo a un archivo (una función, un test) usa append_file: no necesitas old_text.
 - Para escribir un TEST de una función usa add_test(module, function, assertions): tú das las comprobaciones, p. ej. ["power(2, 3) == 8"], y él lo coloca bien. No escribas tests a mano.
 - Para añadir un método DENTRO de una clase existente usa add_to_class(path, class_name, content).

@@ -1,0 +1,48 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  server:
+    name: Server (Python)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: Instalar
+        run: pip install -e ".[dev]"
+        working-directory: server
+      - name: Tests
+        run: pytest -q
+        working-directory: server
+
+  extension:
+    name: Extension (Node)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: extension/package-lock.json
+      - name: Dependencias
+        run: npm ci
+        working-directory: extension
+      - name: Compilar
+        run: npm run compile
+        working-directory: extension
+      - name: Empaquetar VSIX
+        run: npx --yes @vscode/vsce package --no-dependencies -o dist/smartorch-ci.vsix
+        working-directory: extension
+      - uses: actions/upload-artifact@v4
+        with:
+          name: smartorch-vsix
+          path: extension/dist/smartorch-ci.vsix
+          if-no-files-found: error

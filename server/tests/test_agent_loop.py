@@ -398,6 +398,17 @@ class AgentLoopTests(unittest.TestCase):
         self.assertEqual(events[-1]["type"], "done")
         self.assertIn("read_file(app.py)", events[-1]["tool_log"][0])
 
+    def test_project_skills_are_injected_into_the_system_prompt(self):
+        skill_dir = Path(self.root, ".smartorch", "skills", "revisar")
+        skill_dir.mkdir(parents=True)
+        (skill_dir / "SKILL.md").write_text(
+            "---\nname: revisar\ndescription: Revisa seguridad del codigo\n---\n"
+            "Pasos: busca secretos y valida entradas.\n", encoding="utf-8")
+        _, fake = self.play([final("ok")], user="revisa la seguridad con la skill revisar")
+        system = fake.received[0][0]["content"]
+        self.assertIn("SKILL: revisar", system)
+        self.assertIn("busca secretos", system)
+
     def test_cancel_stops_the_run_before_the_next_tool(self):
         started = threading.Event()
         release = threading.Event()

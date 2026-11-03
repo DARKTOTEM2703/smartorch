@@ -33,6 +33,10 @@ def _extract_calls(message: dict) -> list[dict]:
     if not calls:
         calls = _calls_from_json_text(message.get("content") or "")
     if not calls:
+        calls = _calls_from_patch_text(message.get("content") or "")
+    if not calls:
+        calls = _calls_from_search_replace(message.get("content") or "")
+    if not calls:
         calls = _calls_from_python_syntax(message.get("content") or "")
     return calls
 
@@ -58,6 +62,44 @@ def _calls_from_json_text(content: str) -> list[dict]:
         args = data.get("arguments", data.get("parameters"))
         if isinstance(name, str) and (name in T.TOOLS or name in T.EXTRA_SPECS) and isinstance(args, dict):
             calls.append({"name": name, "args": args})
+    return calls
+
+
+_PATCH_BLOCK = re.compile(r"\*\*\* Begin Patch.*?\*\*\* End Patch", re.DOTALL)
+_SR_BLOCK = re.compile(
+    r"<<<<<<< SEARCH\r?\n(.*?)\r?\n=======\r?\n(.*?)\r?\n>>>>>>> REPLACE", re.DOTALL)
+_SR_PATH = re.compile(r"^[ \t]*(?:```[\w.+-]+\s*)?([\w./\\-]+\.[A-Za-z0-9]{1,8})\s*$", re.MULTILINE)
+
+
+def _calls_from_patch_text(content: str) -> list[dict]:
+    """El modelo escribió un patch completo en el texto en vez de llamar a apply_patch."""
+    m = _PATCH_BLOCK.search(content or "")
+    if not m:
+        return []
+    return [{"name": "apply_patch", "args": {"patch": m.group(0)}}]
+
+
+def _calls_from_search_replace(content: str) -> list[dict]:
+    """Bloques SEARCH/REPLACE de Aider escritos como texto: se traducen a edit_file."""
+    calls: list[dict] = []
+    text = content or ""
+    for m in _SR_BLOCK.finditer(text):
+        path = None
+        for line in reversed(text[:m.start()].splitlines()[-8:]):
+            s = line.strip().strip("`").strip()
+            if not s or s.startswith("```") or s.startswith("<<<<<<<") or s == "=======":
+                continue
+            pm = _SR_PATH.match(" " + s)
+            if pm:
+                path = pm.group(1)
+                break
+        if not path:
+            continue
+        calls.append({"name": "edit_file", "args": {"path": path,
+                                                    "old_text": m.group(1),
+                                                    "new_text": m.group(2)}})
+        if len(calls) >= MAX_CALLS_PER_STEP:
+            break
     return calls
 
 

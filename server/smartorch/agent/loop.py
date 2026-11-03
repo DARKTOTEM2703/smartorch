@@ -407,6 +407,14 @@ def _run(root: Path, messages: list[dict], model: Optional[str] = None, approval
                 "- Si te falta información crítica, termina tu respuesta preguntándola; en lo demás, decide tú y actúa.\n")
     task_type = LN._task_type(user_text) if not casual else "general"
     st.task_type = task_type
+    skills_text = ""
+    if not casual:
+        try:
+            from smartorch.core import skills as skills_mod
+            skills_text = skills_mod.format_skills_for_prompt(skills_mod.find_skills(str(root)), user_text)
+        except Exception:
+            skills_text = ""
+    memory_block = _memory_text(root) + (("\n\n" + skills_text[:6000]) if skills_text else "")
     strong_cloud = _strong_cloud()
     # Con un modelo cloud fuerte y esfuerzo máximo sí merece la pena la auto-revisión:
     # es una llamada barata frente a entregar un cambio roto.
@@ -416,7 +424,7 @@ def _run(root: Path, messages: list[dict], model: Optional[str] = None, approval
         ask_rule=ask_rule, name=root.name, extra_auto=extra_auto, needs_approval=needs or "ninguna",
         mode_rules=(PLAN_RULES if plan else "") + (PLAN_FIRST_RULES if (eff.plan_first and not plan) else "")
         + (ACTION_RULES if (action and not plan) else "") + struct_rules,
-        web_rules=WEB_RULES if web_on else "", memory=_memory_text(root), overview=overview))
+        web_rules=WEB_RULES if web_on else "", memory=memory_block, overview=overview))
     convo = [{"role": "system", "content": system}]
     convo += [{"role": m["role"], "content": m["content"]} for m in messages if m.get("role") != "system"]
     preload = "" if casual else _preload(user_text, st)

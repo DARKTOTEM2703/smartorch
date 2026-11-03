@@ -104,6 +104,14 @@ def _usage(name: str, specs: list[dict]) -> str:
 
 def _snapshot_targets(st: RunState, name: str, args: dict, proposed: Optional[dict]) -> list[Path]:
     """Archivos que la herramienta va a tocar, para copiarlos antes de escribir (rollback seguro)."""
+    if name == "apply_patch":
+        targets: list[Path] = []
+        for rel in T.patch_paths(str(args.get("patch", ""))):
+            try:
+                targets.append(st.sandbox.resolve(rel))
+            except T.SandboxError:
+                continue
+        return targets
     if name == "replace_in_files":
         try:
             plan = T._replace_plan(st.sandbox, str(args.get("old", "")), str(args.get("new", "")),
@@ -226,6 +234,15 @@ def _execute(st: RunState, specs: list[dict], name: str, args: dict, tag, depth:
             yield result(False, err_msg)
             return {"ok": False, "output": err_msg}
 
+    if st.protect_tests and name == "apply_patch":
+        bad = [p for p in T.patch_paths(str(args.get("patch", ""))) if _TEST_PATH.search(_norm(p).lower())]
+        if bad:
+            msg = (f"El patch modifica tests ({', '.join(bad[:3])}): los tests son la especificación. "
+                   "Corrige el código fuente, no los tests.")
+            yield call_event(mutating=True, needs_approval=False, preview="")
+            yield result(False, msg)
+            return {"ok": False, "output": msg}
+
     if st.protect_tests and name in ("edit_file", "multi_replace", "edit_function", "write_file", "append_file", "add_to_class") and _TEST_PATH.search(_norm(args.get("path", "")).lower()):
         msg = (f"No modifiques {args.get('path')}: los tests son la especificación. El bug está en el código fuente; "
                "lee el módulo que los tests importan y corrígelo ahí.")
@@ -264,7 +281,7 @@ def _execute(st: RunState, specs: list[dict], name: str, args: dict, tag, depth:
             return {"ok": False, "output": f"Error: {e}"}
 
     blocked = mutating and (st.approval == "readonly" or st.plan)
-    edit_tools = ("write_file", "edit_file", "multi_replace", "edit_function", "append_file", "add_to_class", "add_test", "replace_in_files")
+    edit_tools = ("write_file", "edit_file", "multi_replace", "edit_function", "append_file", "add_to_class", "add_test", "replace_in_files", "apply_patch")
     exec_tools = ("run_command", "run_tests")
     # "auto_edits" auto-aprueba solo ediciones de archivos. "auto" es autopiloto total:
     # ediciones, comandos (run_command/run_tests) y consultas web van sin preguntar;
@@ -343,6 +360,22 @@ def _execute(st: RunState, specs: list[dict], name: str, args: dict, tag, depth:
                 problem = T.check_syntax(st.sandbox.resolve(args.get("path", "")))
                 output += f"\n⚠ Error de sintaxis tras tu cambio: {problem}. Corrígelo." if problem else "\n✔ Sintaxis válida."
                 outcome = T.ToolOutcome(True, output, file=outcome.file)
+        elif name == "apply_patch" and outcome.ok:
+            for rel in outcome.files:
+                st.edited.add(_norm(rel))
+            st.tests_fresh = False
+            if st.eff.syntax_check:
+                problems = []
+                for rel in outcome.files:
+                    try:
+                        problem = T.check_syntax(st.sandbox.resolve(rel))
+                    except T.SandboxError:
+                        continue
+                    if problem:
+                        problems.append(f"{rel}: {problem}")
+                output += ("\n⚠ Errores de sintaxis tras el patch:\n" + "\n".join(problems) + "\nCorrígelos."
+                           if problems else "\n✔ Sintaxis válida.")
+                outcome = T.ToolOutcome(True, output, file=outcome.file, files=outcome.files)
         elif name == "run_tests":
             st.tests_fresh = True
             st.last_tests_ok = outcome.ok
