@@ -49,7 +49,7 @@ from smartorch.core import budget as budget_mod
 from smartorch.config import AGENT_MAX_STEPS
 from smartorch.agent.quality import _auto_verify, _learn
 from smartorch.config import MODELS
-from smartorch.core import analysis, datadir, effort as effort_mod, experience, gating, projectmap
+from smartorch.core import analysis, codegraph, datadir, effort as effort_mod, experience, gating, projectmap
 from smartorch.core import critique as CR
 from smartorch.core import learning as LN
 from smartorch.rag import security as SEC_RAG
