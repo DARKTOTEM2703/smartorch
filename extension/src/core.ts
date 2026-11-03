@@ -53,6 +53,76 @@ async function fetchCloudConfig(): Promise<any | null> {
   }
 }
 
+/** Gestor de servidores MCP: listar, añadir y quitar desde la paleta de comandos. */
+async function mcpManager() {
+  const root = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+  if (!root) {
+    void vscode.window.showErrorMessage("SmartOrch: abre un proyecto para configurar servidores MCP.");
+    return;
+  }
+  const q = `?workspace=${encodeURIComponent(root)}`;
+  const load = async (): Promise<any[]> => {
+    const res = await apiFetch(`/smartorch/mcp${q}`);
+    const data: any = await res.json();
+    return data.servers ?? [];
+  };
+  let servers: any[];
+  try {
+    servers = await load();
+  } catch {
+    void vscode.window.showErrorMessage("SmartOrch: no pude leer los servidores MCP (¿servidor caído o desactualizado?).");
+    return;
+  }
+  const items: vscode.QuickPickItem[] = servers.map((s) => ({
+    label: s.name,
+    description: `${s.running ? "$(check)" : "$(x)"} ${s.command} ${(s.args ?? []).join(" ")}`,
+    detail: s.tools?.length ? `Herramientas: ${s.tools.join(", ")}` : "Sin herramientas detectadas",
+  }));
+  items.push({ label: "$(add) Añadir servidor MCP", description: "comando y argumentos" });
+  if (servers.length) items.push({ label: "$(trash) Quitar servidor MCP", description: "borra uno del proyecto" });
+
+  const picked = await vscode.window.showQuickPick(items, {
+    title: "SmartOrch — Servidores MCP",
+    placeHolder: "Elige una acción",
+  });
+  if (!picked) return;
+
+  if (picked.label.startsWith("$(add)")) {
+    const name = await vscode.window.showInputBox({ prompt: "Nombre del servidor (sin '__')" });
+    if (!name) return;
+    const command = await vscode.window.showInputBox({ prompt: "Comando", placeHolder: "npx" });
+    if (!command) return;
+    const argsRaw = await vscode.window.showInputBox({
+      prompt: "Argumentos separados por espacios (opcional)",
+      placeHolder: "-y @modelcontextprotocol/server-filesystem .",
+    });
+    const args = (argsRaw ?? "").split(/\s+/).filter(Boolean);
+    try {
+      await apiFetch(`/smartorch/mcp/servers${q}`, {
+        method: "POST",
+        body: JSON.stringify({ name, command, args }),
+      });
+      void vscode.window.showInformationMessage(`SmartOrch: servidor MCP «${name}» guardado.`);
+    } catch (e: any) {
+      void vscode.window.showErrorMessage(`SmartOrch: no pude guardar el servidor — ${e?.message ?? e}`);
+    }
+    return;
+  }
+
+  if (picked.label.startsWith("$(trash)")) {
+    const target = await vscode.window.showQuickPick(servers.map((s) => ({ label: s.name })), {
+      title: "Quitar servidor MCP",
+    });
+    if (!target) return;
+    try {
+      await apiFetch(`/smartorch/mcp/servers/${encodeURIComponent(target.label)}${q}`, { method: "DELETE" });
+      void vscode.window.showInformationMessage(`SmartOrch: servidor MCP «${target.label}» eliminado.`);
+    } catch (e: any) {
+      void vscode.window.showErrorMessage(`SmartOrch: no pude eliminarlo — ${e?.message ?? e}`);
+    }
+  }
+}
+
 export function activateSmartOrch(context: vscode.ExtensionContext) {
   const bar = vscode.window.createStatusBarItem(
     vscode.StatusBarAlignment.Right,
@@ -159,6 +229,7 @@ export function activateSmartOrch(context: vscode.ExtensionContext) {
       }
     }),
     vscode.commands.registerCommand("smartorch.terminalChat", openTerminalChat),
+    vscode.commands.registerCommand("smartorch.mcp", mcpManager),
     vscode.commands.registerCommand("smartorch.status", async () => {
       if (await refresh()) {
         vscode.window.showInformationMessage(

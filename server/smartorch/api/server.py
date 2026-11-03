@@ -825,6 +825,13 @@ class DiagnosticsPush(BaseModel):
     diagnostics: list = []
 
 
+class MCPServerIn(BaseModel):
+    name: str
+    command: str
+    args: list = []
+    env: dict = {}
+
+
 @app.get("/smartorch/checkpoints", dependencies=[Depends(verify_key)])
 async def checkpoints_list(workspace: Optional[str] = None):
     """Puntos de deshacer del proyecto (los crea el agente al editar)."""
@@ -863,6 +870,50 @@ async def diagnostics_get(workspace: Optional[str] = None):
     if not root:
         raise HTTPException(status_code=400, detail="indica un workspace")
     return {"diagnostics": diagnostics_store.get(root) or []}
+
+
+def _mcp_root(workspace: Optional[str]) -> str:
+    root = workspace or workspaces.current_root()
+    if not root:
+        raise HTTPException(status_code=400, detail="indica un workspace")
+    return root
+
+
+@app.get("/smartorch/mcp", dependencies=[Depends(verify_key)])
+async def mcp_list(workspace: Optional[str] = None):
+    """Servidores MCP configurados y su estado (herramientas incluidas)."""
+    from smartorch.agent import mcp_client
+    root = _mcp_root(workspace)
+    return {"config": str(mcp_client.mcp_config_path(root)), "servers": mcp_client.mcp_status(root)}
+
+
+@app.post("/smartorch/mcp/servers", dependencies=[Depends(verify_key)])
+async def mcp_add(body: MCPServerIn, workspace: Optional[str] = None):
+    """Añade o actualiza un servidor MCP (ejecuta el comando configurado)."""
+    from smartorch.agent import mcp_client
+    root = _mcp_root(workspace)
+    try:
+        entry = mcp_client.add_mcp_server(root, body.name, body.command, body.args, body.env)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+    return {"ok": True, "server": entry, "servers": mcp_client.mcp_status(root)}
+
+
+@app.delete("/smartorch/mcp/servers/{name}", dependencies=[Depends(verify_key)])
+async def mcp_remove(name: str, workspace: Optional[str] = None):
+    from smartorch.agent import mcp_client
+    root = _mcp_root(workspace)
+    if not mcp_client.remove_mcp_server(root, name):
+        raise HTTPException(status_code=404, detail="servidor MCP no encontrado")
+    return {"ok": True, "servers": mcp_client.mcp_status(root)}
+
+
+@app.post("/smartorch/mcp/reload", dependencies=[Depends(verify_key)])
+async def mcp_reload(workspace: Optional[str] = None):
+    from smartorch.agent import mcp_client
+    root = _mcp_root(workspace)
+    mcp_client.MCPManager.reset(root)
+    return {"servers": mcp_client.mcp_status(root)}
 
 
 @app.get("/smartorch/capabilities", dependencies=[Depends(verify_key)])

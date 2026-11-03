@@ -8,6 +8,7 @@ import json
 import os
 import subprocess
 import sys
+import threading
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -140,6 +141,83 @@ def load_mcp_configs(root: str) -> Dict[str, Dict[str, Any]]:
     return servers
 
 
+_CONFIG_LOCK = threading.Lock()
+
+
+def mcp_config_path(root) -> Path:
+    """Archivo donde se guardan los servidores MCP (el primero existente o el estándar)."""
+    rootp = Path(root)
+    for rel in (".smartorch/mcp.json", "smartorch_mcp.json", ".agents/mcp_config.json", "mcp.json"):
+        p = rootp / rel
+        if p.is_file():
+            return p
+    return rootp / ".smartorch" / "mcp.json"
+
+
+def load_mcp_file(root) -> Dict[str, Dict[str, Any]]:
+    try:
+        data = json.loads(mcp_config_path(root).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    servers = data.get("mcpServers")
+    return servers if isinstance(servers, dict) else {}
+
+
+def save_mcp_file(root, servers: Dict[str, Dict[str, Any]]) -> Path:
+    path = mcp_config_path(root)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with _CONFIG_LOCK:
+        path.write_text(json.dumps({"mcpServers": servers}, ensure_ascii=False, indent=2), encoding="utf-8")
+    return path
+
+
+def add_mcp_server(root, name: str, command: str, args: Optional[List[str]] = None,
+                   env: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
+    """Añade o actualiza un servidor MCP. El nombre no puede contener '__'."""
+    name = (name or "").strip()
+    command = (command or "").strip()
+    if not name or not command:
+        raise ValueError("nombre y comando son obligatorios")
+    if "__" in name:
+        raise ValueError("el nombre no puede contener '__' (se usa como separador de herramientas)")
+    servers = load_mcp_file(root)
+    entry: Dict[str, Any] = {"command": command, "args": [str(a) for a in (args or [])]}
+    if env:
+        entry["env"] = {str(k): str(v) for k, v in env.items()}
+    servers[name] = entry
+    save_mcp_file(root, servers)
+    MCPManager.reset(root)
+    return entry
+
+
+def remove_mcp_server(root, name: str) -> bool:
+    servers = load_mcp_file(root)
+    if name not in servers:
+        return False
+    del servers[name]
+    save_mcp_file(root, servers)
+    MCPManager.reset(root)
+    return True
+
+
+def mcp_status(root) -> List[Dict[str, Any]]:
+    """Configuración + estado (si arrancó) de cada servidor MCP del proyecto."""
+    configs = load_mcp_configs(root)
+    mgr = MCPManager.for_root(root)
+    mgr.load_servers()
+    out: List[Dict[str, Any]] = []
+    for name, cfg in configs.items():
+        session = mgr.sessions.get(name)
+        out.append({
+            "name": name,
+            "command": cfg.get("command", ""),
+            "args": cfg.get("args", []) or [],
+            "running": bool(session and session.proc is not None),
+            "tools": [t.get("name") for t in (session.tools if session else [])],
+        })
+    return out
+
+
 class MCPManager:
     """Gestiona el ciclo de vida y las herramientas de los servidores MCP activos para un workspace."""
     _instances: Dict[str, "MCPManager"] = {}
@@ -150,6 +228,15 @@ class MCPManager:
         if root_norm not in cls._instances:
             cls._instances[root_norm] = cls(root_norm)
         return cls._instances[root_norm]
+
+    @classmethod
+    def reset(cls, root) -> None:
+        """Cierra los servidores y olvida la instancia (tras añadir/quitar un servidor)."""
+        root_norm = str(Path(root).resolve())
+        inst = cls._instances.pop(root_norm, None)
+        if inst:
+            for session in inst.sessions.values():
+                session.stop()
 
     def __init__(self, root: str):
         self.root = root

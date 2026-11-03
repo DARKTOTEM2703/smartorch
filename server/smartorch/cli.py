@@ -972,6 +972,39 @@ def _cmd_data(new_path: str | None, move: bool, reset: bool):
     print()
 
 
+def _cmd_mcp(value: str | None = None):
+    """Lista los servidores MCP del proyecto (o quita uno: mcp remove <nombre>)."""
+    from smartorch.agent import mcp_client
+    root = os.getcwd()
+    arg = (value or "").strip()
+    if arg.lower().startswith("remove"):
+        name = arg[6:].strip()
+        if not name:
+            print(_c(C.RED, "  Uso: smartorch mcp remove <nombre>"))
+            return
+        if mcp_client.remove_mcp_server(root, name):
+            print(_c(C.GREEN, f"  Servidor MCP '{name}' eliminado."))
+        else:
+            print(_c(C.YELLOW, f"  No existe el servidor '{name}'."))
+        return
+    servers = mcp_client.mcp_status(root)
+    print()
+    print(_c(C.BOLD, "  Servidores MCP"))
+    print(_c(C.GRAY, "  " + "─" * 40))
+    if not servers:
+        print(_c(C.GRAY, "  No hay servidores. Añade uno desde VS Code: 'SmartOrch: Servidores MCP'."))
+        print(_c(C.GRAY, f"  Archivo: {mcp_client.mcp_config_path(root)}"))
+        print()
+        return
+    for s in servers:
+        state = "activo" if s["running"] else "no arranco"
+        color = C.GREEN if s["running"] else C.YELLOW
+        tools = ", ".join(s["tools"][:4]) or "sin herramientas"
+        print(f"  {_c(C.CYAN, s['name'])}  {_c(color, state)}  {s['command']} {' '.join(s['args'])}")
+        print(_c(C.GRAY, f"    {tools}"))
+    print()
+
+
 def _cmd_permissions():
     """Muestra los permisos por grupo del proyecto actual."""
     from smartorch.core import permissions
@@ -1429,6 +1462,10 @@ def main():
 
     if args.command == "permissions":
         _cmd_permissions()
+        return
+
+    if args.command == "mcp":
+        _cmd_mcp(args.input)
         return
 
     if args.command == "undo":

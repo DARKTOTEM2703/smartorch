@@ -183,6 +183,12 @@
         "icon": "$(cloud)"
       },
       {
+        "command": "smartorch.mcp",
+        "title": "Servidores MCP",
+        "category": "SmartOrch",
+        "icon": "$(plug)"
+      },
+      {
         "command": "smartorch.status",
         "title": "Ver estado del servidor",
         "category": "SmartOrch"
