@@ -17,6 +17,12 @@ Uso:
   smartorch mobile "descripción"    # Desarrollar feature mobile
   smartorch explain archivo.py      # Explicar código
   smartorch doc archivo.py          # Generar documentación
+  smartorch provider                 # Proveedor activo + modo actual y estado del sistema
+  smartorch provider list            # Proveedores configurados (keys enmascaradas) y modo
+  smartorch modo                     # Ver el modo (local | hibrido | proveedor)
+  smartorch modo local               # Solo Ollama — nada sale de tu máquina
+  smartorch modo hibrido             # Local; cloud solo si la máquina se satura
+  smartorch modo proveedor           # Siempre usa el proveedor marcado como activo
   smartorch status                  # Estado del servidor + métricas
   smartorch serve                   # Iniciar el servidor SmartOrch
   smartorch agent "tarea"           # Agente con herramientas (--plan, --effort, --web, -y)
@@ -191,6 +197,8 @@ def _stream_request(path: str, body: dict, on_token, on_done, on_status=None, ti
                                 # Pipeline status event
                                 elif obj.get("type") == "status" and on_status:
                                     on_status(obj.get("step", ""))
+                                    if obj.get("remote"):
+                                        print(_c(C.YELLOW + C.BOLD, f"\n  ☁ Respondiendo {obj.get('provider')} (API remota): tu mensaje sale de tu máquina."))
                                 # Step event (with context usage)
                                 elif obj.get("type") == "step" and on_status:
                                     on_status("step", obj.get("context_chars", 0), obj.get("context_budget", 0))
@@ -968,6 +976,105 @@ def _cmd_failures(n: int = 20):
     print()
 
 
+def _cloud_cfg():
+    """Config de proveedores cloud enmascarada, o None si el servidor no responde / está desactualizado."""
+    try:
+        return _request("GET", "/smartorch/cloud-config", timeout=8)
+    except Exception:
+        return None
+
+
+def _mode_view(cfg):
+    """(clave, texto legible, color) del modo configurado."""
+    if cfg is None:
+        return "?", "desconocido (el servidor no responde o está desactualizado — reinícialo con 'smartorch serve')", C.RED
+    mode = cfg.get("cloud_mode", "auto")
+    if mode == "ollama":
+        return "local", "LOCAL — solo Ollama", C.GREEN
+    if mode == "auto":
+        return "hibrido", "HÍBRIDO — local; cloud solo si la máquina se satura", C.YELLOW
+    label = (cfg.get("providers") or {}).get(mode, {}).get("label") or mode
+    return "proveedor", f"PROVEEDOR — siempre {label}", C.CYAN
+
+
+def _cmd_provider_list():
+    """Lista los proveedores configurados (keys enmascaradas) y el modo actual."""
+    cfg = _cloud_cfg()
+    if cfg is None:
+        print(_c(C.RED, "  No se pudo leer la configuración de proveedores (el servidor no responde o está desactualizado)."))
+        return
+    providers = cfg.get("providers", {})
+    active = cfg.get("active_provider", "")
+    mode_key, mode_text, color = _mode_view(cfg)
+    print()
+    print(_c(C.BOLD, "  Modo"))
+    print(_c(C.GRAY, "  " + "─" * 40))
+    print(f"  {_c(color + C.BOLD, mode_text)}")
+    print()
+    if not providers:
+        print(_c(C.GRAY, "  Aún no hay proveedores configurados. Agrégalos en la web o en el chat de VS Code (⚙ Proveedores de IA)."))
+        print()
+        return
+    print(_c(C.BOLD, "  Proveedores configurados"))
+    print(_c(C.GRAY, "  " + "─" * 40))
+    for pid, p in providers.items():
+        mark = _c(C.GREEN, "●") if pid == active else " "
+        label = p.get("label") or pid
+        model = p.get("model") or "(sin modelo)"
+        key   = p.get("api_key", "")
+        print(f"  {mark} {_c(C.BOLD, label):<26} {_c(C.GRAY, pid):<18} modelo: {model}   key: {key}")
+    print()
+    print(_c(C.GRAY, "  El ● marca el proveedor activo (el que usa el modo Híbrido cuando la máquina se satura)."))
+    print(_c(C.GRAY, "  Cambiar modo:  smartorch modo local | hibrido | proveedor"))
+    print()
+
+
+def _cmd_modo(value: str | None):
+    """Ver o cambiar el modo de proveedor: local · hibrido · proveedor."""
+    cfg = _cloud_cfg()
+    if cfg is None:
+        print(_c(C.RED, "  No se pudo leer la configuración (el servidor no responde o está desactualizado — reinícialo con 'smartorch serve')."))
+        return
+    if not value:
+        _, mode_text, color = _mode_view(cfg)
+        print()
+        print(_c(C.BOLD, "  Modo de proveedor"))
+        print(_c(C.GRAY, "  " + "─" * 40))
+        print(f"  {_c(color + C.BOLD, mode_text)}")
+        print()
+        print(_c(C.GRAY, "  Cambiar con:  smartorch modo local | hibrido | proveedor"))
+        print()
+        return
+    v = value.strip().lower()
+    aliases = {"ollama": "local", "hibrido": "hibrido", "híbrido": "hibrido", "auto": "hibrido",
+               "hybrid": "hibrido", "cloud": "proveedor", "proveedor": "proveedor"}
+    v = aliases.get(v, v)
+    if v == "local":
+        patch = {"cloud_mode": "ollama"}
+    elif v == "hibrido":
+        patch = {"cloud_mode": "auto"}
+    elif v == "proveedor":
+        providers = cfg.get("providers", {})
+        if not providers:
+            print(_c(C.RED, "  No hay ningún proveedor configurado. Agrégalo primero en la web o en el chat de VS Code (⚙ Proveedores de IA)."))
+            return
+        active = cfg.get("active_provider") or next(iter(providers))
+        if active not in providers:
+            print(_c(C.RED, f"  El proveedor activo '{active}' no existe. Usa 'smartorch provider list' para ver los configurados."))
+            return
+        patch = {"cloud_mode": active, "active_provider": active}
+    else:
+        print(_c(C.YELLOW, f"  Modo desconocido: '{value}'. Usa: smartorch modo local | hibrido | proveedor"))
+        return
+    try:
+        _request("POST", "/smartorch/cloud-config", patch, timeout=8)
+    except Exception as e:
+        print(_c(C.RED, f"  No se pudo guardar el modo: {e}"))
+        return
+    _, mode_text, color = _mode_view(_cloud_cfg())
+    print(f"  ✔ Modo guardado: {_c(color + C.BOLD, mode_text)}")
+
+
 def _cmd_provider():
     """Muestra qué proveedor LLM está activo y el estado de carga del hardware."""
     try:
@@ -980,10 +1087,12 @@ def _cmd_provider():
     load     = data.get("load", {})
 
     prov_color = C.CYAN if provider == "ollama" else C.YELLOW
+    _, mode_text, mode_color = _mode_view(_cloud_cfg())
     print()
     print(_c(C.BOLD, "  Proveedor LLM activo"))
     print(_c(C.GRAY, "  " + "─" * 40))
     print(f"  Proveedor:  {_c(prov_color + C.BOLD, provider.upper())}")
+    print(f"  Modo:       {_c(mode_color, mode_text)}")
     print()
     print(_c(C.BOLD, "  Carga del sistema"))
 
@@ -1142,7 +1251,15 @@ def main():
         return
 
     if args.command == "provider":
-        _cmd_provider()
+        sub = (args.input or "").strip().lower()
+        if sub == "list":
+            _cmd_provider_list()
+        else:
+            _cmd_provider()
+        return
+
+    if args.command == "modo":
+        _cmd_modo(args.input)
         return
 
     if args.command == "data":

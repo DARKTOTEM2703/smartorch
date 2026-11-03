@@ -6,3 +6,4 @@ node_modules/**
 tsconfig.json
 .gitignore
 *.vsix
+.git_old/**

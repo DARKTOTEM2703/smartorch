@@ -177,6 +177,12 @@
         "category": "SmartOrch"
       },
       {
+        "command": "smartorch.providerMode",
+        "title": "Modo de proveedor (Local / Híbrido / Proveedor cloud)",
+        "category": "SmartOrch",
+        "icon": "$(cloud)"
+      },
+      {
         "command": "smartorch.status",
         "title": "Ver estado del servidor",
         "category": "SmartOrch"

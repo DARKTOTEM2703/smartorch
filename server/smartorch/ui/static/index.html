@@ -92,50 +92,63 @@
 
   <!-- Modal configuración cloud -->
   <div class="modal-overlay" id="cloudModal" hidden>
-    <div class="modal-box">
+    <div class="modal-box modal-wide">
       <div class="modal-head">
-        <span>Configuración de proveedores</span>
+        <span>Proveedores de IA</span>
         <button class="icon-btn" id="cloudModalClose">✕</button>
       </div>
       <div class="modal-body">
         <label class="field-label">Modo</label>
-        <select id="cfgProvider">
-          <option value="auto">Auto — cloud cuando la máquina se satura</option>
-          <option value="ollama">Solo Ollama local</option>
-          <option value="deepseek">Siempre DeepSeek</option>
-          <option value="openai">Siempre OpenAI / compatible</option>
+        <select id="cfgMode">
+          <option value="ollama">Solo Ollama local — nada sale de tu máquina</option>
+          <option value="auto">Híbrido — local; cloud solo si la máquina se satura</option>
+          <option value="cloud">Proveedor — siempre usa un proveedor cloud</option>
         </select>
+        <p class="field-hint" id="cfgModeHint"></p>
 
-        <div class="field-sep">DeepSeek</div>
-        <label class="field-label">API Key</label>
-        <input type="password" id="cfgDsKey" placeholder="sk-...">
-        <label class="field-label">Modelo</label>
-        <input type="text" id="cfgDsModel" placeholder="deepseek-chat">
-        <label class="field-label">Base URL</label>
-        <input type="text" id="cfgDsUrl" placeholder="https://api.deepseek.com/v1">
+        <div class="field-sep">Tus proveedores</div>
+        <div id="providerList" class="provider-list"></div>
 
-        <div class="field-sep">OpenAI / compatible</div>
-        <label class="field-label">API Key</label>
-        <input type="password" id="cfgOaiKey" placeholder="sk-...">
-        <label class="field-label">Modelo</label>
-        <input type="text" id="cfgOaiModel" placeholder="gpt-4o-mini">
-        <label class="field-label">Base URL</label>
-        <input type="text" id="cfgOaiUrl" placeholder="https://api.openai.com/v1">
+        <div class="field-sep">Agregar proveedor</div>
+        <div class="add-provider-row">
+          <select id="cfgCatalog"><option value="">— elegir de la lista o "Personalizado" —</option></select>
+          <button class="btn" id="cfgAddProvider">+ Agregar</button>
+        </div>
 
-        <div class="field-sep">Umbrales de offload (%)</div>
+        <div class="field-sep" id="offloadSep">Umbrales de offload (%) — modo Híbrido</div>
         <div class="thresholds-row">
-          <label>VRAM<input type="number" id="cfgVram" min="50" max="100" step="5"></label>
-          <label>CPU<input type="number" id="cfgCpu" min="50" max="100" step="5"></label>
+          <label title="El modelo ya llena la VRAM; 101 = no usarla para decidir">VRAM (101 = off)<input type="number" id="cfgVram" min="50" max="101" step="5"></label>
+          <label title="Promedio de ~30 s">CPU<input type="number" id="cfgCpu" min="50" max="100" step="5"></label>
           <label>RAM<input type="number" id="cfgRam" min="50" max="100" step="5"></label>
         </div>
       </div>
       <div class="modal-foot">
         <span id="cfgStatus"></span>
-        <button class="btn" id="cloudModalClose2">Cancelar</button>
-        <button class="btn primary" id="cfgSave">Guardar</button>
+        <button class="btn" id="cloudModalClose2">Cerrar</button>
       </div>
     </div>
   </div>
+
+  <template id="providerRowTpl">
+    <div class="provider-row-cfg">
+      <div class="provider-row-head">
+        <input type="radio" name="activeProvider" class="prov-radio">
+        <input type="text" class="prov-label-input" placeholder="Nombre">
+        <span class="prov-free-badge" hidden>gratis</span>
+        <button type="button" class="icon-btn prov-remove" title="Quitar">✕</button>
+      </div>
+      <label class="field-label">API Key</label>
+      <input type="password" class="prov-key-input" placeholder="pega tu key — se queda en tu máquina">
+      <label class="field-label">Base URL</label>
+      <input type="text" class="prov-url-input">
+      <div class="prov-model-row">
+        <select class="prov-model-select"><option value="">(elige o escribe abajo)</option></select>
+        <button type="button" class="btn prov-load-models" title="Buscar modelos disponibles con esta key">↻ Modelos</button>
+      </div>
+      <input type="text" class="prov-model-input" placeholder="id del modelo">
+      <div class="prov-row-status"></div>
+    </div>
+  </template>
 
   <!-- Panel lateral de monitoreo -->
   <div class="mon-overlay" id="monOverlay" hidden></div>

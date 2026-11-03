@@ -112,6 +112,25 @@ const webTransport = {
 const transport = (NATIVE && window.SmartOrchNative.transport) || webTransport;
 const api = (path, opts) => transport.request(path, opts);
 
+function providerNote(provider, remote) {
+  return el("div", "agent-note" + (remote ? " remote" : ""), remote
+    ? `☁ Desde aquí responde ${provider} (API remota): el contexto y tu código salen de tu máquina.`
+    : "🏠 De vuelta en Ollama local: nada sale de tu máquina.");
+}
+
+function announceProvider(provider, remote) {
+  const badge = $("providerBadge");
+  if (badge) {
+    badge.hidden = false;
+    badge.textContent = `${remote ? "☁" : "⬤"} ${provider}`;
+    badge.classList.toggle("cloud", !!remote);
+  }
+  const first = state.lastProvider === undefined;
+  if (state.lastProvider === provider || (first && !remote)) { state.lastProvider = provider; return; }
+  state.lastProvider = provider;
+  toast(remote ? `☁ ${provider}: tus mensajes se envían a una API remota. Tu código sale de tu máquina.` : "🏠 De vuelta en Ollama local.");
+}
+
 function toast(msg) {
   const t = $("toast"); t.textContent = msg; t.hidden = false;
   clearTimeout(toast._t); toast._t = setTimeout(() => (t.hidden = true), 2200);
@@ -447,6 +466,7 @@ function agentEvent(ev, ctx) {
     ctx.ctxBar.querySelector(".ctx-fill").className = "ctx-fill" + (pct > 85 ? " ctx-warn" : pct > 60 ? " ctx-mid" : "");
     ctx.ctxBar.querySelector(".ctx-label").textContent = `contexto ${pct}%`;
   }
+  else if (ev.type === "provider") { announceProvider(ev.provider, ev.remote); target.append(providerNote(ev.provider, ev.remote)); }
   else if (ev.type === "compact") target.append(el("div", "agent-note", "Contexto compactado para ahorrar memoria."));
   else if (ev.type === "candidate") target.append(el("div", "agent-note", "↺ Los tests siguen fallando: deshice los cambios y pruebo otro enfoque (intento " + ev.attempt + " de " + ev.of + ")."));
   else if (ev.type === "tool_call") {
@@ -642,6 +662,11 @@ async function send(raw, opts = {}) {
     const fill = el("div", "ctx-fill"); const label = el("span", "ctx-label", "");
     ctxBar.append(fill, label);
     bubble.append(logBox, ctxBar, answerBox);
+  } else {
+    // contenedor propio para que el bloque "Pensando…" no sea pisado por paint()
+    const body = el("div", "answer-body");
+    bubble.append(body);
+    answerBox = body;
   }
   const paint = () => { raf = 0; answerBox.innerHTML = renderMarkdown(answer); box.scrollTop = box.scrollHeight; };
   state.abort = new AbortController();
@@ -662,7 +687,17 @@ async function send(raw, opts = {}) {
       workspace: WORKSPACE || undefined, title: opts.display ?? text,
       messages: apiMessages,
     }, (ev) => {
-      if (ev.type === "status") markStep(ev.step);
+      if (ev.type === "status") { markStep(ev.step); if (ev.provider) announceProvider(ev.provider, ev.remote); }
+      else if (ev.type === "thinking") {
+        let tb = bubble.querySelector(".thinking-box");
+        if (!tb) {
+          tb = el("details", "thinking-box");
+          const body = el("div", "thinking-body", "");
+          tb.append(el("summary", "", `💭 Pensando · ${ev.elapsed ?? "?"}s`), body);
+          bubble.insertBefore(tb, answerBox);
+        }
+        tb.querySelector(".thinking-body").innerHTML = renderMarkdown(ev.text || "");
+      }
       else if (ev.type === "done") stats = ev;
       else if (ev.choices?.[0]?.delta?.content) { answer += ev.choices[0].delta.content; if (!raf) raf = requestAnimationFrame(paint); }
     }, state.abort.signal);
@@ -677,7 +712,7 @@ async function send(raw, opts = {}) {
     state.abort = null; setBusy(false); denyPending();
     if (raf) cancelAnimationFrame(raf);
     answerBox.innerHTML = renderMarkdown(answer || "_(sin respuesta)_");
-    const meta = stats ? [stats.model, stats.steps ? `${stats.steps} pasos` : "", stats.tokens_per_sec ? `${stats.tokens_per_sec.toFixed(1)} tok/s` : "", `${stats.elapsed}s`].filter(Boolean).join(" · ") : "";
+    const meta = stats ? [stats.provider && stats.provider !== "ollama" ? `☁ ${stats.provider}` : stats.model, stats.steps ? `${stats.steps} pasos` : "", stats.tokens_per_sec ? `${stats.tokens_per_sec.toFixed(1)} tok/s` : "", `${stats.elapsed}s`].filter(Boolean).join(" · ") : "";
     if (meta) bubble.append(el("div", "msg-meta", meta));
     if (agentCtx.plan) addPlanActions(bubble, agentCtx.plan);
     state.messages.push({ role: "assistant", content: answer });
@@ -918,9 +953,8 @@ async function init() {
     perfPanel.hidden = false;
     monOverlay.hidden = false;
     providerBadge.classList.add("open");
-    refreshMonitor();
-    refreshHistorial();
-    monInterval = setInterval(() => { if (monOpen) refreshMonitor(); }, 4000);
+    refreshMonitor(true);
+    monInterval = setInterval(() => { if (monOpen && !document.hidden) refreshMonitor(true); }, 4000);
   }
 
   function closeMonPanel() {
@@ -931,9 +965,9 @@ async function init() {
     clearInterval(monInterval);
   }
 
-  async function refreshMonitor() {
+  async function refreshMonitor(full = false) {
     try {
-      const r = await webTransport.request("/smartorch/provider");
+      const r = await transport.request("/smartorch/provider" + (full ? "?watch=true" : ""));
       if (!r) return;
 
       const prov = r.provider || "ollama";
@@ -943,6 +977,11 @@ async function init() {
       providerBadge.className = "chip provider-badge" + (prov !== "ollama" ? " cloud" : "") + (monOpen ? " open" : "");
 
       $("monProvName").textContent = prov.toUpperCase();
+      const modeEl = $("monProvMode");
+      if (modeEl) {
+        if (lastCfg) modeEl.textContent = modeLabel(lastCfg);
+        else transport.request("/smartorch/cloud-config").then((c) => { lastCfg = c; modeEl.textContent = modeLabel(c); }).catch(() => {});
+      }
       const L = r.load || {};
 
       // Gauges
@@ -961,8 +1000,9 @@ async function init() {
       }
     } catch {}
 
+    if (!full) return;   // el historial solo se pide con el panel abierto
     try {
-      const r = await webTransport.request("/smartorch/failures?n=40");
+      const r = await transport.request("/smartorch/failures?n=40");
       if (!r) return;
 
       // Sparkline de tiempos de respuesta
@@ -1005,8 +1045,6 @@ async function init() {
     } catch {}
   }
 
-  function refreshHistorial() { /* ya se carga en refreshMonitor */ }
-
   // Tabs
   document.querySelectorAll(".mon-tab").forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -1028,65 +1066,256 @@ async function init() {
   $("perfClose").addEventListener("click", closeMonPanel);
 
   $("clearFailures")?.addEventListener("click", async () => {
-    await webTransport.request("/smartorch/failures", { method: "DELETE" });
-    refreshMonitor();
+    await transport.request("/smartorch/failures", { method: "DELETE" });
+    refreshMonitor(true);
   });
 
-  /* ── Modal configuración cloud ──────────────────────────────── */
+  /* ── Modal configuración cloud: lista abierta de proveedores ──── */
   const cloudModal = $("cloudModal");
   const cloudConfigBtn = $("cloudConfigBtn");
+  const providerListEl = $("providerList");
+  let catalogCache = [];
+  let lastCfg = null; // última config leída (para saber qué proveedor está activo en modo "Proveedor")
 
-  async function openCloudModal() {
-    try {
-      const cfg = await webTransport.request("/smartorch/cloud-config");
-      $("cfgProvider").value  = cfg.cloud_provider    || "auto";
-      $("cfgDsKey").value     = "";  // nunca pre-rellenar keys
-      $("cfgDsModel").value   = cfg.deepseek_model    || "deepseek-chat";
-      $("cfgDsUrl").value     = cfg.deepseek_base_url || "https://api.deepseek.com/v1";
-      $("cfgOaiKey").value    = "";
-      $("cfgOaiModel").value  = cfg.openai_model      || "gpt-4o-mini";
-      $("cfgOaiUrl").value    = cfg.openai_base_url   || "https://api.openai.com/v1";
-      $("cfgVram").value      = cfg.offload_vram_pct  ?? 85;
-      $("cfgCpu").value       = cfg.offload_cpu_pct   ?? 85;
-      $("cfgRam").value       = cfg.offload_ram_pct   ?? 90;
-      $("cfgStatus").textContent = "";
-    } catch {}
-    cloudModal.hidden = false;
+  /** Mensaje de error legible: el 404 típico es un servidor desactualizado. */
+  function fail(e) {
+    const msg = String(e && e.message || e);
+    return /\b404\b/.test(msg)
+      ? "404: el servidor no tiene estos endpoints — reinícialo (smartorch serve) y vuelve a intentar."
+      : "Error: " + msg;
   }
 
-  async function saveCloudConfig() {
-    const body = {
-      cloud_provider:    $("cfgProvider").value,
-      deepseek_model:    $("cfgDsModel").value,
-      deepseek_base_url: $("cfgDsUrl").value,
-      openai_model:      $("cfgOaiModel").value,
-      openai_base_url:   $("cfgOaiUrl").value,
-      offload_vram_pct:  parseInt($("cfgVram").value) || 85,
-      offload_cpu_pct:   parseInt($("cfgCpu").value)  || 85,
-      offload_ram_pct:   parseInt($("cfgRam").value)  || 90,
-    };
-    // solo enviar keys si el usuario escribió algo nuevo
-    const dsKey  = $("cfgDsKey").value.trim();
-    const oaiKey = $("cfgOaiKey").value.trim();
-    if (dsKey)  body.deepseek_api_key = dsKey;
-    if (oaiKey) body.openai_api_key   = oaiKey;
+  /** Id y etiqueta del proveedor activo (el que se usa en modo Híbrido y como forzado en modo Proveedor). */
+  function activeInfo(cfg) {
+    if (!cfg || !cfg.providers) return null;
+    const id = cfg.active_provider || Object.keys(cfg.providers)[0] || "";
+    if (!id || !cfg.providers[id]) return null;
+    return { id, label: (cfg.providers[id].label || id) };
+  }
 
-    try {
-      const r = await webTransport.request("/smartorch/cloud-config", { method: "POST", body: JSON.stringify(body) });
-      $("cfgStatus").textContent = `✔ Guardado · proveedor: ${r.provider}`;
-      $("cfgStatus").style.color = "var(--ok)";
-      setTimeout(() => { cloudModal.hidden = true; refreshProvider(); }, 1200);
-    } catch (e) {
-      $("cfgStatus").textContent = "Error: " + e.message;
-      $("cfgStatus").style.color = "var(--bad)";
+  function modeLabel(cfg) {
+    if (!cfg) return "";
+    const m = cfg.cloud_mode || "auto";
+    if (m === "ollama") return "Local";
+    if (m === "auto") return "Híbrido";
+    const p = (cfg.providers || {})[m];
+    return "Proveedor: " + ((p && p.label) || m);
+  }
+
+  function cfgStatus(msg, ok) {
+    const s = $("cfgStatus");
+    s.textContent = msg;
+    s.style.color = ok ? "var(--ok)" : "var(--bad)";
+  }
+
+  async function patchCloudConfig(body) {
+    return transport.request("/smartorch/cloud-config", { method: "POST", body: JSON.stringify(body) });
+  }
+
+  function renderProviderRow(id, data) {
+    const row = $("providerRowTpl").content.firstElementChild.cloneNode(true);
+    row.dataset.id = id;
+    row.querySelector(".prov-label-input").value = data.label || id;
+    row.querySelector(".prov-key-input").placeholder = data.api_key || "pega tu key — se queda en tu máquina";
+    row.querySelector(".prov-url-input").value = data.base_url || "";
+    row.querySelector(".prov-model-input").value = data.model || "";
+    row.querySelector(".prov-free-badge").hidden = !data.free;
+    row.querySelector(".prov-radio").value = id;
+    row.querySelector(".prov-radio").checked = data._active;
+
+    const status = row.querySelector(".prov-row-status");
+    const setStatus = (msg, ok) => { status.textContent = msg; status.className = "prov-row-status" + (ok === undefined ? "" : ok ? " ok" : " bad"); };
+
+    let saveTimer = null;
+    const scheduleSave = () => {
+      clearTimeout(saveTimer);
+      saveTimer = setTimeout(async () => {
+        const patch = {
+          label: row.querySelector(".prov-label-input").value.trim() || id,
+          base_url: row.querySelector(".prov-url-input").value.trim(),
+          model: row.querySelector(".prov-model-input").value.trim(),
+        };
+        const key = row.querySelector(".prov-key-input").value.trim();
+        if (key) patch.api_key = key;
+        try {
+          await patchCloudConfig({ providers: { [id]: patch } });
+          if (key) row.querySelector(".prov-key-input").value = "";
+          setStatus("✔ guardado", true);
+          refreshMonitor(false);
+        } catch (e) { setStatus(fail(e), false); }
+      }, 500);
+    };
+    row.querySelectorAll(".prov-label-input,.prov-url-input,.prov-model-input,.prov-key-input")
+      .forEach((inp) => inp.addEventListener("input", scheduleSave));
+
+    row.querySelector(".prov-radio").addEventListener("change", async () => {
+      try {
+        await patchCloudConfig({ active_provider: id });
+        lastCfg = lastCfg ? { ...lastCfg, active_provider: id } : lastCfg;
+        if ($("cfgMode").value === "cloud") {
+          await patchCloudConfig({ cloud_mode: id }); // el modo "proveedor" fuerza el activo: que siga a la selección
+          lastCfg = lastCfg ? { ...lastCfg, cloud_mode: id } : lastCfg;
+          updateModeHint();
+        }
+        setStatus("✔ activo", true);
+        refreshMonitor(false);
+      } catch (e) { setStatus(fail(e), false); }
+    });
+
+    row.querySelector(".prov-remove").addEventListener("click", async () => {
+      const ok = await dialog.confirm(`¿Quitar "${data.label || id}"? Esto borra su API key guardada.`);
+      if (!ok) return;
+      await patchCloudConfig({ providers: { [id]: null } });
+      row.remove();
+      try { await syncModeFromServer(); } catch { /* el servidor viejo no tiene cloud-config */ }
+      refreshMonitor(false);
+    });
+
+    row.querySelector(".prov-load-models").addEventListener("click", async () => {
+      const base_url = row.querySelector(".prov-url-input").value.trim();
+      const key = row.querySelector(".prov-key-input").value.trim();
+      setStatus("Buscando modelos…");
+      try {
+        const q = new URLSearchParams({ provider_id: id });
+        if (base_url) q.set("base_url", base_url);
+        if (key) q.set("api_key", key);
+        const r = await transport.request(`/smartorch/providers/models?${q}`);
+        const sel = row.querySelector(".prov-model-select");
+        sel.innerHTML = '<option value="">(elige o escribe abajo)</option>' +
+          (r.models || []).map((m) => `<option value="${m.id}">${m.id}${m.free ? " · gratis" : ""}</option>`).join("");
+        setStatus(`${(r.models || []).length} modelos encontrados`, true);
+      } catch (e) { setStatus(fail(e), false); }
+    });
+    row.querySelector(".prov-model-select").addEventListener("change", (e) => {
+      if (e.target.value) { row.querySelector(".prov-model-input").value = e.target.value; scheduleSave(); }
+    });
+
+    return row;
+  }
+
+  function updateModeHint() {
+    const mode = $("cfgMode").value;
+    const sep = $("offloadSep");
+    const vramRow = $("cfgVram").closest(".thresholds-row");
+    const offloadHidden = mode !== "auto";
+    if (sep) sep.hidden = offloadHidden;
+    if (vramRow) vramRow.hidden = offloadHidden;
+    if (mode === "ollama") {
+      $("cfgModeHint").textContent = "Todo se queda en tu máquina. Ningún mensaje sale de aquí.";
+    } else if (mode === "cloud") {
+      const act = activeInfo(lastCfg);
+      $("cfgModeHint").textContent = act
+        ? `Todas las peticiones van a ${act.label}, siempre. Nada pasa por Ollama hasta que vuelvas a cambiar el modo.`
+        : "Agrega un proveedor abajo y márcalo como activo para poder forzarlo aquí.";
+    } else {
+      $("cfgModeHint").textContent = "Usa Ollama local normalmente; si la CPU o RAM se saturan, manda esa petición al proveedor marcado como activo abajo (se avisa en el chat cuando eso pasa).";
     }
   }
 
+  async function openCloudModal() {
+    try {
+      if (!catalogCache.length) {
+        const c = await transport.request("/smartorch/providers/catalog");
+        catalogCache = c.catalog || [];
+        $("cfgCatalog").innerHTML = '<option value="">— elegir de la lista o "custom" —</option>' +
+          catalogCache.map((p) => `<option value="${p.id}">${p.label}</option>`).join("") +
+          '<option value="custom">Personalizado (otra API compatible con OpenAI)</option>';
+      }
+      const cfg = await transport.request("/smartorch/cloud-config");
+      lastCfg = cfg;
+      const forced = cfg.cloud_mode && cfg.cloud_mode !== "auto" && cfg.cloud_mode !== "ollama";
+      $("cfgMode").value = cfg.cloud_mode === "ollama" ? "ollama" : forced ? "cloud" : "auto";
+      $("cfgVram").value = cfg.offload_vram_pct ?? 101;
+      $("cfgCpu").value  = cfg.offload_cpu_pct  ?? 90;
+      $("cfgRam").value  = cfg.offload_ram_pct  ?? 90;
+      updateModeHint();
+
+      providerListEl.innerHTML = "";
+      const entries = Object.entries(cfg.providers || {});
+      if (!entries.length) {
+        providerListEl.innerHTML = '<div class="provider-empty">Aún no agregas ningún proveedor cloud. Todo corre en Ollama local.</div>';
+      } else {
+        for (const [id, data] of entries) {
+          providerListEl.append(renderProviderRow(id, { ...data, _active: id === cfg.active_provider }));
+        }
+      }
+      cfgStatus("", true);
+    } catch (e) {
+      cfgStatus(fail(e), false);
+    }
+    cloudModal.hidden = false;
+  }
+
+  /** Relee la config del servidor y realinea `lastCfg` y el select de modo (tras borrar/agregar/cambiar proveedor). */
+  async function syncModeFromServer() {
+    const cfg = await transport.request("/smartorch/cloud-config");
+    lastCfg = cfg;
+    const forcedValid = cfg.cloud_mode !== "auto" && cfg.cloud_mode !== "ollama"
+      && cfg.providers && cfg.providers[cfg.cloud_mode];
+    $("cfgMode").value = cfg.cloud_mode === "ollama" ? "ollama" : (forcedValid ? "cloud" : "auto");
+    updateModeHint();
+  }
+
+  $("cfgMode").addEventListener("change", async () => {
+    updateModeHint();
+    const mode = $("cfgMode").value;
+    try {
+      if (mode === "cloud") {
+        const cfg = await transport.request("/smartorch/cloud-config");
+        lastCfg = cfg;
+        const act = activeInfo(cfg);
+        if (!act) {
+          cfgStatus("Aún no hay proveedores configurados — agrega uno abajo y márcalo como activo.", false);
+          $("cfgMode").value = cfg.cloud_mode === "ollama" ? "ollama" : "auto";
+          updateModeHint();
+          return;
+        }
+        await patchCloudConfig({ cloud_mode: act.id });
+        lastCfg = { ...cfg, cloud_mode: act.id };
+        $("cfgModeHint").textContent = `Todas las peticiones van a ${act.label}, siempre. Nada pasa por Ollama hasta que vuelvas a cambiar el modo.`;
+      } else {
+        await patchCloudConfig({ cloud_mode: mode });
+        if (lastCfg) lastCfg = { ...lastCfg, cloud_mode: mode };
+      }
+      cfgStatus("✔ modo guardado", true);
+      refreshMonitor(false);
+    } catch (e) { cfgStatus(fail(e), false); }
+  });
+
+  for (const [id, field] of [["cfgVram", "offload_vram_pct"], ["cfgCpu", "offload_cpu_pct"], ["cfgRam", "offload_ram_pct"]]) {
+    $(id).addEventListener("change", async () => {
+      try { await patchCloudConfig({ [field]: parseInt($(id).value) || 0 }); cfgStatus("✔ guardado", true); }
+      catch (e) { cfgStatus(fail(e), false); }
+    });
+  }
+
+  $("cfgAddProvider").addEventListener("click", async () => {
+    const pick = $("cfgCatalog").value;
+    if (!pick) return;
+    let id, seed;
+    if (pick === "custom") {
+      const label = await dialog.prompt("Nombre del proveedor (solo para identificarlo):", "Mi proveedor");
+      if (!label) return;
+      id = label.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "") || ("custom-" + Date.now());
+      seed = { label, base_url: "", model: "", free: false };
+    } else {
+      const entry = catalogCache.find((p) => p.id === pick);
+      if (!entry) return;
+      id = entry.id;
+      seed = { label: entry.label, base_url: entry.base_url, model: entry.model, free: entry.free };
+    }
+    const empty = providerListEl.querySelector(".provider-empty");
+    if (empty) empty.remove();
+    if (providerListEl.querySelector(`[data-id="${id}"]`)) { cfgStatus("Ese proveedor ya está en la lista", false); return; }
+    providerListEl.append(renderProviderRow(id, seed));
+    $("cfgCatalog").value = "";
+    cfgStatus("Pega tu API key en la fila nueva y guarda.", true);
+  });
+
   cloudConfigBtn.addEventListener("click", openCloudModal);
-  $("cloudModalClose").addEventListener("click",  () => { cloudModal.hidden = true; });
-  $("cloudModalClose2").addEventListener("click", () => { cloudModal.hidden = true; });
-  $("cfgSave").addEventListener("click", saveCloudConfig);
-  cloudModal.addEventListener("click", (e) => { if (e.target === cloudModal) cloudModal.hidden = true; });
+  $("cloudModalClose").addEventListener("click",  () => { cloudModal.hidden = true; refreshMonitor(false); });
+  $("cloudModalClose2").addEventListener("click", () => { cloudModal.hidden = true; refreshMonitor(false); });
+  cloudModal.addEventListener("click", (e) => { if (e.target === cloudModal) { cloudModal.hidden = true; refreshMonitor(false); } });
 
   await checkHealth();
   await loadConversations();
@@ -1098,8 +1327,8 @@ async function init() {
   }
   setInterval(checkHealth, 15000);
   setInterval(loadConversations, 10000);
-  setInterval(refreshMonitor, 10000);
-  refreshMonitor();
+  setInterval(() => { if (!document.hidden && !monOpen) refreshMonitor(false); }, 20000);
+  refreshMonitor(false);
   input.focus();
   toHost({ type: "ready" }); // el editor ya puede enviarnos prompts y conversaciones
 }
