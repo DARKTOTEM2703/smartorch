@@ -8,6 +8,13 @@ All notable changes to SmartOrch are documented here.
 - **Modo de aprobación `auto`**: el agente edita archivos y ejecuta comandos sin pedir confirmación (`--approval auto`, selector «Auto — edita y ejecuta comandos» en la web); los comandos destructivos conocidos (`rm`, `git clean`, `git reset --hard`, `del /s`…) se bloquean antes de ejecutarse
 - **Tope de pasos configurable**: `AGENT_MAX_STEPS` (0 = el del esfuerzo) y `smartorch agent --max-steps N`; la API acepta `max_steps` en `/smartorch/agent/run`
 - **Multi-agente**: herramienta `spawn_agents` con subagentes de solo lectura y contexto aislado (`explorer`, `reviewer`, `tester`), ejecución en paralelo (hasta 4) y roles personalizados en `.smartorch/agents/*.md`
+- **Presupuesto de tokens**: `SMARTORCH_MAX_TOKENS_PER_TASK` (default 2M, aviso al 80 % y parada), `SMARTORCH_MAX_TOKENS_PER_DAY` (cloud) y coste estimado en `/smartorch/usage` leyendo `~/.smartorch/pricing.json`
+- **Telemetría de uso fiable**: los tests usan un `SMARTORCH_DATA_DIR` temporal y ya no contaminan `failures.jsonl`; `/smartorch/usage` muestra `cached_tokens`, `cache_hit_pct` y llamadas por proveedor
+- **Autorización de pentest**: `--pentest` pide confirmación (o `--pentest-authorized` / `SMARTORCH_PENTEST_AUTHORIZED=1`); la API responde 403 sin autorización y la web pide confirmar; las llamadas quedan en `agent-audit.log`
+- **Herramientas de seguridad defensiva siempre disponibles**: `sast_scan`, `secret_scan`, `dep_audit`, `yara_scan`, `binary_info` y `binary_strings` ya no dependen de `--pentest`; las ofensivas siguen requiriendo autorización
+- **Subagente `security`** para auditorías defensivas en paralelo y `pentest_binaries` en `/smartorch/security/status` con el estado/instalación de nmap, gobuster, ffuf, sqlmap, nikto y nuclei
+- **Auditoría de plataformas**: `platform_audit` revisa HTTP, cabeceras de seguridad, cookies, TLS y DNS sin explotar nada (bloquea metadata cloud); `trivy_scan` audita filesystem/contenedores/IaC y `nuclei_scan` queda para pentest autorizado
+- **Consumo visible**: comando `/usage` (o `/cost`) en el REPL, y `/smartorch/usage` incluye `context.effective_tokens`/`cap_tokens` para ver que no se usa el 1M por defecto
 - **Fallback entre proveedores cloud**: si el proveedor activo falla (key caída, límite, timeout), se prueba el siguiente proveedor configurado y, si no queda ninguno, se cae a Ollama local (`_configured_targets` en `providers.py`)
 - **Thinking de DeepSeek R1**: `reasoning_content`/`reasoning` del proveedor se emite como evento `thinking` y la UI lo muestra plegado
 - **Cancelación real**: el botón Detener interrumpe la tarea y las esperas de aprobación (`RunState.cancelled`)
@@ -17,7 +24,7 @@ All notable changes to SmartOrch are documented here.
 ### Changed
 - Aprobaciones: timeout por defecto 300 s → 90 s (`AGENT_APPROVAL_TIMEOUT`)
 - Snapshots del agente: registra los archivos creados y omite los que superan el tamaño máximo, para poder deshacer/restaurar correctamente
-- **Contexto cloud**: el presupuesto del agente (`context_chars`/`context_budget`) y el `%` de contexto se calculan con la ventana del proveedor activo (DeepSeek 64k, OpenAI/Groq/OpenCode 128k…) en vez del `num_ctx` local; override por proveedor con `context_window` o global con `CLOUD_CONTEXT_TOKENS`
+- **Contexto cloud**: el presupuesto del agente (`context_chars`/`context_budget`) y el `%` de contexto se calculan con la ventana del proveedor activo (DeepSeek V4 declara 1M, con tope de coste de 65 536 por defecto; OpenAI/Groq/OpenCode 128k) en vez del `num_ctx` local; override por proveedor con `context_window` o global con `CLOUD_CONTEXT_TOKENS`
 - **Resiliencia cloud**: reintentos con backoff exponencial + jitter ante 429/5xx/timeout (respeta `Retry-After`), configurable con `CLOUD_RETRIES`; telemetría de `cached_tokens` (prompt caching de DeepSeek/OpenAI) en `failures.jsonl`
 - Rediseño visual de la web: marca SmartOrch navy + cyan/azul eléctrico
 - Icono del Marketplace actualizado al logo nuevo (`extension/media/smartorch-logo.png`)

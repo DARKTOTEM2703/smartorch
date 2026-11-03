@@ -101,7 +101,25 @@ SmartOrch puede trabajar en tres modos, visibles y elegibles desde la web (modal
 
 Si el proveedor activo falla (key caída, límite, timeout), SmartOrch prueba el siguiente proveedor configurado y, si no queda ninguno, cae a Ollama local. Los proveedores sin key, base URL o modelo se omiten.
 
-Con un proveedor cloud, el presupuesto de contexto y el `%` de contexto usan la ventana del proveedor (64k–128k tokens) en vez del `num_ctx` local. Se puede afinar por proveedor con `context_window` en `cloud_config.json`, o globalmente con `CLOUD_CONTEXT_TOKENS`.
+Con un proveedor cloud, el presupuesto de contexto y el `%` de contexto usan la ventana del proveedor (DeepSeek V4 declara 1M; por defecto se limita a 65 536 tokens por coste) en vez del `num_ctx` local. Se puede afinar por proveedor con `context_window` en `cloud_config.json`, o globalmente con `CLOUD_CONTEXT_TOKENS`.
+
+### Presupuesto y coste
+
+- **Por tarea**: `SMARTORCH_MAX_TOKENS_PER_TASK` (default 2 000 000; `0` = sin límite). Al 80 % avisa en el chat y al 100 % se detiene con un mensaje claro.
+- **Por día**: `SMARTORCH_MAX_TOKENS_PER_DAY` (default `0` = sin límite). Si se agota, SmartOrch deja de llamar al cloud.
+- **Verlo en vivo**:
+  - REPL: `/usage` (o `/cost`) imprime tokens de entrada/salida, llamadas, cache hits, coste estimado y límites.
+  - API: `GET /smartorch/usage` incluye `budget` (límites y consumo de hoy), `providers` (tokens/cache por proveedor) y `context` (ventana efectiva y tope real; p. ej. DeepSeek declara 1M pero se usa 65 536).
+- **Coste estimado**: se calcula si existe `~/.smartorch/pricing.json` (precios por 1M de tokens):
+
+```json
+{
+  "deepseek-flash":  {"input": 0.28, "cached_input": 0.028, "output": 0.42},
+  "deepseek-v4-pro": {"input": 0.55, "cached_input": 0.055, "output": 2.19}
+}
+```
+
+Si no existe, el coste se muestra como `null` (no se inventan precios). El contexto **no** se dispara a 1M: `CLOUD_CONTEXT_TOKENS` (default 65 536) es el tope de coste; `context_window` en `cloud_config.json` lo puede subir explícitamente.
 
 ---
 
@@ -114,6 +132,7 @@ El agente principal puede lanzar subagentes con **contexto propio y solo lectura
 | `explorer` | Investigar el código y devolver rutas/hallazgos |
 | `reviewer` | Revisar bugs, riesgos y seguridad con prioridades |
 | `tester` | Localizar tests y explicar qué cubren y qué falta |
+| `security` | Auditoría defensiva: SAST, secretos, dependencias, YARA y binarios |
 
 Puedes definir tus propios roles en `.smartorch/agents/*.md` (o `.agents/agents/*.md`):
 
@@ -236,19 +255,69 @@ smartorch-project/
 
 ---
 
+## Ciberseguridad
+
+**Defensivas — siempre disponibles** (no requieren `--pentest` ni autorización):
+
+| Herramienta | Qué hace |
+|---|---|
+| `sast_scan` | Análisis estático Python (bandit) |
+| `secret_scan` | Busca API keys, tokens y contraseñas hardcodeadas |
+| `dep_audit` | Vulnerabilidades en dependencias Python/npm |
+| `yara_scan` | Escanea archivos con una regla YARA |
+| `binary_info` / `binary_strings` | Tipo, entropía, magic bytes y strings de un binario |
+| `platform_audit` | Auditoría pasiva de plataformas: HTTP, cabeceras, cookies, TLS (certificado/protocolo) y DNS (A/AAAA/PTR) |
+| `trivy_scan` | Vulnerabilidades en filesystem, imágenes de contenedor o IaC (necesita `trivy`) |
+
+**Ofensivas — requieren autorización explícita** (ver sección de pentesting): `nmap_scan`, `gobuster_scan`, `ffuf_scan`, `sqlmap_scan`, `nikto_scan`, `nuclei_scan`.
+
+Ejemplos:
+
+```text
+audita la plataforma https://midominio.com
+haz un SAST y audita las dependencias
+escanea la imagen alpine:latest con trivy
+lanza un subagente security y otro reviewer en paralelo
+```
+
+`platform_audit` no explota nada: solo consulta lo que el servidor publica. Bloquea destinos link-local (`169.254.0.0/16`) para que no se puedan leer metadatos cloud.
+
+Instalación de las herramientas externas:
+
+```powershell
+pip install bandit pip-audit sqlmap
+winget install aquasecurity.trivy
+# nuclei (Go):
+go install github.com/projectdiscovery/nuclei/v3/cmd/nuclei@latest
+```
+
+`GET /smartorch/security/status` muestra el estado del RAG de seguridad y **qué binarios están instalados** (`pentest_binaries`). Si falta uno, la herramienta devuelve el comando de instalación sugerido.
+
+> `dep_audit` usa `pip-audit` y `npm audit`, que consultan bases públicas de vulnerabilidades enviando **solo nombres de dependencias**, no tu código. `sast_scan` requiere `bandit`, `secret_scan` es 100 % local.
+
+---
+
 ## Pentesting (modo `--pentest`)
 
-SmartOrch incluye herramientas de pentesting. Requieren autorización explícita:
+SmartOrch incluye herramientas de pentesting. **Requieren autorización explícita y verificable**:
 
 ```bash
+# CLI: pregunta una vez y confirma que tienes autorización escrita
 smartorch agent "escanear 192.168.1.10" --pentest
-# o en el REPL:
+
+# Automatización/CI: confirma sin prompt
+smartorch agent "escanear 192.168.1.10" --pentest --pentest-authorized
+# o exporta SMARTORCH_PENTEST_AUTHORIZED=1
+
+# El comando /pentest del REPL es una guía (no ejecuta herramientas)
 /pentest notas.md
 ```
 
+En la web, activar el toggle de pentest pide confirmación. La API rechaza la petición con **403** si `pentest=true` y no hay confirmación ni `SMARTORCH_PENTEST_AUTHORIZED=1`.
+
 Herramientas disponibles: `nmap_scan`, `gobuster_scan`, `ffuf_scan`, `sqlmap_scan`, `nikto_scan`.
 
-> **Uso ético**: estas herramientas son para entornos controlados, CTF, laboratorios propios o engagements autorizados. Nunca las uses contra sistemas sin permiso escrito del propietario.
+> **Uso ético**: solo para entornos controlados, CTF, laboratorios propios o engagements con permiso escrito. SmartOrch registra las llamadas de herramientas en `~/.smartorch/agent-audit.log`; no incluye exploits ni payloads destructivos por defecto. Nunca las uses contra sistemas sin autorización del propietario.
 
 ---
 
@@ -346,6 +415,9 @@ Documentación interactiva completa: `http://localhost:8080/docs`
 | `CLOUD_CONTEXT_TOKENS` | Contexto asumido para proveedores cloud sin `context_window` | `65536`        |
 | `AGENT_MAX_STEPS`     | Tope de pasos del agente (`0` = el del esfuerzo) | `0`                 |
 | `CLOUD_RETRIES`       | Reintentos ante 429/5xx/timeout de la API cloud | `3`               |
+| `SMARTORCH_MAX_TOKENS_PER_TASK` | Tope de tokens por ejecución del agente (`0` = sin límite) | `2000000` |
+| `SMARTORCH_MAX_TOKENS_PER_DAY`  | Tope de tokens cloud por día (`0` = sin límite) | `0`       |
+| `SMARTORCH_BUDGET_WARN_PCT`     | Aviso al alcanzar este % del presupuesto de tarea | `80`  |
 | `MODEL_CODE` / `MODEL_AGENT` / `MODEL_CHAT` | Modelos por rol | `qwen2.5-coder:14b` |
 | `MODEL_COMPRESS` / `MODEL_DRAFT`            | Compresión / draft             | `qwen2.5-coder:7b` / `1.5b` |
 

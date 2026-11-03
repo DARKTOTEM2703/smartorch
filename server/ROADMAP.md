@@ -39,6 +39,8 @@
 - [x] Resource monitor y degradación a cloud cuando la máquina se satura (modo híbrido)
 - [x] Presupuesto de contexto según la ventana del proveedor cloud (no el `num_ctx` local)
 - [x] Reintentos con backoff + jitter (`CLOUD_RETRIES`) y telemetría de prompt caching (`cached_tokens`)
+- [x] Routing de modelo por esfuerzo: `rapido`/`normal` → Flash, `maximo` → Pro (`model_roles.py`)
+- [x] Guardián de tokens por tarea/día y coste estimado en `/smartorch/usage`
 
 ### Seguridad
 - [x] Módulos SAST, secretos, dependencias, YARA y análisis de binarios
@@ -64,8 +66,6 @@
 - [ ] Autocompletado inline con contexto del archivo completo (hoy ventana limitada)
 - [ ] Streaming de las llamadas del agente cloud (hoy no-stream con timeout)
 - [ ] Paralelizar también herramientas de lectura sueltas (los subagentes ya van en paralelo)
-- [ ] Routing de modelo por rol en cloud (hoy usa el modelo del proveedor activo)
-- [ ] Coste estimado en $ por proveedor en `/smartorch/usage`
 
 ---
 

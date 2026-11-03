@@ -27,6 +27,7 @@ Servidor FastAPI de SmartOrch: convierte modelos locales pequeños (1.5B–14B) 
 - **File Watcher** — reindexa automáticamente cuando guardas cambios
 - **Agente con herramientas** — edición de archivos, shell, web, tests y pentest, con niveles de aprobación (`ask`, `auto_edits`, `auto`, `readonly`)
 - **Subagentes en paralelo** — `spawn_agents` lanza explorer/reviewer/tester (o roles propios en `.smartorch/agents/*.md`) con contexto aislado y solo lectura
+- **Auditoría de seguridad** — SAST/secretos/dependencias/YARA/binarios y `platform_audit` (HTTP/TLS/DNS) siempre disponibles; nmap/gobuster/ffuf/sqlmap/nikto/nuclei solo con autorización
 
 ---
 
@@ -186,6 +187,10 @@ CLOUD_PROVIDER=auto
 CLOUD_CONTEXT_TOKENS=65536
 AGENT_MAX_STEPS=0
 CLOUD_RETRIES=3
+SMARTORCH_MAX_TOKENS_PER_TASK=2000000
+SMARTORCH_MAX_TOKENS_PER_DAY=0
+SMARTORCH_BUDGET_WARN_PCT=80
+SMARTORCH_PENTEST_AUTHORIZED=0
 ```
 
 Otras variables útiles: `OLLAMA_NUM_GPU` (-1 auto, 0 CPU), `OLLAMA_KEEP_ALIVE` (segundos), `OPENCODE_GO_API_KEY` / `OPENCODE_GO_BASE_URL` / `OPENCODE_GO_MODEL`, y las keys de los demás proveedores cloud (`OPENAI_API_KEY`, `OPENROUTER_API_KEY`, `GROQ_API_KEY`, `DEEPSEEK_API_KEY`…).

@@ -74,7 +74,7 @@ def get_recent(n: int = 50) -> list[dict]:
 def get_stats() -> dict:
     entries = get_recent(500)
     if not entries:
-        return {"total": 0, "errors": 0, "by_provider": {}}
+        return {"total": 0, "errors": 0, "cached_tokens": 0, "prompt_tokens": 0, "by_provider": {}}
 
     by_provider: dict[str, dict] = {}
     for e in entries:

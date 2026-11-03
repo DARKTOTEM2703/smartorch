@@ -67,7 +67,7 @@ def _print_preview(name: str, preview: str) -> None:
 
 
 def run_agent(task: str, *, plan: bool = False, effort: str = "normal", approval: str = "ask",
-              web: bool = False, pentest: bool = False,
+              web: bool = False, pentest: bool = False, pentest_authorized: bool = False,
               workspace: str | None = None, messages: list[dict] | None = None,
               max_steps: int | None = None) -> dict:
     """Corre una tarea y devuelve {"final": str, "plan": bool}."""
@@ -75,7 +75,8 @@ def run_agent(task: str, *, plan: bool = False, effort: str = "normal", approval
     body = {
         "messages": messages or [{"role": "user", "content": task}],
         "workspace": workspace, "mode": "plan" if plan else "agent", "approval": approval,
-        "effort": effort, "web": web, "pentest": pentest, "source": "cli", "title": task[:60],
+        "effort": effort, "web": web, "pentest": pentest,
+        "pentest_authorized": bool(pentest_authorized), "source": "cli", "title": task[:60],
     }
     if max_steps:
         body["max_steps"] = max_steps
@@ -165,14 +166,29 @@ def run_agent(task: str, *, plan: bool = False, effort: str = "normal", approval
     return result
 
 
+def _pentest_env_authorized() -> bool:
+    return os.environ.get("SMARTORCH_PENTEST_AUTHORIZED", "").strip().lower() in (
+        "1", "true", "yes", "si", "sí",
+    )
+
+
 def agent_command(task: str, *, plan: bool, effort: str, approval: str, web: bool, pentest: bool = False,
-                  workspace: str | None, yes: bool = False, max_steps: int | None = None) -> None:
+                  workspace: str | None, yes: bool = False, max_steps: int | None = None,
+                  pentest_authorized: bool = False) -> None:
     """Punto de entrada: `smartorch agent ...`. Con --plan ofrece ejecutar el plan al terminar."""
     effort = effort if effort in EFFORTS else "normal"
     approval = "auto_edits" if yes and approval == "ask" else (approval if approval in APPROVALS else "ask")
+    if pentest and not (pentest_authorized or _pentest_env_authorized()):
+        print(_c(C.YELLOW, "  Pentest: solo para objetivos con autorización escrita (contrato/engagement)."))
+        answer = _ask_line(_c(C.YELLOW, "  ¿Confirmas que tienes autorización para esos objetivos? [s/N] ")).lower()
+        if answer in ("s", "si", "sí", "y", "yes"):
+            pentest_authorized = True
+        else:
+            pentest = False
+            print(_c(C.GRAY, "  Pentest desactivado (sin autorización)."))
     print()
     result = run_agent(task, plan=plan, effort=effort, approval=approval, web=web, pentest=pentest,
-                       workspace=workspace, max_steps=max_steps)
+                       pentest_authorized=pentest_authorized, workspace=workspace, max_steps=max_steps)
     if plan and result["final"] and result["plan"]:
         print()
         answer = _ask_line(_c(C.YELLOW + C.BOLD, "  ¿Ejecutar este plan? [s/N] ")).lower()
@@ -180,5 +196,5 @@ def agent_command(task: str, *, plan: bool, effort: str, approval: str, web: boo
             print()
             run_agent("Ejecuta el siguiente plan aprobado, paso a paso, y verifica al terminar:\n\n" + result["final"],
                       plan=False, effort=effort, approval=approval, web=web, pentest=pentest,
-                      workspace=workspace, max_steps=max_steps)
+                      pentest_authorized=pentest_authorized, workspace=workspace, max_steps=max_steps)
     print()

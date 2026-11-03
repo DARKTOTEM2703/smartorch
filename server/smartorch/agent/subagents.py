@@ -1,7 +1,7 @@
 """Subagentes especializados de SmartOrch.
 
 Cada subagente corre con su propio contexto, solo lectura y su propio tope de pasos.
-Los roles por defecto son `explorer`, `reviewer` y `tester`; se pueden añadir más
+Los roles por defecto son `explorer`, `reviewer`, `tester` y `security`; se pueden añadir más
 en `.smartorch/agents/*.md` o `.agents/agents/*.md` con un frontmatter simple:
 
     ---
@@ -79,6 +79,19 @@ DEFAULT_AGENTS: dict[str, AgentDef] = {
             "de cobertura y qué test añadirías para cada uno."
         ),
     ),
+    "security": AgentDef(
+        name="security",
+        description="Auditoría defensiva: SAST, secretos, dependencias, YARA, binarios, plataformas y Trivy (solo lectura).",
+        system=(
+            "Eres un subagente de seguridad defensiva de SmartOrch dentro del proyecto «{name}».\n{overview}\n\n"
+            "Usa sast_scan, secret_scan, dep_audit, yara_scan, binary_info, binary_strings, platform_audit y "
+            "trivy_scan según haga falta. No edites archivos ni ejecutes comandos. Prioriza hallazgos por "
+            "severidad, indica archivo:línea cuando exista y propone la mitigación concreta. Si una herramienta "
+            "no está instalada, dilo y continúa con las demás."
+        ),
+        tools=READ_ONLY_TOOLS + ("sast_scan", "secret_scan", "dep_audit", "yara_scan", "binary_info",
+                                 "binary_strings", "platform_audit", "trivy_scan"),
+    ),
 }
 
 
@@ -152,12 +165,13 @@ def _sub_state(parent: RunState, defn: AgentDef) -> RunState:
         listing=parent.listing,
         session_id=parent.session_id,
         cancelled=parent.cancelled,
+        budget=parent.budget,
     )
 
 
 def _specs_for(defn: AgentDef, parent: RunState) -> list[dict]:
     allowed = set(defn.tools) or set(READ_ONLY_TOOLS)
-    specs = T.specs_for(plan=True, explore=False, web=False, edits=False)
+    specs = T.specs_for(plan=True, explore=False, web=False, edits=False, security=True)
     return [s for s in specs if s["function"]["name"] in allowed]
 
 
