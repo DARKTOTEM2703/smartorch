@@ -63,6 +63,7 @@ smartorch modo local            # solo Ollama — nada sale de tu máquina
 smartorch modo hibrido          # local; cloud solo si tu máquina se satura
 smartorch modo proveedor        # siempre usa el proveedor cloud activo
 smartorch provider list         # proveedores configurados (keys enmascaradas) + modo
+smartorch agent "tarea" --max-steps 30   # agente con tope de pasos explícito
 
 # La app también funciona sin instalar el paquete:
 cd server
@@ -99,6 +100,36 @@ SmartOrch puede trabajar en tres modos, visibles y elegibles desde la web (modal
 | `proveedor`  | Siempre usa el proveedor cloud marcado como activo          |
 
 Si el proveedor activo falla (key caída, límite, timeout), SmartOrch prueba el siguiente proveedor configurado y, si no queda ninguno, cae a Ollama local. Los proveedores sin key, base URL o modelo se omiten.
+
+Con un proveedor cloud, el presupuesto de contexto y el `%` de contexto usan la ventana del proveedor (64k–128k tokens) en vez del `num_ctx` local. Se puede afinar por proveedor con `context_window` en `cloud_config.json`, o globalmente con `CLOUD_CONTEXT_TOKENS`.
+
+---
+
+## Multi-agente (subagentes)
+
+El agente principal puede lanzar subagentes con **contexto propio y solo lectura** mediante la herramienta `spawn_agents`. Si pides varios a la vez, **corren en paralelo** (máximo 4) y solo devuelven un resumen al agente principal, sin llenar su contexto.
+
+| Rol | Para qué |
+|---|---|
+| `explorer` | Investigar el código y devolver rutas/hallazgos |
+| `reviewer` | Revisar bugs, riesgos y seguridad con prioridades |
+| `tester` | Localizar tests y explicar qué cubren y qué falta |
+
+Puedes definir tus propios roles en `.smartorch/agents/*.md` (o `.agents/agents/*.md`):
+
+```markdown
+---
+name: security
+description: Revisa riesgos de seguridad
+tools: read_file, search_text, symbol_context
+model: qwen2.5-coder:14b
+max_steps: 8
+---
+Eres un revisor de seguridad de {name}. {overview}
+Busca inyecciones, secretos expuestos y validación de entrada.
+```
+
+El agente principal los invoca solo (o tú puedes pedirlo: «investiga esto en paralelo con un explorer y un reviewer»). Los subagentes nunca editan archivos ni ejecutan comandos: el lock del workspace sigue garantizando un solo escritor.
 
 ---
 
@@ -198,6 +229,8 @@ smartorch-project/
 | **Fallback de proveedores** | Si el proveedor cloud activo falla, se prueba el siguiente configurado y, si no hay, Ollama local |
 | **Cancelación inmediata** | El botón Detener interrumpe la tarea y las esperas de aprobación |
 | **Lock por workspace**   | Una sola ejecución del agente por proyecto (evita carreras entre web/CLI/VS Code) |
+| **Subagentes en paralelo** | `spawn_agents` lanza explorer/reviewer/tester (o roles propios) con contexto aislado |
+| **Reintentos cloud**     | Backoff exponencial + jitter en 429/5xx/timeout, respetando `Retry-After` |
 | **Anti-hallucination**   | Verifica que funciones/clases existan antes de editarlas  |
 | **Error pattern memory** | Registra el tipo de error y la estrategia de fix que funcionó |
 
@@ -310,6 +343,9 @@ Documentación interactiva completa: `http://localhost:8080/docs`
 | `OLLAMA_NUM_GPU`      | Capas en GPU (-1 = auto, 0 = CPU)     | `-1`                           |
 | `OLLAMA_KEEP_ALIVE`   | Segundos con el modelo cargado        | `300`                          |
 | `CLOUD_PROVIDER`      | `auto` \| `ollama` \| `<provider_id>` | `auto`                         |
+| `CLOUD_CONTEXT_TOKENS` | Contexto asumido para proveedores cloud sin `context_window` | `65536`        |
+| `AGENT_MAX_STEPS`     | Tope de pasos del agente (`0` = el del esfuerzo) | `0`                 |
+| `CLOUD_RETRIES`       | Reintentos ante 429/5xx/timeout de la API cloud | `3`               |
 | `MODEL_CODE` / `MODEL_AGENT` / `MODEL_CHAT` | Modelos por rol | `qwen2.5-coder:14b` |
 | `MODEL_COMPRESS` / `MODEL_DRAFT`            | Compresión / draft             | `qwen2.5-coder:7b` / `1.5b` |
 

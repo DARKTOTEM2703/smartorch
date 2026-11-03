@@ -6,6 +6,8 @@ All notable changes to SmartOrch are documented here.
 
 ### Added
 - **Modo de aprobación `auto`**: el agente edita archivos y ejecuta comandos sin pedir confirmación (`--approval auto`, selector «Auto — edita y ejecuta comandos» en la web); los comandos destructivos conocidos (`rm`, `git clean`, `git reset --hard`, `del /s`…) se bloquean antes de ejecutarse
+- **Tope de pasos configurable**: `AGENT_MAX_STEPS` (0 = el del esfuerzo) y `smartorch agent --max-steps N`; la API acepta `max_steps` en `/smartorch/agent/run`
+- **Multi-agente**: herramienta `spawn_agents` con subagentes de solo lectura y contexto aislado (`explorer`, `reviewer`, `tester`), ejecución en paralelo (hasta 4) y roles personalizados en `.smartorch/agents/*.md`
 - **Fallback entre proveedores cloud**: si el proveedor activo falla (key caída, límite, timeout), se prueba el siguiente proveedor configurado y, si no queda ninguno, se cae a Ollama local (`_configured_targets` en `providers.py`)
 - **Thinking de DeepSeek R1**: `reasoning_content`/`reasoning` del proveedor se emite como evento `thinking` y la UI lo muestra plegado
 - **Cancelación real**: el botón Detener interrumpe la tarea y las esperas de aprobación (`RunState.cancelled`)
@@ -15,6 +17,8 @@ All notable changes to SmartOrch are documented here.
 ### Changed
 - Aprobaciones: timeout por defecto 300 s → 90 s (`AGENT_APPROVAL_TIMEOUT`)
 - Snapshots del agente: registra los archivos creados y omite los que superan el tamaño máximo, para poder deshacer/restaurar correctamente
+- **Contexto cloud**: el presupuesto del agente (`context_chars`/`context_budget`) y el `%` de contexto se calculan con la ventana del proveedor activo (DeepSeek 64k, OpenAI/Groq/OpenCode 128k…) en vez del `num_ctx` local; override por proveedor con `context_window` o global con `CLOUD_CONTEXT_TOKENS`
+- **Resiliencia cloud**: reintentos con backoff exponencial + jitter ante 429/5xx/timeout (respeta `Retry-After`), configurable con `CLOUD_RETRIES`; telemetría de `cached_tokens` (prompt caching de DeepSeek/OpenAI) en `failures.jsonl`
 - Rediseño visual de la web: marca SmartOrch navy + cyan/azul eléctrico
 - Icono del Marketplace actualizado al logo nuevo (`extension/media/smartorch-logo.png`)
 - Créditos corregidos: autor Jafeth Gamboa en README y LICENSE
