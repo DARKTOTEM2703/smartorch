@@ -18,7 +18,7 @@ from smartorch import cli
 from smartorch.cli import C, _c
 
 EFFORTS = ("rapido", "normal", "maximo")
-APPROVALS = ("ask", "auto_edits", "readonly")
+APPROVALS = ("ask", "auto_edits", "auto", "readonly")
 
 
 def _post_stream(path: str, body: dict):

@@ -228,7 +228,12 @@ def _execute(st: RunState, specs: list[dict], name: str, args: dict, tag, depth:
             return {"ok": False, "output": f"Error: {e}"}
 
     blocked = mutating and (st.approval == "readonly" or st.plan)
-    auto_ok = mutating and st.approval == "auto_edits" and name in ("write_file", "edit_file", "multi_replace", "edit_function", "append_file", "add_to_class", "add_test", "replace_in_files")
+    edit_tools = ("write_file", "edit_file", "multi_replace", "edit_function", "append_file", "add_to_class", "add_test", "replace_in_files")
+    exec_tools = ("run_command", "run_tests")
+    auto_ok = mutating and (
+        (st.approval == "auto_edits" and name in edit_tools)
+        or (st.approval == "auto" and name in edit_tools + exec_tools)
+    )
     needs_approval = (mutating or network) and not auto_ok and not blocked
 
     extra = {}

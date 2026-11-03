@@ -9,7 +9,7 @@ from smartorch.agent import tools as T
 from smartorch.core import effort as effort_mod
 
 APPROVAL_TIMEOUT = int(os.environ.get("AGENT_APPROVAL_TIMEOUT", "300"))
-MODES = ("ask", "auto_edits", "readonly")
+MODES = ("ask", "auto_edits", "auto", "readonly")
 MAX_NUDGES = 2
 MEMORY_FILES = ("SMARTORCH.md", "AGENTS.md", "CLAUDE.md")
 MEMORY_CHARS = 2500
