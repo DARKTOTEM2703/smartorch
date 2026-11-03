@@ -4,7 +4,7 @@
 const $ = (id) => document.getElementById(id);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 
-const state = { key: "", convs: [], current: null, messages: [], streaming: false, abort: null, lastUpdated: 0, mode: "ask", effort: "normal", web: false, caps: null, workspace: "" };
+const state = { key: "", convs: [], current: null, messages: [], streaming: false, abort: null, lastUpdated: 0, mode: "ask", effort: "normal", web: false, pentestAuthorized: false, caps: null, workspace: "", promptQueue: [] };
 
 /* ── Modo nativo (webview de VS Code) o embebido (iframe) ───── */
 const params = new URLSearchParams(location.search);
@@ -552,13 +552,21 @@ function setWeb(on) {
 }
 
 function setPentest(on) {
-  state.pentest = on; savePref("pentest", on ? "1" : "0");
+  if (on && !confirm("Modo pentest: solo para objetivos con autorización escrita (contrato/engagement).\n\n¿Confirmas que tienes permiso?")) {
+    const el = $("pentestToggle"); if (el) el.checked = false;
+    state.pentest = false; state.pentestAuthorized = false;
+    savePref("pentest", "0");
+    return;
+  }
+  state.pentest = on;
+  state.pentestAuthorized = on ? true : false;
+  savePref("pentest", on ? "1" : "0");
   const el = $("pentestToggle"); if (el) el.checked = on;
 }
 
 /* Comandos que cambian la configuracion en vez de ir al modelo */
 function handleControl(text) {
-  const m = text.match(/^\/(plan|agente|preguntar|rapido|normal|maximo|web|init)\b\s*([\s\S]*)$/i);
+  const m = text.match(/^\/(plan|agente|preguntar|rapido|normal|maximo|web|pentest|init)\b\s*([\s\S]*)$/i);
   if (!m) return false;
   const cmd = m[1].toLowerCase(), rest = m[2].trim();
   $("input").value = ""; autosize(); hideSlash();
@@ -627,8 +635,16 @@ function markStep(step) {
 
 async function send(raw, opts = {}) {
   const text = (raw ?? $("input").value).trim();
-  const imgs = (state.images || []).map((img) => img.data.replace(/^data:image\/[a-z]+;base64,/, ""));
-  if ((!text && !imgs.length) || state.streaming) return;
+  const imgs = opts.__imgs || (state.images || []).map((img) => img.data.replace(/^data:image\/[a-z]+;base64,/, ""));
+  if (!text && !imgs.length) return;
+  if (state.streaming) {
+    // El agente esta trabajando: el mensaje se encola y se envia al terminar.
+    state.promptQueue.push({ text, imgs, opts: { ...opts, __imgs: undefined } });
+    $("input").value = ""; autosize(); hideSlash();
+    state.images = []; renderAttachments();
+    renderQueue();
+    return;
+  }
   if (/^\/analizar\b/i.test(text)) return runAnalysis(text);
   if (handleControl(text)) return;
   $("input").value = ""; autosize(); hideSlash();
@@ -683,6 +699,7 @@ async function send(raw, opts = {}) {
     if (useAgent) {
       await transport.stream("/smartorch/agent/run", {
         mode: state.mode, approval: $("approvalMode").value, effort: state.effort, web: state.web, pentest: state.pentest || false,
+        pentest_authorized: state.pentestAuthorized || false,
         conversation_id: state.current, source: EMBED ? "vscode" : "web",
         workspace: state.workspace || undefined, title: opts.display ?? text,
         messages: apiMessages,
@@ -719,13 +736,54 @@ async function send(raw, opts = {}) {
     answerBox.innerHTML = renderMarkdown(answer || "_(sin respuesta)_");
     const meta = stats ? [stats.provider && stats.provider !== "ollama" ? `☁ ${stats.provider}` : stats.model, stats.steps ? `${stats.steps} pasos` : "", stats.tokens_per_sec ? `${stats.tokens_per_sec.toFixed(1)} tok/s` : "", `${stats.elapsed}s`].filter(Boolean).join(" · ") : "";
     if (meta) bubble.append(el("div", "msg-meta", meta));
+    if (stats?.checkpoint && useAgent) {
+      const undo = el("button", "file-chip");
+      undo.textContent = "↺ Deshacer este turno";
+      undo.title = "Restaura los archivos como estaban antes de esta tarea";
+      undo.addEventListener("click", async () => {
+        try {
+          await api("/smartorch/checkpoints/undo", {
+            method: "POST",
+            body: JSON.stringify({ workspace: state.workspace || WORKSPACE || undefined, id: stats.checkpoint }),
+          });
+          undo.textContent = "↺ Deshecho";
+          undo.disabled = true;
+        } catch (e) {
+          undo.textContent = "No se pudo deshacer";
+        }
+      });
+      bubble.append(undo);
+    }
     if (agentCtx.plan) addPlanActions(bubble, agentCtx.plan);
     state.messages.push({ role: "assistant", content: answer });
     state.lastUpdated = Infinity; // este turno ya esta en pantalla: evita recargarlo desde el servidor
     await loadConversations();
     const cur = state.convs.find((c) => c.id === state.current);
     if (cur) { state.lastUpdated = cur.updated_at; setHeader(cur.title, cur.source); }
+    drainQueue();
   }
+}
+
+function renderQueue() {
+  let badge = document.getElementById("queueBadge");
+  if (!badge) {
+    badge = el("div", "agent-note");
+    badge.id = "queueBadge";
+    badge.style.margin = "4px 0 0";
+    badge.title = "Clic para vaciar la cola";
+    badge.addEventListener("click", () => { state.promptQueue = []; renderQueue(); });
+    ($("input").parentElement || $("messages")).appendChild(badge);
+  }
+  const n = state.promptQueue.length;
+  badge.hidden = !n;
+  badge.textContent = n ? `⏳ ${n} mensaje${n > 1 ? "s" : ""} en cola — se enviará al terminar` : "";
+}
+
+function drainQueue() {
+  if (state.streaming || !state.promptQueue.length) return;
+  const next = state.promptQueue.shift();
+  renderQueue();
+  void send(next.text, { ...next.opts, __imgs: next.imgs });
 }
 
 /* ── Compositor: autosize + menú de slash ───────────────────── */
@@ -859,6 +917,7 @@ async function init() {
   };
   $("sendBtn").onclick = () => send();
   $("stopBtn").onclick = () => {
+  state.promptQueue = []; renderQueue();
   state.abort?.abort();
   if (state.current) {
     api("/smartorch/agent/cancel", { method: "POST", body: JSON.stringify({ conversation_id: state.current }) }).catch(() => {});
