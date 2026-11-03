@@ -449,6 +449,7 @@ def _run(root: Path, messages: list[dict], model: Optional[str] = None, approval
     keep_critique = strong_cloud and eff.name == "maximo"
     struct_rules = TASK_STRUCTURE.get(task_type, "") if (not plan and action) else ""
     from smartorch.core import security_profile
+    sec_profile = security_profile.detect(user_text)
     sec_rules = security_profile.guidance_for(user_text)
     system = (CASUAL_SYSTEM if casual else SYSTEM.format(
         ask_rule=ask_rule, name=root.name, extra_auto=extra_auto, needs_approval=needs or "ninguna",
@@ -480,7 +481,8 @@ def _run(root: Path, messages: list[dict], model: Optional[str] = None, approval
 
     big = len(_project_files_cached(st)) >= EXPLORE_MIN_FILES
     specs = T.specs_for(plan=plan, explore=eff.explore and big and not casual, web=web_on, pentest=pentest, edits=action,
-                        agents=(not casual and eff.name != "rapido"), security=not casual)
+                        agents=(not casual and eff.name != "rapido"),
+                        security=(not casual and sec_profile.name != "general"))
     limit = max_steps or (AGENT_MAX_STEPS or eff.max_steps)
     focus = yield from _failure_context(st, specs)
     if focus and convo[-1]["role"] == "user":
@@ -672,7 +674,8 @@ def _run(root: Path, messages: list[dict], model: Optional[str] = None, approval
         st.eff = eff_max
         st.repairs = 0
         specs_max = T.specs_for(plan=False, explore=eff_max.explore and big and not casual,
-                                web=web_on, pentest=pentest, edits=True, agents=not casual, security=not casual)
+                                web=web_on, pentest=pentest, edits=True, agents=not casual,
+                                security=(not casual and sec_profile.name != "general"))
         limit_max = eff_max.max_steps
         ens_ctx = "" if strong_cloud else _safe(CR.ensemble_vote, user_text, st.last_failure or "", 3)
         escalate_convo = list(base_convo)

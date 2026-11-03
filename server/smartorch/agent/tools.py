@@ -1233,7 +1233,7 @@ EDIT_TOOLS = ["write_file", "edit_file", "multi_replace", "edit_function", "appe
 
 def specs_for(plan: bool = False, explore: bool = False, web: bool = False, edits: bool = True,
               pentest: bool = False, root: str = "", agents: bool = False,
-              security: bool = True) -> list[dict]:
+              security: bool = False) -> list[dict]:
     """Herramientas ofrecidas al modelo segun el modo (plan = solo investigar), esfuerzo, si hay web y MCPs."""
     by_name = {s["function"]["name"]: s for s in TOOL_SPECS}
     by_name.update(EXTRA_SPECS)
@@ -1245,7 +1245,7 @@ def specs_for(plan: bool = False, explore: bool = False, web: bool = False, edit
         names.append("spawn_agents")
     if web:
         names += ["web_search", "web_fetch"]
-    if security:
+    if security or pentest:
         # Análisis defensivo (SAST, secretos, dependencias, YARA, binarios): no requiere autorización.
         names += list(SECURITY_ANALYSIS_TOOLS)
     if pentest:
