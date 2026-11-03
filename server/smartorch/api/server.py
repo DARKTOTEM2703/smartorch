@@ -30,6 +30,7 @@ from smartorch.config import HOST, PORT, API_KEY, MODELS, AGENT_WORK_DIR, model_
 from smartorch.core import ollama_client as ollama, indexer
 from smartorch.agent import loop as agent_loop
 from smartorch.core import analysis, context, effort as effort_mod, gating, history, orchestrator, workspaces
+from smartorch.core import providers, load_monitor, failures
 
 logger = logging.getLogger(__name__)
 
@@ -55,6 +56,7 @@ async def lifespan(app: FastAPI):
     if idx.load():
         logger.info(f"[INDEX] Cargado: {idx.size} chunks (TF-IDF)")
     _try_load_rag()
+    load_monitor.start()
 
     # Auto-index AGENT_WORK_DIR si aún no tiene chunks
     if os.path.isdir(AGENT_WORK_DIR) and idx.size == 0:
@@ -423,7 +425,7 @@ async def _stream_chat(msgs, max_tokens, temperature, req: Optional["ChatRequest
                 yield answer[i:i + 90]
                 await asyncio.sleep(0)
 
-        source = _thought_chunks() if think else iterate_in_threadpool(ollama.chat_stream(
+        source = _thought_chunks() if think else iterate_in_threadpool(providers.chat_stream(
             model=model, messages=fitted, temperature=temperature, max_tokens=max_tokens))
         async for chunk in source:
             if isinstance(chunk, dict) and chunk.get("type") == "token_stats":
@@ -446,7 +448,7 @@ async def _stream_chat(msgs, max_tokens, temperature, req: Optional["ChatRequest
 
         # Step 5: done con stats completas
         elapsed = round(time.time() - t0, 1)
-        yield f"data: {json.dumps({'type':'done','elapsed':elapsed,'verified':False,'task_type':task_type,'model':model,'prompt_tokens':stream_prompt_tokens,'completion_tokens':stream_compl_tokens,'tokens_per_sec':stream_tok_per_sec,'context_window':ctx_window,'context_used_pct':ctx_used_pct})}\n\n"
+        yield f"data: {json.dumps({'type':'done','elapsed':elapsed,'verified':False,'task_type':task_type,'model':model,'provider':providers.current_provider(),'prompt_tokens':stream_prompt_tokens,'completion_tokens':stream_compl_tokens,'tokens_per_sec':stream_tok_per_sec,'context_window':ctx_window,'context_used_pct':ctx_used_pct})}\n\n"
 
     except Exception as e:
         err = json.dumps({"choices": [{"delta": {"content": f"\n[SmartOrch error: {e}]"}, "finish_reason": "stop"}]})
@@ -539,6 +541,64 @@ async def security_rag_status():
         "chunks":  S.chunk_count(),
         "dir":     str(S.RAG_SECURITY_DIR),
     }
+
+
+@app.get("/smartorch/failures", dependencies=[Depends(verify_key)])
+async def get_failures(n: int = 50):
+    """Últimas N llamadas al LLM con su proveedor, duración y error (si lo hubo)."""
+    entries = await asyncio.to_thread(failures.get_recent, n)
+    stats   = await asyncio.to_thread(failures.get_stats)
+    return {"entries": entries, "stats": stats}
+
+
+@app.delete("/smartorch/failures", dependencies=[Depends(verify_key)])
+async def clear_failures():
+    await asyncio.to_thread(failures.clear)
+    return {"status": "ok"}
+
+
+@app.get("/smartorch/provider", dependencies=[Depends(verify_key)])
+async def get_provider():
+    """Proveedor LLM activo ahora mismo y métricas de carga."""
+    return {
+        "provider": providers.current_provider(),
+        "load":     load_monitor.get_stats(),
+    }
+
+
+@app.get("/smartorch/cloud-config", dependencies=[Depends(verify_key)])
+async def get_cloud_config():
+    """Lee la configuración de cloud providers (las keys se enmascaran)."""
+    from smartorch.core import cloud_settings
+    cfg = await asyncio.to_thread(cloud_settings.load)
+    masked = dict(cfg)
+    for k in ("deepseek_api_key", "openai_api_key"):
+        v = masked.get(k, "")
+        masked[k] = ("*" * (len(v) - 4) + v[-4:]) if len(v) > 4 else ("*" * len(v) if v else "")
+    return masked
+
+
+class CloudConfigUpdate(BaseModel):
+    cloud_provider:    Optional[str] = None
+    deepseek_api_key:  Optional[str] = None
+    deepseek_base_url: Optional[str] = None
+    deepseek_model:    Optional[str] = None
+    openai_api_key:    Optional[str] = None
+    openai_base_url:   Optional[str] = None
+    openai_model:      Optional[str] = None
+    offload_vram_pct:  Optional[int] = None
+    offload_cpu_pct:   Optional[int] = None
+    offload_ram_pct:   Optional[int] = None
+    offload_latency_ms: Optional[int] = None
+
+
+@app.post("/smartorch/cloud-config", dependencies=[Depends(verify_key)])
+async def save_cloud_config(body: CloudConfigUpdate):
+    """Guarda la configuración de cloud providers en disco."""
+    from smartorch.core import cloud_settings
+    data = {k: v for k, v in body.model_dump().items() if v is not None}
+    await asyncio.to_thread(cloud_settings.save, data)
+    return {"status": "ok", "provider": providers.current_provider()}
 
 
 @app.post("/smartorch/security/index", dependencies=[Depends(verify_key)])

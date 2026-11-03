@@ -94,6 +94,31 @@ AGENT_WORK_DIR     = os.environ.get("AGENT_WORK_DIR", os.path.expanduser("~"))
 
 CONTEXT_WINDOW_DEFAULT = 8192
 
+# ── Cloud providers ───────────────────────────────────
+# DeepSeek: api.deepseek.com/v1 — compatible con OpenAI
+DEEPSEEK_API_KEY  = os.environ.get("DEEPSEEK_API_KEY", "")
+DEEPSEEK_BASE_URL = os.environ.get("DEEPSEEK_BASE_URL", "https://api.deepseek.com/v1")
+DEEPSEEK_MODEL    = os.environ.get("DEEPSEEK_MODEL", "deepseek-chat")
+
+# OpenAI o cualquier API compatible (OpenRouter, etc.)
+OPENAI_API_KEY  = os.environ.get("OPENAI_API_KEY", "")
+OPENAI_BASE_URL = os.environ.get("OPENAI_BASE_URL", "https://api.openai.com/v1")
+OPENAI_MODEL    = os.environ.get("OPENAI_MODEL", "gpt-4o-mini")
+
+# auto     → cloud solo cuando la carga supera el umbral
+# deepseek → siempre usa DeepSeek si hay key
+# openai   → siempre usa OpenAI si hay key
+# ollama   → siempre local (sin cloud, default cuando no hay keys)
+CLOUD_PROVIDER = os.environ.get("CLOUD_PROVIDER", "auto")
+
+# Umbrales de carga para activar fallback a cloud (porcentaje)
+OFFLOAD_VRAM_PCT = int(os.environ.get("OFFLOAD_VRAM_PCT", "85"))
+OFFLOAD_CPU_PCT  = int(os.environ.get("OFFLOAD_CPU_PCT", "85"))
+OFFLOAD_RAM_PCT  = int(os.environ.get("OFFLOAD_RAM_PCT", "90"))
+# Tiempo de respuesta promedio (ms) que también activa el fallback
+OFFLOAD_LATENCY_MS = int(os.environ.get("OFFLOAD_LATENCY_MS", "12000"))
+
+
 def model_context_window(model_name: str) -> int:
     base = (model_name.split(":")[0] + ":" + model_name.split(":")[1]) if ":" in model_name else model_name
     return CONTEXT_WINDOWS_BY_MODEL.get(base, CONTEXT_WINDOW_DEFAULT)

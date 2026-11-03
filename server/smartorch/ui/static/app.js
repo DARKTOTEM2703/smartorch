@@ -894,6 +894,200 @@ async function init() {
   });
   addEventListener("keydown", (e) => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); newChat(); } });
 
+  /* ── Monitor panel ──────────────────────────────────────────── */
+  const providerBadge = $("providerBadge");
+  const perfPanel     = $("perfPanel");
+  const monOverlay    = $("monOverlay");
+  let monOpen = false;
+  let monInterval = null;
+  const CIRC = 2 * Math.PI * 32; // circunferencia del gauge (r=32)
+
+  function setGauge(arcId, wrapId, valId, pct, warn = 75, bad = 90) {
+    const arc  = $(arcId);
+    const wrap = $(wrapId);
+    const val  = $(valId);
+    if (!arc) return;
+    const offset = CIRC * (1 - Math.min(pct, 100) / 100);
+    arc.style.strokeDashoffset = offset;
+    if (wrap) wrap.className = "gauge-wrap" + (pct >= bad ? " gauge-bad" : pct >= warn ? " gauge-warn" : "");
+    if (val)  val.textContent = Math.round(pct) + "%";
+  }
+
+  function openMonPanel() {
+    monOpen = true;
+    perfPanel.hidden = false;
+    monOverlay.hidden = false;
+    providerBadge.classList.add("open");
+    refreshMonitor();
+    refreshHistorial();
+    monInterval = setInterval(() => { if (monOpen) refreshMonitor(); }, 4000);
+  }
+
+  function closeMonPanel() {
+    monOpen = false;
+    perfPanel.hidden = true;
+    monOverlay.hidden = true;
+    providerBadge.classList.remove("open");
+    clearInterval(monInterval);
+  }
+
+  async function refreshMonitor() {
+    try {
+      const r = await webTransport.request("/smartorch/provider");
+      if (!r) return;
+
+      const prov = r.provider || "ollama";
+      providerBadge.hidden = false;
+      $("cloudConfigBtn").hidden = false;
+      providerBadge.textContent = `⬤ ${prov}`;
+      providerBadge.className = "chip provider-badge" + (prov !== "ollama" ? " cloud" : "") + (monOpen ? " open" : "");
+
+      $("monProvName").textContent = prov.toUpperCase();
+      const L = r.load || {};
+
+      // Gauges
+      setGauge("gaugeCpuArc",  "gaugeWrapCpu",  "gaugeCpuVal",  L.cpu_pct       || 0, 70, 85);
+      setGauge("gaugeRamArc",  "gaugeWrapRam",  "gaugeRamVal",  L.ram_pct       || 0, 80, 90);
+      setGauge("gaugeVramArc", "gaugeWrapVram", "gaugeVramVal", L.vram_used_pct || 0, 70, 85);
+
+      // VRAM detail
+      if (L.vram_total_mb) {
+        $("monVramDetail").textContent = `${L.vram_used_mb || 0} / ${L.vram_total_mb} MB`;
+      }
+
+      // Avg response
+      if (L.avg_response_ms) {
+        $("monRespAvg").textContent = `Promedio últimas 20 llamadas: ${Math.round(L.avg_response_ms)} ms`;
+      }
+    } catch {}
+
+    try {
+      const r = await webTransport.request("/smartorch/failures?n=40");
+      if (!r) return;
+
+      // Sparkline de tiempos de respuesta
+      const entries = r.entries || [];
+      const last20  = entries.slice(-20);
+      const maxMs   = Math.max(...last20.map(e => e.duration_ms || 0), 1);
+      const spark   = $("sparkline");
+      spark.innerHTML = last20.map((e) => {
+        const pct = Math.round((e.duration_ms || 0) / maxMs * 100);
+        const cls = e.duration_ms > 10000 ? "bad" : e.duration_ms > 5000 ? "warn" : "";
+        const ok  = e.ok !== false;
+        return `<div class="spark-bar ${ok ? cls : "bad"}" style="height:${Math.max(pct, 4)}%" title="${e.duration_ms}ms${ok ? "" : " ERROR"}"></div>`;
+      }).join("");
+
+      // Por proveedor
+      const by = r.stats?.by_provider || {};
+      $("monByProv").innerHTML = Object.entries(by).map(([p, s]) => {
+        const rate = s.success_rate || 0;
+        const cls  = rate < 70 ? "bad" : rate < 90 ? "warn" : "";
+        return `<div class="prov-row">
+          <span class="prov-row-name">${p}</span>
+          <div class="prov-bar-wrap"><div class="prov-bar ${cls}" style="width:${rate}%"></div></div>
+          <span class="prov-meta">${rate.toFixed(0)}% ok · ${s.avg_ms}ms · ${s.total}x</span>
+        </div>`;
+      }).join("") || `<div style="color:var(--dim);font-size:13px">Sin datos aún</div>`;
+
+      // Historial
+      $("perfBody").innerHTML = [...entries].reverse().map((e) => {
+        const t  = new Date(e.ts * 1000).toLocaleTimeString();
+        const ok = e.ok !== false;
+        const err = ok ? "✔" : `<span title="${e.error || ""}">✖</span>`;
+        return `<tr>
+          <td>${t}</td><td>${e.provider || "?"}</td>
+          <td title="${e.model || ""}">${(e.model || "?").split(":")[0]}</td>
+          <td>${e.duration_ms || 0}</td>
+          <td>${e.completion_tokens || 0}</td>
+          <td class="${ok ? "row-ok" : "row-bad"}">${err}</td>
+        </tr>`;
+      }).join("");
+    } catch {}
+  }
+
+  function refreshHistorial() { /* ya se carga en refreshMonitor */ }
+
+  // Tabs
+  document.querySelectorAll(".mon-tab").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll(".mon-tab").forEach(b => b.classList.remove("active"));
+      btn.classList.add("active");
+      const tab = btn.dataset.tab;
+      $("tabMonitor").hidden   = tab !== "monitor";
+      $("tabHistorial").hidden = tab !== "historial";
+    });
+  });
+
+  // Gauge wraps necesitan ids en el SVG
+  document.querySelectorAll(".gauge-wrap").forEach((w, i) => {
+    w.id = ["gaugeWrapCpu", "gaugeWrapRam", "gaugeWrapVram"][i] || "";
+  });
+
+  providerBadge.addEventListener("click", () => { monOpen ? closeMonPanel() : openMonPanel(); });
+  monOverlay.addEventListener("click", closeMonPanel);
+  $("perfClose").addEventListener("click", closeMonPanel);
+
+  $("clearFailures")?.addEventListener("click", async () => {
+    await webTransport.request("/smartorch/failures", { method: "DELETE" });
+    refreshMonitor();
+  });
+
+  /* ── Modal configuración cloud ──────────────────────────────── */
+  const cloudModal = $("cloudModal");
+  const cloudConfigBtn = $("cloudConfigBtn");
+
+  async function openCloudModal() {
+    try {
+      const cfg = await webTransport.request("/smartorch/cloud-config");
+      $("cfgProvider").value  = cfg.cloud_provider    || "auto";
+      $("cfgDsKey").value     = "";  // nunca pre-rellenar keys
+      $("cfgDsModel").value   = cfg.deepseek_model    || "deepseek-chat";
+      $("cfgDsUrl").value     = cfg.deepseek_base_url || "https://api.deepseek.com/v1";
+      $("cfgOaiKey").value    = "";
+      $("cfgOaiModel").value  = cfg.openai_model      || "gpt-4o-mini";
+      $("cfgOaiUrl").value    = cfg.openai_base_url   || "https://api.openai.com/v1";
+      $("cfgVram").value      = cfg.offload_vram_pct  ?? 85;
+      $("cfgCpu").value       = cfg.offload_cpu_pct   ?? 85;
+      $("cfgRam").value       = cfg.offload_ram_pct   ?? 90;
+      $("cfgStatus").textContent = "";
+    } catch {}
+    cloudModal.hidden = false;
+  }
+
+  async function saveCloudConfig() {
+    const body = {
+      cloud_provider:    $("cfgProvider").value,
+      deepseek_model:    $("cfgDsModel").value,
+      deepseek_base_url: $("cfgDsUrl").value,
+      openai_model:      $("cfgOaiModel").value,
+      openai_base_url:   $("cfgOaiUrl").value,
+      offload_vram_pct:  parseInt($("cfgVram").value) || 85,
+      offload_cpu_pct:   parseInt($("cfgCpu").value)  || 85,
+      offload_ram_pct:   parseInt($("cfgRam").value)  || 90,
+    };
+    // solo enviar keys si el usuario escribió algo nuevo
+    const dsKey  = $("cfgDsKey").value.trim();
+    const oaiKey = $("cfgOaiKey").value.trim();
+    if (dsKey)  body.deepseek_api_key = dsKey;
+    if (oaiKey) body.openai_api_key   = oaiKey;
+
+    try {
+      const r = await webTransport.request("/smartorch/cloud-config", { method: "POST", body: JSON.stringify(body) });
+      $("cfgStatus").textContent = `✔ Guardado · proveedor: ${r.provider}`;
+      $("cfgStatus").style.color = "var(--ok)";
+      setTimeout(() => { cloudModal.hidden = true; refreshProvider(); }, 1200);
+    } catch (e) {
+      $("cfgStatus").textContent = "Error: " + e.message;
+      $("cfgStatus").style.color = "var(--bad)";
+    }
+  }
+
+  cloudConfigBtn.addEventListener("click", openCloudModal);
+  $("cloudModalClose").addEventListener("click",  () => { cloudModal.hidden = true; });
+  $("cloudModalClose2").addEventListener("click", () => { cloudModal.hidden = true; });
+  $("cfgSave").addEventListener("click", saveCloudConfig);
+  cloudModal.addEventListener("click", (e) => { if (e.target === cloudModal) cloudModal.hidden = true; });
+
   await checkHealth();
   await loadConversations();
   const want = new URLSearchParams(location.search).get("c");
@@ -904,6 +1098,8 @@ async function init() {
   }
   setInterval(checkHealth, 15000);
   setInterval(loadConversations, 10000);
+  setInterval(refreshMonitor, 10000);
+  refreshMonitor();
   input.focus();
   toHost({ type: "ready" }); // el editor ya puede enviarnos prompts y conversaciones
 }

@@ -13,6 +13,7 @@ import re
 import logging
 import concurrent.futures
 from smartorch.core import router, chain, compressor, context, effort as effort_mod, gating, ollama_client as ollama, indexer, cache as resp_cache
+from smartorch.core import providers
 from smartorch.config import MAX_TOKENS_OUT, MODEL_CONTEXT_CHARS, MODELS, SPECULATIVE_ENABLED, SPECULATIVE_MIN_TOKENS
 
 logger = logging.getLogger(__name__)
@@ -451,7 +452,7 @@ def run(messages: list[dict], temperature: float = 0.3, max_tokens: int = MAX_TO
             compl_tokens  = (len(thinking_text) + len(response_text)) // 4
 
         else:
-            llm_result    = ollama.chat(model=model, messages=fitted, temperature=temperature, max_tokens=max_tokens)
+            llm_result    = providers.chat(model=model, messages=fitted, temperature=temperature, max_tokens=max_tokens)
             response_text = llm_result["content"]
             prompt_tokens = llm_result.get("prompt_tokens", 0)
             compl_tokens  = llm_result.get("completion_tokens", 0)
@@ -490,6 +491,7 @@ def run(messages: list[dict], temperature: float = 0.3, max_tokens: int = MAX_TO
         "content":           response_text,
         "thinking":          thinking_text,
         "model":             model,
+        "provider":          providers.current_provider(),
         "task_type":         task_type,
         "context_chars":     sum(len(m.get("content", "")) for m in fitted),
         "prompt_tokens":     prompt_tokens,

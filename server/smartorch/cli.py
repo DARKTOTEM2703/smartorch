@@ -926,6 +926,85 @@ def _cmd_data(new_path: str | None, move: bool, reset: bool):
     print()
 
 
+def _cmd_failures(n: int = 20):
+    """Muestra los últimos N registros de llamadas al LLM (fallos + éxitos)."""
+    try:
+        data = _request("GET", f"/smartorch/failures?n={n}", timeout=8)
+    except Exception as e:
+        print(_c(C.RED, f"  Error: {e}"))
+        return
+
+    entries = data.get("entries", [])
+    stats   = data.get("stats", {})
+
+    print()
+    print(_c(C.BOLD, "  Últimas llamadas al LLM"))
+    print(_c(C.GRAY, "  " + "─" * 60))
+
+    for e in entries:
+        ts       = time.strftime("%d/%m %H:%M:%S", time.localtime(e.get("ts", 0)))
+        ok       = e.get("ok", True)
+        mark     = _c(C.GREEN, "✔") if ok else _c(C.RED, "✖")
+        provider = _c(C.CYAN, e.get("provider", "?"))
+        model    = _c(C.GRAY, e.get("model", "?"))
+        dur      = _c(C.WHITE, f"{e.get('duration_ms', 0):>6}ms")
+        tok      = _c(C.GRAY, f"{e.get('completion_tokens', 0)}tok")
+        err      = _c(C.RED, f"  {e['error'][:60]}") if not ok and e.get("error") else ""
+        print(f"  {mark} {_c(C.GRAY, ts)}  {provider:<12} {model:<28} {dur}  {tok}{err}")
+
+    print()
+    print(_c(C.BOLD, "  Por proveedor"))
+    print(_c(C.GRAY, "  " + "─" * 40))
+    for prov, s in stats.get("by_provider", {}).items():
+        rate  = s.get("success_rate", 0)
+        col   = C.GREEN if rate >= 90 else (C.YELLOW if rate >= 70 else C.RED)
+        print(f"  {_c(C.CYAN, prov):<14} {_c(col, f'{rate:.0f}% ok'):<12} "
+              f"avg {_c(C.WHITE, str(s.get('avg_ms', 0)) + 'ms'):<10} "
+              f"{_c(C.GRAY, str(s.get('total', 0)) + ' llamadas')}")
+    total  = stats.get("total", 0)
+    errors = stats.get("errors", 0)
+    print()
+    print(_c(C.GRAY, f"  Total: {total} llamadas, {errors} errores"))
+    print()
+
+
+def _cmd_provider():
+    """Muestra qué proveedor LLM está activo y el estado de carga del hardware."""
+    try:
+        data = _request("GET", "/smartorch/provider", timeout=8)
+    except Exception as e:
+        print(_c(C.RED, f"  Error: {e}"))
+        return
+
+    provider = data.get("provider", "?")
+    load     = data.get("load", {})
+
+    prov_color = C.CYAN if provider == "ollama" else C.YELLOW
+    print()
+    print(_c(C.BOLD, "  Proveedor LLM activo"))
+    print(_c(C.GRAY, "  " + "─" * 40))
+    print(f"  Proveedor:  {_c(prov_color + C.BOLD, provider.upper())}")
+    print()
+    print(_c(C.BOLD, "  Carga del sistema"))
+
+    def bar(pct: float, label: str, threshold: float = 85.0):
+        col = C.GREEN if pct < threshold * 0.7 else (C.YELLOW if pct < threshold else C.RED)
+        filled = int(pct / 5)
+        bar_str = "█" * filled + "░" * (20 - filled)
+        return f"  {label:<10} {_c(col, f'{pct:5.1f}%')}  {_c(C.GRAY, bar_str)}"
+
+    cpu  = load.get("cpu_pct", 0)
+    ram  = load.get("ram_pct", 0)
+    vram = load.get("vram_used_pct", 0)
+    print(bar(cpu,  "CPU"))
+    print(bar(ram,  "RAM",  threshold=90))
+    print(bar(vram, "VRAM"))
+    avg_ms = load.get("avg_response_ms", 0)
+    if avg_ms:
+        print(f"  {'Resp. avg':<10} {_c(C.WHITE, str(int(avg_ms)) + 'ms')}")
+    print()
+
+
 def _cmd_serve():
     """Inicia el servidor SmartOrch en primer plano."""
     run_py = os.path.join(SERVER_DIR, "run.py")
@@ -1056,6 +1135,14 @@ def main():
 
     if args.command == "status":
         _cmd_status()
+        return
+
+    if args.command == "failures":
+        _cmd_failures(int(args.input or 20))
+        return
+
+    if args.command == "provider":
+        _cmd_provider()
         return
 
     if args.command == "data":

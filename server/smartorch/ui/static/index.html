@@ -28,6 +28,8 @@
       <div class="top-title" id="topTitle">Nueva conversación</div>
       <div class="top-actions">
         <span class="chip" id="sourceChip" hidden></span>
+        <button class="chip provider-badge" id="providerBadge" title="Ver rendimiento y fallos" hidden>⬤ ollama</button>
+        <button class="icon-btn" id="cloudConfigBtn" title="Configurar proveedores de IA" hidden>⚙</button>
         <button class="btn" id="vscodeBtn" title="Abrir esta conversación en VS Code" hidden>Abrir en VS Code</button>
         <button class="btn" id="copyMdBtn" title="Copiar la conversación como Markdown" hidden>Copiar MD</button>
       </div>
@@ -87,6 +89,120 @@
         <span>Modelos locales · Privado · Sin límites</span>
         <a id="donate" href="#" target="_blank" rel="noopener" hidden>♥ Apoyar el proyecto</a>
       </div>
+
+  <!-- Modal configuración cloud -->
+  <div class="modal-overlay" id="cloudModal" hidden>
+    <div class="modal-box">
+      <div class="modal-head">
+        <span>Configuración de proveedores</span>
+        <button class="icon-btn" id="cloudModalClose">✕</button>
+      </div>
+      <div class="modal-body">
+        <label class="field-label">Modo</label>
+        <select id="cfgProvider">
+          <option value="auto">Auto — cloud cuando la máquina se satura</option>
+          <option value="ollama">Solo Ollama local</option>
+          <option value="deepseek">Siempre DeepSeek</option>
+          <option value="openai">Siempre OpenAI / compatible</option>
+        </select>
+
+        <div class="field-sep">DeepSeek</div>
+        <label class="field-label">API Key</label>
+        <input type="password" id="cfgDsKey" placeholder="sk-...">
+        <label class="field-label">Modelo</label>
+        <input type="text" id="cfgDsModel" placeholder="deepseek-chat">
+        <label class="field-label">Base URL</label>
+        <input type="text" id="cfgDsUrl" placeholder="https://api.deepseek.com/v1">
+
+        <div class="field-sep">OpenAI / compatible</div>
+        <label class="field-label">API Key</label>
+        <input type="password" id="cfgOaiKey" placeholder="sk-...">
+        <label class="field-label">Modelo</label>
+        <input type="text" id="cfgOaiModel" placeholder="gpt-4o-mini">
+        <label class="field-label">Base URL</label>
+        <input type="text" id="cfgOaiUrl" placeholder="https://api.openai.com/v1">
+
+        <div class="field-sep">Umbrales de offload (%)</div>
+        <div class="thresholds-row">
+          <label>VRAM<input type="number" id="cfgVram" min="50" max="100" step="5"></label>
+          <label>CPU<input type="number" id="cfgCpu" min="50" max="100" step="5"></label>
+          <label>RAM<input type="number" id="cfgRam" min="50" max="100" step="5"></label>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <span id="cfgStatus"></span>
+        <button class="btn" id="cloudModalClose2">Cancelar</button>
+        <button class="btn primary" id="cfgSave">Guardar</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Panel lateral de monitoreo -->
+  <div class="mon-overlay" id="monOverlay" hidden></div>
+  <aside class="mon-panel" id="perfPanel" hidden>
+    <div class="mon-head">
+      <div class="mon-tabs">
+        <button class="mon-tab active" data-tab="monitor">Monitor</button>
+        <button class="mon-tab" data-tab="historial">Historial</button>
+      </div>
+      <button class="icon-btn" id="perfClose" title="Cerrar">✕</button>
+    </div>
+
+    <!-- Pestaña Monitor -->
+    <div class="mon-body" id="tabMonitor">
+      <div class="mon-provider" id="monProvider">
+        <span class="mon-prov-label">Proveedor activo</span>
+        <span class="mon-prov-name" id="monProvName">—</span>
+        <span class="mon-prov-mode" id="monProvMode"></span>
+      </div>
+
+      <div class="gauges" id="gauges">
+        <div class="gauge-wrap">
+          <svg class="gauge-ring" viewBox="0 0 80 80">
+            <circle class="gauge-bg" cx="40" cy="40" r="32"/>
+            <circle class="gauge-fill" id="gaugeCpuArc" cx="40" cy="40" r="32"/>
+          </svg>
+          <div class="gauge-label"><span id="gaugeCpuVal">0%</span><small>CPU</small></div>
+        </div>
+        <div class="gauge-wrap">
+          <svg class="gauge-ring" viewBox="0 0 80 80">
+            <circle class="gauge-bg" cx="40" cy="40" r="32"/>
+            <circle class="gauge-fill" id="gaugeRamArc" cx="40" cy="40" r="32"/>
+          </svg>
+          <div class="gauge-label"><span id="gaugeRamVal">0%</span><small>RAM</small></div>
+        </div>
+        <div class="gauge-wrap">
+          <svg class="gauge-ring" viewBox="0 0 80 80">
+            <circle class="gauge-bg" cx="40" cy="40" r="32"/>
+            <circle class="gauge-fill" id="gaugeVramArc" cx="40" cy="40" r="32"/>
+          </svg>
+          <div class="gauge-label"><span id="gaugeVramVal">0%</span><small>VRAM</small></div>
+        </div>
+      </div>
+
+      <div class="mon-vram-detail" id="monVramDetail"></div>
+
+      <div class="mon-section-title">Tiempo de respuesta (últimas llamadas)</div>
+      <div class="sparkline-wrap" id="sparkline"></div>
+      <div class="mon-resp-avg" id="monRespAvg"></div>
+
+      <div class="mon-section-title">Por proveedor</div>
+      <div class="mon-by-prov" id="monByProv"></div>
+    </div>
+
+    <!-- Pestaña Historial -->
+    <div class="mon-body" id="tabHistorial" hidden>
+      <div class="perf-table-wrap">
+        <table class="perf-table">
+          <thead><tr><th>Hora</th><th>Proveedor</th><th>Modelo</th><th>ms</th><th>tok↓</th><th></th></tr></thead>
+          <tbody id="perfBody"></tbody>
+        </table>
+      </div>
+      <div class="hist-foot">
+        <button class="btn" id="clearFailures">Limpiar historial</button>
+      </div>
+    </div>
+  </aside>
     </footer>
   </main>
 </div>
