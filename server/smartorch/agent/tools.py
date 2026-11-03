@@ -17,6 +17,8 @@ import shutil
 import subprocess
 import sys
 import textwrap
+import time
+from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
@@ -146,7 +148,7 @@ def is_safe_command(command: str) -> bool:
 
 def is_mutating(tool: str) -> bool:
     """Herramientas que modifican archivos o ejecutan codigo: piden aprobacion y no corren en solo lectura."""
-    return tool in ("write_file", "edit_file", "multi_replace", "append_file", "add_to_class", "add_test", "edit_function", "replace_in_files", "apply_patch", "run_command", "run_tests", "process_stop")
+    return tool in ("write_file", "edit_file", "multi_replace", "append_file", "add_to_class", "add_test", "edit_function", "replace_in_files", "apply_patch", "run_command", "run_tests", "process_stop", "security_report")
 
 
 def is_network(tool: str) -> bool:
@@ -1186,6 +1188,22 @@ EXTRA_SPECS = {
     "dep_audit": _spec("dep_audit", "Audita dependencias Python y npm en busca de vulnerabilidades conocidas (CVEs).",
                        {"path": {"type": "string", "description": "directorio del proyecto"}},
                        []),
+    "ioc_extract": _spec("ioc_extract", "Extrae IoCs de un texto o de archivos: IPs, dominios, URLs, emails, hashes, CVEs y técnicas MITRE.",
+                         {"text": {"type": "string"}, "path": {"type": "string"}}, []),
+    "log_triage": _spec("log_triage", "Resume logs: severidades, IPs frecuentes y líneas que casan con un patrón (auth fallida, errores...).",
+                        {"path": {"type": "string"}, "pattern": {"type": "string"}}, ["path"]),
+    "security_report": _spec("security_report",
+                             "Genera un informe de seguridad (Markdown o JSON) con resumen por severidad, evidencia y remediación. Requiere aprobación.",
+                             {"title": {"type": "string"}, "scope": {"type": "string"},
+                              "findings": {"type": "array", "items": {"type": "object", "properties": {
+                                  "title": {"type": "string"}, "severity": {"type": "string"},
+                                  "asset": {"type": "string"}, "evidence": {"type": "string"},
+                                  "impact": {"type": "string"}, "remediation": {"type": "string"},
+                                  "mitre": {"type": "string"}, "cwe": {"type": "string"},
+                                  "cvss": {"type": "string"}}}},
+                              "format": {"type": "string", "enum": ["markdown", "json"]},
+                              "path": {"type": "string"}},
+                             ["title"]),
     "yara_scan": _spec("yara_scan", "Escanea archivos con una regla YARA. Útil para detectar malware, patrones o IOCs.",
                        {"rule": {"type": "string", "description": "texto de la regla YARA completa"},
                         "target": {"type": "string", "description": "archivo o directorio a escanear"}},
@@ -1209,8 +1227,8 @@ EXTRA_SPECS = {
                         ["target"]),
 }
 
-READ_TOOLS = ["list_files", "glob", "read_file", "search_text", "symbol_context", "todo_write", "process_status", "diagnostics", "web_inspect"]
-EDIT_TOOLS = ["write_file", "edit_file", "multi_replace", "edit_function", "append_file", "add_to_class", "add_test", "replace_in_files", "apply_patch", "run_command", "run_tests", "process_stop"]
+READ_TOOLS = ["list_files", "glob", "read_file", "search_text", "symbol_context", "todo_write", "process_status", "diagnostics", "ioc_extract", "log_triage", "web_inspect"]
+EDIT_TOOLS = ["write_file", "edit_file", "multi_replace", "edit_function", "append_file", "add_to_class", "add_test", "replace_in_files", "apply_patch", "security_report", "run_command", "run_tests", "process_stop"]
 
 
 def specs_for(plan: bool = False, explore: bool = False, web: bool = False, edits: bool = True,
@@ -1424,6 +1442,174 @@ def dep_audit(sb: Sandbox, path: str = ".") -> ToolOutcome:
     return ToolOutcome(True, format_findings(py_result, npm_result))
 
 
+_IOC_PATTERNS = [
+    ("URLs", re.compile(r"https?://[^\s<>\"')]+", re.IGNORECASE)),
+    ("Emails", re.compile(r"\b[\w.+-]+@[\w-]+\.[\w.-]+\b")),
+    ("SHA-256", re.compile(r"\b[a-fA-F0-9]{64}\b")),
+    ("SHA-1", re.compile(r"\b[a-fA-F0-9]{40}\b")),
+    ("MD5", re.compile(r"\b[a-fA-F0-9]{32}\b")),
+    ("CVE", re.compile(r"\bCVE-\d{4}-\d{4,7}\b", re.IGNORECASE)),
+    ("MITRE", re.compile(r"\bT\d{4}(?:\.\d{3})?\b")),
+    ("IPv4", re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")),
+    ("Dominios", re.compile(
+        r"\b(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+"
+        r"(?:com|net|org|io|dev|app|info|biz|ru|cn|xyz|top|onion|local|internal)\b",
+        re.IGNORECASE)),
+]
+
+
+def ioc_extract(sb: Sandbox, text: str = "", path: str = "") -> ToolOutcome:
+    """Extrae IoCs (IPs, dominios, URLs, emails, hashes, CVEs, MITRE) de texto o archivos."""
+    chunks = [text or ""]
+    if path:
+        p = sb.resolve(path)
+        sb.check_not_sensitive(p)
+        try:
+            if p.is_file():
+                chunks.append(p.read_text(encoding="utf-8", errors="replace")[:MAX_READ_BYTES])
+            elif p.is_dir():
+                for fp in list(_iter_files(p))[:20]:
+                    try:
+                        chunks.append(fp.read_text(encoding="utf-8", errors="replace")[:20_000])
+                    except OSError:
+                        continue
+        except OSError as e:
+            return ToolOutcome(False, f"no pude leer {path}: {e}")
+    blob = "\n".join(chunks)
+    if not blob.strip():
+        return ToolOutcome(False, "indica text o path")
+    lines: list[str] = []
+    for label, pattern in _IOC_PATTERNS:
+        hits = sorted(set(pattern.findall(blob)))[:40]
+        if hits:
+            lines.append(f"{label} ({len(hits)}):\n  " + "\n  ".join(hits))
+    if not lines:
+        return ToolOutcome(True, "No se encontraron IoCs.")
+    return ToolOutcome(True, "IoCs encontrados:\n\n" + "\n\n".join(lines))
+
+
+def log_triage(sb: Sandbox, path: str, pattern: str = "", limit: int = 20) -> ToolOutcome:
+    """Resume logs: severidades, IPs frecuentes, líneas que casan con `pattern`."""
+    target = sb.resolve(path)
+    files = [target] if target.is_file() else list(_iter_files(target))[:5]
+    if not files:
+        return ToolOutcome(False, f"no hay archivos en {path}")
+    levels = {"CRITICAL": 0, "ERROR": 0, "WARN": 0, "FAILED": 0, "DENIED": 0}
+    ips: Counter = Counter()
+    samples: list[str] = []
+    total = 0
+    matched = 0
+    for fp in files:
+        try:
+            if fp.stat().st_size > MAX_READ_BYTES:
+                continue
+            text = fp.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        for line in text.splitlines()[:20000]:
+            total += 1
+            up = line.upper()
+            for key in levels:
+                if key in up:
+                    levels[key] += 1
+            for ip in re.findall(r"\b(?:\d{1,3}\.){3}\d{1,3}\b", line):
+                ips[ip] += 1
+            if pattern and re.search(pattern, line, re.IGNORECASE):
+                matched += 1
+                if len(samples) < max(1, min(limit, 50)):
+                    samples.append(line.strip()[:300])
+    out = [f"Logs analizados: {len(files)} archivo(s), {total} líneas.",
+           "Severidades: " + ", ".join(f"{k}={v}" for k, v in levels.items())]
+    if ips:
+        out.append("IPs más frecuentes: " + ", ".join(f"{ip} ({n})" for ip, n in ips.most_common(10)))
+    if pattern:
+        out.append(f"Líneas que casan con /{pattern}/: {matched}")
+        if samples:
+            out.append("Muestras:\n" + "\n".join(f"  {s}" for s in samples))
+    return ToolOutcome(True, "\n".join(out))
+
+
+_SEVERITIES = ("critical", "high", "medium", "low", "info")
+
+
+def security_report(sb: Sandbox, title: str, scope: str = "", findings: list = None,
+                    format: str = "markdown", path: str = "") -> ToolOutcome:
+    """Genera un informe de seguridad (Markdown/JSON) con evidencia y remediación."""
+    findings = [f for f in (findings or []) if isinstance(f, dict)][:100]
+    clean: list[dict] = []
+    for f in findings:
+        severity = str(f.get("severity") or "medium").lower()
+        if severity not in _SEVERITIES:
+            severity = "medium"
+        clean.append({
+            "title": str(f.get("title") or "Hallazgo")[:200],
+            "severity": severity,
+            "asset": str(f.get("asset") or scope or "")[:200],
+            "evidence": str(f.get("evidence") or "")[:2000],
+            "impact": str(f.get("impact") or "")[:1000],
+            "remediation": str(f.get("remediation") or "")[:1500],
+            "mitre": str(f.get("mitre") or "")[:80],
+            "cwe": str(f.get("cwe") or "")[:40],
+            "cvss": str(f.get("cvss") or "")[:20],
+        })
+    counts = Counter(f["severity"] for f in clean)
+    fmt = (format or "markdown").lower()
+    fmt = "json" if fmt == "json" else "markdown"
+    slug = re.sub(r"[^a-z0-9]+", "-", (title or "reporte").lower()).strip("-")[:40] or "reporte"
+    ext = "json" if fmt == "json" else "md"
+    if path:
+        try:
+            target = sb.resolve(path)
+        except SandboxError as e:
+            return ToolOutcome(False, str(e))
+    else:
+        target = sb.resolve(f"security-reports/{slug}-{time.strftime('%Y%m%d-%H%M%S')}.{ext}")
+    try:
+        sb.check_not_sensitive(target)
+    except SandboxError as e:
+        return ToolOutcome(False, str(e))
+    generated = time.strftime("%Y-%m-%d %H:%M")
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if fmt == "json":
+            payload = {"title": title, "scope": scope, "generated": generated,
+                       "summary": {k: counts.get(k, 0) for k in _SEVERITIES}, "findings": clean}
+            target.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+        else:
+            md = [f"# {title}", "", f"**Fecha:** {generated}  ", f"**Alcance:** {scope or '(no indicado)'}", "",
+                  "## Resumen ejecutivo", ""]
+            md.append(" | ".join(f"{k}: {counts.get(k, 0)}" for k in _SEVERITIES))
+            md += ["", "## Hallazgos", "", "| # | Severidad | Título | Activo | MITRE |", "|---|---|---|---|---|"]
+            for i, f in enumerate(clean, 1):
+                md.append(f"| {i} | {f['severity']} | {f['title']} | {f['asset']} | {f['mitre']} |")
+            md += ["", "## Detalle", ""]
+            for i, f in enumerate(clean, 1):
+                md += [f"### {i}. [{f['severity'].upper()}] {f['title']}", ""]
+                if f["asset"]:
+                    md.append(f"- **Activo:** {f['asset']}")
+                if f["evidence"]:
+                    md += ["- **Evidencia:**", "```", f["evidence"], "```"]
+                if f["impact"]:
+                    md.append(f"- **Impacto:** {f['impact']}")
+                if f["remediation"]:
+                    md.append(f"- **Remediación:** {f['remediation']}")
+                meta = " ".join(x for x in (f"MITRE {f['mitre']}" if f["mitre"] else "",
+                                            f"CWE {f['cwe']}" if f["cwe"] else "",
+                                            f"CVSS {f['cvss']}" if f["cvss"] else "") if x)
+                if meta:
+                    md.append(f"- **Referencias:** {meta}")
+                md.append("")
+            if not clean:
+                md.append("_Sin hallazgos registrados._")
+            target.write_text("\n".join(md), encoding="utf-8", newline="")
+    except OSError as e:
+        return ToolOutcome(False, f"no pude escribir el reporte: {e}")
+    return ToolOutcome(True, f"Reporte escrito en {sb.rel(target)} "
+                             f"({counts.get('critical', 0)} críticas, {counts.get('high', 0)} altas, "
+                             f"{counts.get('medium', 0)} medias).",
+                       file=sb.rel(target), files=[sb.rel(target)])
+
+
 def yara_scan(sb: Sandbox, rule: str, target: str) -> ToolOutcome:
     """Escanea archivos con una regla YARA."""
     from smartorch.security.yara_runner import scan_with_rule, format_matches
@@ -1502,6 +1688,7 @@ TOOLS = {
     "nmap_scan": nmap_scan, "gobuster_scan": gobuster_scan, "ffuf_scan": ffuf_scan,
     "sqlmap_scan": sqlmap_scan, "nikto_scan": nikto_scan, "nuclei_scan": nuclei_scan,
     "sast_scan": sast_scan, "secret_scan": secret_scan, "dep_audit": dep_audit,
+    "ioc_extract": ioc_extract, "log_triage": log_triage, "security_report": security_report,
     "yara_scan": yara_scan, "binary_info": binary_info, "binary_strings": binary_strings,
     "platform_audit": platform_audit, "trivy_scan": trivy_scan,
 }
@@ -1529,6 +1716,8 @@ def preview(sb: Sandbox, name: str, args: dict) -> str:
         return f"Detener proceso {args.get('id', '')}"
     if name == "apply_patch":
         return preview_apply_patch(sb, str(args.get("patch", "")))
+    if name == "security_report":
+        return f"Informe de seguridad: {args.get('title', '')} -> {args.get('path') or 'security-reports/…'}"
     if name == "run_tests":
         return preview_tests(sb)
     if name == "append_file":

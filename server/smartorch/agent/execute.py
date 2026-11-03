@@ -291,7 +291,7 @@ def _execute(st: RunState, specs: list[dict], name: str, args: dict, tag, depth:
             return {"ok": False, "output": f"Error: {e}"}
 
     blocked = mutating and (st.approval == "readonly" or st.plan)
-    edit_tools = ("write_file", "edit_file", "multi_replace", "edit_function", "append_file", "add_to_class", "add_test", "replace_in_files", "apply_patch")
+    edit_tools = ("write_file", "edit_file", "multi_replace", "edit_function", "append_file", "add_to_class", "add_test", "replace_in_files", "apply_patch", "security_report")
     exec_tools = ("run_command", "run_tests")
     # "auto_edits" auto-aprueba solo ediciones de archivos. "auto" es autopiloto total:
     # ediciones, comandos (run_command/run_tests) y consultas web van sin preguntar;
@@ -387,6 +387,15 @@ def _execute(st: RunState, specs: list[dict], name: str, args: dict, tag, depth:
                 output += ("\n⚠ Errores de sintaxis tras el patch:\n" + "\n".join(problems) + "\nCorrígelos."
                            if problems else "\n✔ Sintaxis válida.")
                 outcome = T.ToolOutcome(True, output, file=outcome.file, files=outcome.files)
+        elif name == "security_report" and outcome.ok:
+            for rel in outcome.files:
+                st.edited.add(_norm(rel))
+            if not args.get("path"):
+                for rel in outcome.files:
+                    try:
+                        st.created.add(st.sandbox.resolve(rel))
+                    except T.SandboxError:
+                        continue
         elif name == "run_tests":
             st.tests_fresh = True
             st.last_tests_ok = outcome.ok

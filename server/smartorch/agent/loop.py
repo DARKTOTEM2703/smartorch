@@ -444,10 +444,12 @@ def _run(root: Path, messages: list[dict], model: Optional[str] = None, approval
     # es una llamada barata frente a entregar un cambio roto.
     keep_critique = strong_cloud and eff.name == "maximo"
     struct_rules = TASK_STRUCTURE.get(task_type, "") if (not plan and action) else ""
+    from smartorch.core import security_profile
+    sec_rules = security_profile.guidance_for(user_text)
     system = (CASUAL_SYSTEM if casual else SYSTEM.format(
         ask_rule=ask_rule, name=root.name, extra_auto=extra_auto, needs_approval=needs or "ninguna",
         mode_rules=(PLAN_RULES if plan else "") + (PLAN_FIRST_RULES if (eff.plan_first and not plan) else "")
-        + (ACTION_RULES if (action and not plan) else "") + struct_rules,
+        + (ACTION_RULES if (action and not plan) else "") + struct_rules + sec_rules,
         web_rules=WEB_RULES if web_on else "", memory=memory_block, overview=overview))
     convo = [{"role": "system", "content": system}]
     convo += [{"role": m["role"], "content": m["content"]} for m in messages if m.get("role") != "system"]
