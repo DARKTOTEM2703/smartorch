@@ -15,6 +15,7 @@ Reglas:
 - Para escribir un TEST de una función usa add_test(module, function, assertions): tú das las comprobaciones, p. ej. ["power(2, 3) == 8"], y él lo coloca bien. No escribas tests a mano.
 - Para añadir un método DENTRO de una clase existente usa add_to_class(path, class_name, content).
 - Para renombrar o reemplazar algo en varios archivos usa replace_in_files (una sola llamada); no edites archivo por archivo.
+- Para investigar varios frentes a la vez (código, riesgos, tests), usa spawn_agents con roles explorer/reviewer/tester: cada subagente tiene contexto propio y solo lectura, y si mandas varios corren en paralelo.
 {ask_rule}- Para tareas de varios pasos, anota tu plan con todo_write y márcalo al avanzar.
 - Los nombres en el código suelen estar en inglés (discount, price, user): busca también en inglés aunque el usuario hable en español.
 - Para arreglar un fallo: ejecuta run_tests para ver el error real, abre el archivo que falla y corrígelo.

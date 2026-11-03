@@ -43,6 +43,8 @@ from smartorch.agent.agent_context import (
 )
 from smartorch.agent.execute import _execute, _act_nudge, _preflight_symbol
 from smartorch.agent.snapshot import _take_snapshot, _rollback, _wants_retry, _retry_hint
+from smartorch.core import providers
+from smartorch.config import AGENT_MAX_STEPS
 from smartorch.agent.quality import _auto_verify, _learn
 from smartorch.config import MODELS
 from smartorch.core import analysis, datadir, effort as effort_mod, experience, gating, projectmap
@@ -173,7 +175,7 @@ def _loop(convo: list[dict], st: RunState, specs: list[dict], user_text: str, li
     step = 0
     nudges = {"act": 0, "repair": 0, "empty": 0, "force": 0, "more": 0}
     seen: dict[str, int] = {}
-    budget = int(st.eff.num_ctx * 3.2 * 0.7)
+    budget = int((providers.active_context_window() or st.eff.num_ctx) * 3.2 * 0.7)
     action = wants_edits(user_text)
 
     for step in range(1, limit + 1):
@@ -288,6 +290,19 @@ def _loop(convo: list[dict], st: RunState, specs: list[dict], user_text: str, li
     return final, step
 
 
+def _strong_cloud() -> bool:
+    """True si el usuario forzó un proveedor cloud concreto (cloud_mode = <id>, no 'auto'/'ollama').
+
+    Con un modelo fuerte (DeepSeek, OpenAI…) las pasadas de compensación —TDD automático,
+    scratchpad, ensemble voting, borrador especulativo, self-critique y PRM— están pensadas
+    para exprimir modelos locales chicos y solo gastan tokens. Aquí se saltan."""
+    try:
+        from smartorch.core import cloud_settings
+        return cloud_settings.load().get("cloud_mode", "auto") not in ("auto", "ollama")
+    except Exception:
+        return False
+
+
 def _provider_notice(st, message: dict, tag) -> Optional[dict]:
     """Evento `provider` cuando la respuesta viene de otro sitio que la anterior (p. ej. de local a una API remota)."""
     prov = message.get("_provider", "ollama")
@@ -359,6 +374,7 @@ def _run(root: Path, messages: list[dict], model: Optional[str] = None, approval
                 "- Si te falta información crítica, termina tu respuesta preguntándola; en lo demás, decide tú y actúa.\n")
     task_type = LN._task_type(user_text) if not casual else "general"
     st.task_type = task_type
+    strong_cloud = _strong_cloud()
     struct_rules = TASK_STRUCTURE.get(task_type, "") if (not plan and action) else ""
     system = (CASUAL_SYSTEM if casual else SYSTEM.format(
         ask_rule=ask_rule, name=root.name, extra_auto=extra_auto, needs_approval=needs or "ninguna",
@@ -389,15 +405,16 @@ def _run(root: Path, messages: list[dict], model: Optional[str] = None, approval
            "effort": eff.name, "plan": plan, "web": web_on}
 
     big = len(_project_files_cached(st)) >= EXPLORE_MIN_FILES
-    specs = T.specs_for(plan=plan, explore=eff.explore and big and not casual, web=web_on, pentest=pentest, edits=action)
-    limit = max_steps or eff.max_steps
+    specs = T.specs_for(plan=plan, explore=eff.explore and big and not casual, web=web_on, pentest=pentest, edits=action,
+                        agents=(not casual and eff.name != "rapido"))
+    limit = max_steps or (AGENT_MAX_STEPS or eff.max_steps)
     focus = yield from _failure_context(st, specs)
     if focus and convo[-1]["role"] == "user":
         convo[-1] = {**convo[-1], "content": convo[-1]["content"] + "\n\n" + focus}
 
     # ── TDD automático ──────────────────────────────────────────────────────────
     tdd_test_written = False
-    if (not plan and not casual and task_type == "bugfix"
+    if (not plan and not casual and task_type == "bugfix" and not strong_cloud
             and eff.name in ("normal", "maximo") and action
             and T.detect_test_command(st.root) is not None):
         tdd_specs = [s for s in specs if s["function"]["name"] in
@@ -424,7 +441,7 @@ def _run(root: Path, messages: list[dict], model: Optional[str] = None, approval
                 yield {"type": "text", "content": "⚠ No se pudo escribir el test TDD, continuando sin él."}
 
     # ── Scratchpad pass ─────────────────────────────────────────────────────────
-    if (not plan and not casual and action
+    if (not plan and not casual and action and not strong_cloud
             and eff.name in ("normal", "maximo") and task_type in ("bugfix", "feature", "refactor")):
         scratch_system = (
             "Eres un ingeniero de software experto. Antes de tocar cualquier archivo, "
@@ -452,7 +469,7 @@ def _run(root: Path, messages: list[dict], model: Optional[str] = None, approval
             pass
 
     # ── Ensemble voting ─────────────────────────────────────────────────────────
-    if (not plan and not casual and eff.name == "maximo"
+    if (not plan and not casual and eff.name == "maximo" and not strong_cloud
             and task_type == "bugfix" and action):
         ensemble_ctx = _safe(CR.ensemble_vote, user_text, st.first_failure or "", 3)
         if ensemble_ctx:
@@ -462,7 +479,7 @@ def _run(root: Path, messages: list[dict], model: Optional[str] = None, approval
                              "content": convo[-1]["content"] + f"\n\n{ensemble_ctx}"}
 
     # ── Borrador especulativo ───────────────────────────────────────────────────
-    if (not plan and not casual and eff.name == "maximo"
+    if (not plan and not casual and eff.name == "maximo" and not strong_cloud
             and task_type in ("bugfix", "feature") and action):
         try:
             draft_prompt = (
@@ -492,7 +509,7 @@ def _run(root: Path, messages: list[dict], model: Optional[str] = None, approval
             convo.append({"role": "user", "content": f"Ya está lo anterior. Ahora haz esto, con herramientas: {part}"})
             final, more = yield from _loop(convo, st, specs, part, limit, tag=None, depth=0)
             steps += more
-        use_prm = (eff.name == "maximo" and task_type == "bugfix" and bool(st.first_failure))
+        use_prm = (not strong_cloud and eff.name == "maximo" and task_type == "bugfix" and bool(st.first_failure))
         candidates: list[tuple[str, str]] = [(final, "")]
         tried_files: list[str] = []
         attempt = 1
@@ -526,11 +543,11 @@ def _run(root: Path, messages: list[dict], model: Optional[str] = None, approval
     # ── Self-critique ───────────────────────────────────────────────────────────
     critique_result = None
     conf_score, conf_reason = 10, ""
-    if not plan and not casual and not st.errored and st.edited and final and task_type in ("bugfix", "feature", "test"):
+    if not plan and not casual and not st.errored and st.edited and final and not strong_cloud and task_type in ("bugfix", "feature", "test"):
         conf_score, conf_reason = _safe(CR.confidence_score, user_text, final) or (7, "")
         if conf_score < 6:
             yield {"type": "text", "content": f"⚠ Confianza baja ({conf_score}/10): {conf_reason} — activando revisión..."}
-    if (not plan and not casual and not st.errored and st.edited
+    if (not plan and not casual and not st.errored and st.edited and not strong_cloud
             and (eff.name in ("normal", "maximo") or conf_score < 6)
             and task_type in ("bugfix", "feature", "test")):
         issues = _safe(CR.critique, user_text, final or "", task_type)
@@ -553,9 +570,9 @@ def _run(root: Path, messages: list[dict], model: Optional[str] = None, approval
         st.eff = eff_max
         st.repairs = 0
         specs_max = T.specs_for(plan=False, explore=eff_max.explore and big and not casual,
-                                web=web_on, pentest=pentest, edits=True)
+                                web=web_on, pentest=pentest, edits=True, agents=not casual)
         limit_max = eff_max.max_steps
-        ens_ctx = _safe(CR.ensemble_vote, user_text, st.last_failure or "", 3)
+        ens_ctx = "" if strong_cloud else _safe(CR.ensemble_vote, user_text, st.last_failure or "", 3)
         escalate_convo = list(base_convo)
         escalate_hint = (
             f"[ESCALADO A MAXIMO] Los intentos anteriores fallaron. "

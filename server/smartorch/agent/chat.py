@@ -17,10 +17,11 @@ logger = logging.getLogger(__name__)
 def _chat(model: str, messages: list[dict], specs: list[dict], eff: "effort_mod.Effort",
           session_id: Optional[str] = None) -> dict:
     """Un turno del modelo. El mensaje trae `_provider`/`_model` para que el bucle avise si salio de la maquina."""
-    target = providers.cloud_target()
+    target = providers.cloud_target(effort=eff.name)
     if target:
         try:
-            return providers.cloud_agent_chat(target, messages, specs, eff.num_predict, session_id=session_id)
+            return providers.cloud_agent_chat(target, messages, specs, eff.num_predict, session_id=session_id,
+                                              effort=eff.name)
         except ConnectionError as e:
             logger.warning(f"[AGENT] {target[0]} fallo ({e}); sigo en local")
     t0 = time.time()
@@ -44,10 +45,11 @@ def _chat(model: str, messages: list[dict], specs: list[dict], eff: "effort_mod.
 def _chat_json(model: str, messages: list[dict], schema: dict, eff: "effort_mod.Effort",
                session_id: Optional[str] = None) -> str:
     """Respuesta restringida por un esquema JSON (Ollama la fuerza al decodificar; la nube solo garantiza JSON valido)."""
-    target = providers.cloud_target()
+    target = providers.cloud_target(effort=eff.name)
     if target:
         try:
-            return providers.cloud_agent_json(target, messages, eff.num_predict, session_id=session_id)
+            return providers.cloud_agent_json(target, messages, eff.num_predict, session_id=session_id,
+                                              effort=eff.name)
         except ConnectionError as e:
             logger.warning(f"[AGENT] {target[0]} fallo ({e}); sigo en local")
     payload = json.dumps({

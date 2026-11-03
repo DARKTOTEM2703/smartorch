@@ -81,12 +81,13 @@ def _summarize(turns_to_compress: list[dict], model: str) -> str:
         return " | ".join(l[:120] for l in lines[:6])
 
 
-def compress_history(messages: list[dict], model: str | None = None) -> list[dict]:
+def compress_history(messages: list[dict], model: str | None = None, threshold: int | None = None) -> list[dict]:
     """
-    Compacta el historial si supera COMPRESS_THRESHOLD.
+    Compacta el historial si supera el umbral (COMPRESS_THRESHOLD por defecto).
     Equivalente a lo que Claude Code llama 'context compaction'.
     """
-    if total_chars(messages) <= COMPRESS_THRESHOLD:
+    limit = threshold if threshold is not None else COMPRESS_THRESHOLD
+    if total_chars(messages) <= limit:
         return messages
 
     compress_model = model or MODELS.get("compress", MODELS.get("chat", "hermes3:8b"))
@@ -102,7 +103,7 @@ def compress_history(messages: list[dict], model: str | None = None) -> list[dic
 
     if not to_compress:
         # Nada que comprimir — truncar el más largo como último recurso
-        return _hard_truncate(messages)
+        return _hard_truncate(messages, limit)
 
     summary_text = _summarize(to_compress, compress_model)
 
@@ -131,8 +132,14 @@ def fit_context(messages: list[dict], max_chars: int | None = None, model: str |
     Si no se pasa max_chars, usa el límite del modelo específico
     (qwen2.5-coder:7b tiene 32k → 20k chars; hermes3:8b → 6k chars).
     """
+    cloud_tokens = 0
     if max_chars is None:
-        if model:
+        # Cloud: presupuesto del proveedor activo (64k–128k tokens), no el num_ctx local.
+        from smartorch.core import providers
+        cloud_tokens = providers.active_context_window() or 0
+        if cloud_tokens:
+            max_chars = int(cloud_tokens * 3.2 * 0.7)
+        elif model:
             # Buscar por prefijo del modelo
             base = model.split(":")[0] + ":" + model.split(":")[1] if ":" in model else model
             max_chars = MODEL_CONTEXT_CHARS.get(base, MAX_CONTEXT_CHARS)
@@ -140,7 +147,7 @@ def fit_context(messages: list[dict], max_chars: int | None = None, model: str |
             max_chars = MAX_CONTEXT_CHARS
 
     # Paso 1: compresión por resumen LLM si supera el umbral
-    messages = compress_history(messages)
+    messages = compress_history(messages, threshold=max_chars if cloud_tokens else None)
 
     # Paso 2: si sigue siendo largo, truncar contenido de mensajes viejos
     if total_chars(messages) > max_chars:

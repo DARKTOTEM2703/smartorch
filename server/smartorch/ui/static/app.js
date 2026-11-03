@@ -1163,6 +1163,7 @@ async function init() {
           updateModeHint();
         }
         setStatus("✔ activo", true);
+        refreshModelPicker();
         refreshMonitor(false);
       } catch (e) { setStatus(fail(e), false); }
     });
@@ -1245,6 +1246,7 @@ async function init() {
         }
       }
       cfgStatus("", true);
+      refreshModelPicker();
     } catch (e) {
       cfgStatus(fail(e), false);
     }
@@ -1259,7 +1261,73 @@ async function init() {
       && cfg.providers && cfg.providers[cfg.cloud_mode];
     $("cfgMode").value = cfg.cloud_mode === "ollama" ? "ollama" : (forcedValid ? "cloud" : "auto");
     updateModeHint();
+    refreshModelPicker();
   }
+
+  /* ── Selector rápido de modelo (DeepSeek V4 Pro ↔ V4 Flash) ───────────────
+     "Auto" deja que el esfuerzo decida (Flash en rápido/normal, Pro en máximo).
+     Elegir un modelo concreto lo fija para todo (model_roles fast=deep). */
+  const AUTO_LABEL = "Auto · Flash normal / Pro máximo";
+
+  function pinnedModel(prov) {
+    const roles = prov && prov.model_roles;
+    if (!roles || !roles.fast || !roles.deep) return "";
+    return roles.fast === roles.deep ? roles.fast : "";
+  }
+
+  async function refreshModelPicker() {
+    const sel = $("modelPicker");
+    if (!sel) return;
+    try {
+      const cfg = lastCfg || await transport.request("/smartorch/cloud-config");
+      lastCfg = cfg;
+      const forced = cfg.cloud_mode && cfg.cloud_mode !== "auto" && cfg.cloud_mode !== "ollama";
+      const pid = forced ? cfg.cloud_mode : "";
+      const prov = pid && cfg.providers ? cfg.providers[pid] : null;
+      if (!forced || !prov) { sel.hidden = true; return; }
+      sel.hidden = false;
+      sel.dataset.pid = pid;
+      const pinned = pinnedModel(prov);
+      const current = pinned || prov.model || "";
+      if (sel.dataset.pid === pid && sel.dataset.built === pid) {
+        sel.value = pinned || "";
+        return;
+      }
+      let models = [];
+      try {
+        const r = await transport.request(`/smartorch/providers/models?provider_id=${encodeURIComponent(pid)}`);
+        models = (r.models || []).map((m) => m.id || m).filter(Boolean);
+      } catch { /* sin lista en vivo */ }
+      if (current && !models.includes(current)) models.unshift(current);
+      sel.innerHTML = `<option value="">${AUTO_LABEL}</option>` +
+        models.map((m) => `<option value="${m}">${m}</option>`).join("");
+      sel.value = pinned || "";
+      sel.dataset.built = pid;
+      sel.title = pinned ? `Modelo fijo: ${pinned}` : AUTO_LABEL;
+    } catch { sel.hidden = true; }
+  }
+
+  $("modelPicker").addEventListener("change", async () => {
+    const sel = $("modelPicker");
+    const pid = sel.dataset.pid, model = sel.value;
+    if (!pid) return;
+    try {
+      if (!model) {
+        // Auto: quita el pin (model) y el override de roles → vuelve a Flash (normal) / Pro (máximo)
+        const fast = lastCfg?.model_roles_default?.[pid]?.fast || "";
+        await patchCloudConfig({ providers: { [pid]: fast ? { model: fast, model_roles: {} } : { model_roles: {} } } });
+        if (lastCfg?.providers?.[pid]) {
+          lastCfg.providers[pid] = { ...lastCfg.providers[pid], ...(fast ? { model: fast } : {}), model_roles: {} };
+        }
+        toast("Modelo: Auto (Flash normal · Pro máximo)");
+      } else {
+        await patchCloudConfig({ providers: { [pid]: { model, model_roles: { fast: model, deep: model } } } });
+        if (lastCfg?.providers?.[pid]) lastCfg.providers[pid] = { ...lastCfg.providers[pid], model, model_roles: { fast: model, deep: model } };
+        toast(`Modelo fijo: ${model}`);
+      }
+      sel.title = model ? `Modelo fijo: ${model}` : AUTO_LABEL;
+    } catch (e) { toast(fail(e)); }
+  });
 
   $("cfgMode").addEventListener("change", async () => {
     updateModeHint();
@@ -1283,6 +1351,7 @@ async function init() {
         if (lastCfg) lastCfg = { ...lastCfg, cloud_mode: mode };
       }
       cfgStatus("✔ modo guardado", true);
+      refreshModelPicker();
       refreshMonitor(false);
     } catch (e) { cfgStatus(fail(e), false); }
   });
@@ -1323,6 +1392,7 @@ async function init() {
   cloudModal.addEventListener("click", (e) => { if (e.target === cloudModal) { cloudModal.hidden = true; refreshMonitor(false); } });
 
   await checkHealth();
+  refreshModelPicker();
   await loadConversations();
   const want = new URLSearchParams(location.search).get("c");
   const restore = want || savedConv();

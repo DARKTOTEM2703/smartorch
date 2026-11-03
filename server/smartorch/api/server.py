@@ -230,6 +230,8 @@ async def cache_clear():
 async def usage():
     """Consumo de tokens de esta sesión — como OpenAI/Anthropic usage endpoint."""
     from smartorch.core import cache as resp_cache
+    from smartorch.core import failures as failure_log
+    fstats = failure_log.get_stats()
     uptime_s  = int(time.time() - _usage["session_start"])
     total_tok = _usage["total_prompt_tokens"] + _usage["total_completion_tokens"]
     reqs      = max(_usage["total_requests"], 1)
@@ -246,13 +248,21 @@ async def usage():
             "prompt_tokens_per_req":     round(_usage["total_prompt_tokens"] / reqs),
             "completion_tokens_per_req": round(_usage["total_completion_tokens"] / reqs),
         },
+        "providers": {
+            "calls":          fstats["total"],
+            "errors":         fstats["errors"],
+            "prompt_tokens":  fstats["prompt_tokens"],
+            "cached_tokens":  fstats["cached_tokens"],
+            "cache_hit_pct":  round(fstats["cached_tokens"] / fstats["prompt_tokens"] * 100, 1) if fstats["prompt_tokens"] else 0.0,
+            "by_provider":    fstats["by_provider"],
+        },
         "cache": {
             "entries":       cs["entries"],
             "max":           cs["max"],
             "total_hits":    cs["total_hits"],
             "hit_rate_pct":  round(cs["total_hits"] / reqs * 100, 1),
         },
-        "note": "Tokens reales de Ollama (prompt_eval_count / eval_count). Sin costo - modelos locales.",
+        "note": "Tokens de sesión (Ollama + cloud). providers.cache_hit_pct mide el prompt caching de DeepSeek/OpenAI.",
     }
 
 
@@ -339,7 +349,7 @@ async def chat(req: ChatRequest, x_smartorch_source: Optional[str] = Header(None
     prompt_tokens = result.get("prompt_tokens") or result.get("context_chars", 0) // 4
     compl_tokens  = result.get("completion_tokens") or len(result["content"]) // 4
     tok_per_sec   = result.get("tokens_per_sec", 0.0)
-    ctx_window    = model_context_window(result["model"])
+    ctx_window    = providers.active_context_window() or model_context_window(result["model"])
     ctx_used_pct  = round(prompt_tokens / ctx_window * 100, 1) if prompt_tokens > 0 else 0.0
     _record_usage(prompt_tokens, compl_tokens)
 
@@ -453,7 +463,7 @@ async def _stream_chat(msgs, max_tokens, temperature, req: Optional["ChatRequest
         _record_usage(stream_prompt_tokens, stream_compl_tokens)
 
         # context window usage
-        ctx_window  = model_context_window(model)
+        ctx_window  = providers.active_context_window() or model_context_window(model)
         ctx_used_pct = round(stream_prompt_tokens / ctx_window * 100, 1) if stream_prompt_tokens > 0 else 0.0
 
         # Step 5: done con stats completas
@@ -593,9 +603,13 @@ async def providers_catalog():
 async def get_cloud_config():
     """Config de proveedores cloud guardados (las keys se enmascaran, nunca se devuelven enteras)."""
     from smartorch.core import cloud_settings
+    from smartorch.core.model_roles import DEFAULT_MODEL_ROLES
     cfg = await asyncio.to_thread(cloud_settings.load)
     cfg["providers"] = {pid: {**p, "api_key": _mask_key(p.get("api_key", ""))}
                        for pid, p in cfg.get("providers", {}).items()}
+    # roles por defecto (fast/deep) para que la UI pueda ofrecer "Auto" por proveedor
+    cfg["model_roles_default"] = {pid: dict(DEFAULT_MODEL_ROLES.get(pid, {}))
+                                  for pid in cfg.get("providers", {})}
     return cfg
 
 
@@ -605,6 +619,7 @@ class ProviderPatch(BaseModel):
     api_key:  Optional[str] = None
     model:    Optional[str] = None
     free:     Optional[bool] = None
+    model_roles: Optional[dict[str, str]] = None   # {fast, deep}: Flash para normal, Pro para máximo
 
 
 class CloudConfigUpdate(BaseModel):
@@ -677,6 +692,7 @@ class AgentRequest(BaseModel):
     mode: Optional[str] = "agent"            # agent | plan  (compat: ask/auto_edits/readonly = permisos)
     approval: Optional[str] = None           # ask | auto_edits | readonly
     effort: Optional[str] = "normal"         # rapido | normal | maximo
+    max_steps: Optional[int] = None          # override del tope de pasos (None = esfuerzo)
     web: Optional[bool] = False              # busqueda web (cada consulta se aprueba)
     pentest: Optional[bool] = False          # herramientas de pentesting (nmap, gobuster, sqlmap, ffuf, nikto)
     conversation_id: Optional[str] = None
@@ -720,7 +736,7 @@ async def agent_run(req: AgentRequest):
         try:
             for ev in agent_loop.run(msgs, workspace or "", req.model, approval or "ask",
                                      req.effort or "normal", plan, bool(req.web), bool(req.pentest),
-                                     session_id=req.conversation_id):
+                                     session_id=req.conversation_id, max_steps=req.max_steps):
                 if ev["type"] == "final" and "agent" not in ev:
                     final = ev["content"]
                 elif ev["type"] == "done":

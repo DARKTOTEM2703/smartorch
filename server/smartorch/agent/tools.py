@@ -826,6 +826,14 @@ EXTRA_SPECS = {
                       {"question": {"type": "string"}, "options": {"type": "array", "items": {"type": "string"}}}, ["question"]),
     "explore": _spec("explore", "Delega una pregunta de investigacion a un explorador con contexto propio; devuelve un resumen con rutas y lineas. Util para no llenar tu contexto.",
                      {"question": {"type": "string"}}, ["question"]),
+    "spawn_agents": _spec("spawn_agents",
+                          "Lanza subagentes de SOLO LECTURA, cada uno con su propio contexto; si mandas varios, corren en paralelo. Ideal para investigar varios frentes a la vez (codigo, riesgos, tests) sin llenar tu contexto. Roles: explorer, reviewer, tester o los definidos en .smartorch/agents/*.md.",
+                          {"agents": {"type": "array", "maxItems": 4, "items": {"type": "object",
+                              "properties": {
+                                  "role": {"type": "string", "description": "explorer | reviewer | tester | rol de .smartorch/agents"},
+                                  "task": {"type": "string", "description": "que debe investigar y que debe devolver"}},
+                              "required": ["role", "task"]}}},
+                          ["agents"]),
     "web_search": _spec("web_search", "Busca en internet (documentacion, versiones, errores). El usuario ve y aprueba la consulta. No incluyas codigo ni rutas privadas.",
                         {"query": {"type": "string"}}, ["query"]),
     "web_fetch": _spec("web_fetch", "Lee el texto de una pagina publica. El usuario aprueba la URL.",
@@ -884,7 +892,7 @@ EDIT_TOOLS = ["write_file", "edit_file", "multi_replace", "edit_function", "appe
 
 
 def specs_for(plan: bool = False, explore: bool = False, web: bool = False, edits: bool = True,
-              pentest: bool = False, root: str = "") -> list[dict]:
+              pentest: bool = False, root: str = "", agents: bool = False) -> list[dict]:
     """Herramientas ofrecidas al modelo segun el modo (plan = solo investigar), esfuerzo, si hay web y MCPs."""
     by_name = {s["function"]["name"]: s for s in TOOL_SPECS}
     by_name.update(EXTRA_SPECS)
@@ -892,6 +900,8 @@ def specs_for(plan: bool = False, explore: bool = False, web: bool = False, edit
     names = list(READ_TOOLS) + (["ask_user"] if plan else (EDIT_TOOLS if edits else []))
     if explore:
         names.append("explore")
+    if agents:
+        names.append("spawn_agents")
     if web:
         names += ["web_search", "web_fetch"]
     if pentest:

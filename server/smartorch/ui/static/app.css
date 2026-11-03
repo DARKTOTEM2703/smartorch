@@ -77,6 +77,8 @@ button{cursor:pointer}
 .top-title{flex:1;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:14px;color:var(--dim)}
 .top-actions{display:flex;gap:6px;align-items:center}
 .chip{font-size:11px;letter-spacing:.04em;color:var(--dim);border:1px solid var(--border);border-radius:99px;padding:2px 10px}
+.model-picker{max-width:180px;min-width:96px;font-size:11px;color:var(--dim);background:var(--panel2);border:1px solid var(--border);border-radius:99px;padding:3px 9px;text-overflow:ellipsis;cursor:pointer}
+.model-picker:hover,.model-picker:focus{color:var(--text);border-color:var(--accent-border);outline:none}
 .pipeline{display:flex;gap:8px;padding:7px 20px;border-bottom:1px solid var(--border2);font-size:11px;color:var(--mut)}
 .pipeline span{padding:1px 10px;border-radius:99px;border:1px solid var(--border2)}
 .pipeline span.on{color:var(--accent);border-color:var(--accent-border);background:var(--accent-soft)}

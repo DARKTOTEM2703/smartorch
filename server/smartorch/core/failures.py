@@ -27,6 +27,7 @@ def record(
     duration_ms: int = 0,
     prompt_tokens: int = 0,
     completion_tokens: int = 0,
+    cached_tokens: int = 0,
     error: str | None = None,
 ):
     entry = {
@@ -36,6 +37,7 @@ def record(
         "duration_ms":       int(duration_ms),
         "prompt_tokens":     int(prompt_tokens),
         "completion_tokens": int(completion_tokens),
+        "cached_tokens":     int(cached_tokens),
         "error":             error,
         "ok":                error is None,
     }
@@ -81,21 +83,27 @@ def get_stats() -> dict:
             by_provider[p] = {
                 "total": 0, "errors": 0,
                 "total_ms": 0, "tokens_out": 0,
+                "tokens_in": 0, "cached_tokens": 0,
             }
         s = by_provider[p]
         s["total"]     += 1
         s["errors"]    += 0 if e.get("ok") else 1
         s["total_ms"]  += e.get("duration_ms", 0)
         s["tokens_out"] += e.get("completion_tokens", 0)
+        s["tokens_in"] += e.get("prompt_tokens", 0)
+        s["cached_tokens"] += e.get("cached_tokens", 0)
 
     for s in by_provider.values():
         ok = s["total"] - s["errors"]
         s["success_rate"] = round(ok / s["total"] * 100, 1) if s["total"] else 0.0
         s["avg_ms"]       = round(s["total_ms"] / s["total"]) if s["total"] else 0
+        s["cache_hit_pct"] = round(s["cached_tokens"] / s["tokens_in"] * 100, 1) if s["tokens_in"] else 0.0
 
     return {
         "total":       len(entries),
         "errors":      sum(1 for e in entries if not e.get("ok")),
+        "cached_tokens": sum(e.get("cached_tokens", 0) for e in entries),
+        "prompt_tokens": sum(e.get("prompt_tokens", 0) for e in entries),
         "by_provider": by_provider,
     }
 

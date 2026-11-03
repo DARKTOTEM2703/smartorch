@@ -189,6 +189,19 @@ def _execute(st: RunState, specs: list[dict], name: str, args: dict, tag, depth:
         yield result(isinstance(answer, str) and bool(answer.strip()), text)
         return {"ok": True, "output": text}
 
+    if name == "spawn_agents":
+        if depth > 0:
+            msg = "Un subagente no puede lanzar otros subagentes."
+            yield result(False, msg)
+            return {"ok": False, "output": msg}
+        jobs = args.get("agents") or []
+        roles = ", ".join(str(j.get("role", "explorer")) for j in jobs if isinstance(j, dict)) or "explorer"
+        yield call_event(mutating=False, needs_approval=False, preview=f"Subagentes: {roles}")
+        from smartorch.agent.subagents import run_agents  # lazy: evita import circular
+        summary = yield from run_agents(st, jobs, depth)
+        yield result(True, summary)
+        return {"ok": True, "output": summary}
+
     if name == "explore":
         question = str(args.get("question", "")).strip()
         if depth > 0 or not question:

@@ -45,6 +45,11 @@ INDEX_FILE = os.path.join(DATA_DIR, "index.json")
 CHROMA_DIR = os.path.join(DATA_DIR, "rag")
 
 
+def get_data_dir() -> str:
+    """Carpeta de datos actual. Se lee el módulo en cada llamada (los tests la sustituyen)."""
+    return DATA_DIR
+
+
 def migrate_legacy() -> list[str]:
     """Mueve los datos que antes vivian junto al codigo a la carpeta de datos."""
     moved: list[str] = []

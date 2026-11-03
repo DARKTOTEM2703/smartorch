@@ -7,11 +7,23 @@ encima del timeout de los tests del agente — hasta operaciones normales.
 
 Este fixture intercepta tempfile.mkdtemp durante cada test y borra lo creado
 al terminar, sin tocar ningun test individual.
+
+Además, la suite usa un SMARTORCH_DATA_DIR temporal: sin esto, los tests
+escriben llamadas falsas en ~/.smartorch/failures.jsonl y contaminan la
+telemetría real de uso/coste.
 """
+import os
 import shutil
 import tempfile
 
 import pytest
+
+_TEST_DATA_DIR = tempfile.mkdtemp(prefix="smartorch-test-data-")
+os.environ["SMARTORCH_DATA_DIR"] = _TEST_DATA_DIR
+
+
+def pytest_sessionfinish(session, exitstatus):
+    shutil.rmtree(_TEST_DATA_DIR, ignore_errors=True)
 
 
 @pytest.fixture(autouse=True)

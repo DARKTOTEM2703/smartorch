@@ -7,6 +7,7 @@ te muestra antes el diff, el comando o la consulta y espera tu respuesta.
     smartorch agent "arregla el bug de divide"
     smartorch agent --plan "migrar a async"        # investiga y propone un plan, sin tocar nada
     smartorch agent --effort maximo "agrega tests"
+    smartorch agent --max-steps 30 "refactoriza el módulo"
     smartorch agent --web "actualiza a la última versión de X"
 """
 import json
@@ -67,7 +68,8 @@ def _print_preview(name: str, preview: str) -> None:
 
 def run_agent(task: str, *, plan: bool = False, effort: str = "normal", approval: str = "ask",
               web: bool = False, pentest: bool = False,
-              workspace: str | None = None, messages: list[dict] | None = None) -> dict:
+              workspace: str | None = None, messages: list[dict] | None = None,
+              max_steps: int | None = None) -> dict:
     """Corre una tarea y devuelve {"final": str, "plan": bool}."""
     workspace = os.path.abspath(workspace or os.getcwd())
     body = {
@@ -75,6 +77,8 @@ def run_agent(task: str, *, plan: bool = False, effort: str = "normal", approval
         "workspace": workspace, "mode": "plan" if plan else "agent", "approval": approval,
         "effort": effort, "web": web, "pentest": pentest, "source": "cli", "title": task[:60],
     }
+    if max_steps:
+        body["max_steps"] = max_steps
     if cli._conv_id:
         body["conversation_id"] = cli._conv_id
 
@@ -162,17 +166,19 @@ def run_agent(task: str, *, plan: bool = False, effort: str = "normal", approval
 
 
 def agent_command(task: str, *, plan: bool, effort: str, approval: str, web: bool, pentest: bool = False,
-                  workspace: str | None, yes: bool = False) -> None:
+                  workspace: str | None, yes: bool = False, max_steps: int | None = None) -> None:
     """Punto de entrada: `smartorch agent ...`. Con --plan ofrece ejecutar el plan al terminar."""
     effort = effort if effort in EFFORTS else "normal"
     approval = "auto_edits" if yes and approval == "ask" else (approval if approval in APPROVALS else "ask")
     print()
-    result = run_agent(task, plan=plan, effort=effort, approval=approval, web=web, pentest=pentest, workspace=workspace)
+    result = run_agent(task, plan=plan, effort=effort, approval=approval, web=web, pentest=pentest,
+                       workspace=workspace, max_steps=max_steps)
     if plan and result["final"] and result["plan"]:
         print()
         answer = _ask_line(_c(C.YELLOW + C.BOLD, "  ¿Ejecutar este plan? [s/N] ")).lower()
         if answer in ("s", "si", "sí", "y", "yes"):
             print()
             run_agent("Ejecuta el siguiente plan aprobado, paso a paso, y verifica al terminar:\n\n" + result["final"],
-                      plan=False, effort=effort, approval=approval, web=web, pentest=pentest, workspace=workspace)
+                      plan=False, effort=effort, approval=approval, web=web, pentest=pentest,
+                      workspace=workspace, max_steps=max_steps)
     print()

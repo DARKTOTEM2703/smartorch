@@ -23,9 +23,12 @@ Uso:
   smartorch modo local               # Solo Ollama — nada sale de tu máquina
   smartorch modo hibrido             # Local; cloud solo si la máquina se satura
   smartorch modo proveedor           # Siempre usa el proveedor marcado como activo
+  smartorch modelo                   # Ver el modelo del proveedor activo
+  smartorch modelo list              # Ver modelos disponibles (p. ej. v4-pro / v4-flash)
+  smartorch modelo deepseek-v4-flash # Cambiar de modelo
   smartorch status                  # Estado del servidor + métricas
   smartorch serve                   # Iniciar el servidor SmartOrch
-  smartorch agent "tarea"           # Agente con herramientas (--plan, --effort, --web, -y)
+  smartorch agent "tarea"           # Agente con herramientas (--plan, --effort, --max-steps, --web, -y)
   smartorch data [carpeta]          # Ver o cambiar dónde se guardan historial, índice y RAG
   smartorch history                 # Conversaciones guardadas (web · CLI · editor)
   smartorch resume [id]             # Retomar una conversación (la última por defecto)
@@ -1075,6 +1078,61 @@ def _cmd_modo(value: str | None):
     print(f"  ✔ Modo guardado: {_c(color + C.BOLD, mode_text)}")
 
 
+def _cmd_modelo(value: str | None):
+    """Ver o cambiar el modelo del proveedor activo (p. ej. DeepSeek V4 Pro ↔ V4 Flash)."""
+    cfg = _cloud_cfg()
+    if cfg is None:
+        print(_c(C.RED, "  No se pudo leer la configuración (el servidor no responde o está desactualizado — reinícialo con 'smartorch serve')."))
+        return
+    providers = cfg.get("providers", {})
+    if not providers:
+        print(_c(C.RED, "  No hay ningún proveedor configurado. Agrégalo primero en la web o en el chat de VS Code (⚙ Proveedores de IA)."))
+        return
+    pid = cfg.get("active_provider") or next(iter(providers))
+    entry = providers.get(pid) or {}
+    label = entry.get("label") or pid
+    current = entry.get("model") or "(sin modelo)"
+
+    if not value:
+        print()
+        print(_c(C.BOLD, "  Modelo del proveedor activo"))
+        print(_c(C.GRAY, "  " + "─" * 40))
+        print(f"  Proveedor:  {_c(C.CYAN + C.BOLD, label)}  {_c(C.GRAY, pid)}")
+        print(f"  Modelo:     {_c(C.WHITE + C.BOLD, current)}")
+        print()
+        print(_c(C.GRAY, "  Ver disponibles:  smartorch modelo list"))
+        print(_c(C.GRAY, "  Cambiar:          smartorch modelo <id>"))
+        print()
+        return
+
+    if value.strip().lower() in ("list", "ls", "lista"):
+        try:
+            data = _request("GET", f"/smartorch/providers/models?provider_id={pid}", timeout=30)
+            models = [m.get("id") or m for m in (data.get("models") or [])]
+        except Exception as e:
+            print(_c(C.RED, f"  No se pudo listar los modelos: {e}"))
+            return
+        if not models:
+            print(_c(C.YELLOW, "  El proveedor no devolvió modelos."))
+            return
+        print()
+        print(_c(C.BOLD, f"  Modelos de {label}"))
+        print(_c(C.GRAY, "  " + "─" * 40))
+        for m in models:
+            mark = _c(C.GREEN, "●") if m == current else " "
+            print(f"  {mark} {m}")
+        print()
+        return
+
+    model = value.strip()
+    try:
+        _request("POST", "/smartorch/cloud-config", {"providers": {pid: {"model": model}}}, timeout=8)
+    except Exception as e:
+        print(_c(C.RED, f"  No se pudo guardar el modelo: {e}"))
+        return
+    print(f"  ✔ Modelo de {_c(C.CYAN, label)}: {_c(C.WHITE + C.BOLD, model)}")
+
+
 def _cmd_provider():
     """Muestra qué proveedor LLM está activo y el estado de carga del hardware."""
     try:
@@ -1215,6 +1273,7 @@ def main():
     parser.add_argument("--reset", action="store_true", help="smartorch data: volver a la carpeta por defecto")
     parser.add_argument("--plan", action="store_true", help="smartorch agent: investigar y proponer un plan, sin modificar nada")
     parser.add_argument("--effort", choices=("rapido", "normal", "maximo"), default="normal", help="esfuerzo: rapido, normal o maximo")
+    parser.add_argument("--max-steps", type=int, default=None, help="smartorch agent: tope de pasos (default: el del esfuerzo)")
     parser.add_argument("--approval", choices=("ask", "auto_edits", "auto", "readonly"), default="ask", help="smartorch agent: permisos (auto = autopiloto: edita, ejecuta comandos y consulta web sin preguntar)")
     parser.add_argument("--web", action="store_true", help="smartorch agent: permitir buscar en internet (cada consulta se aprueba)")
     parser.add_argument("--pentest", action="store_true", help="smartorch agent: habilitar herramientas de pentesting (nmap, gobuster, sqlmap, ffuf, nikto)")
@@ -1262,6 +1321,10 @@ def main():
         _cmd_modo(args.input)
         return
 
+    if args.command == "modelo":
+        _cmd_modelo(args.input)
+        return
+
     if args.command == "data":
         _cmd_data(args.input, move=not args.no_move, reset=args.reset)
         return
@@ -1290,11 +1353,11 @@ def main():
         from smartorch.cli_agent import agent_command
         task = args.input or (sys.stdin.read().strip() if not sys.stdin.isatty() else "")
         if not task:
-            print(_c(C.YELLOW, '  Uso: smartorch agent "tarea" [--plan] [--effort rapido|normal|maximo] [--web] [--pentest] [-y]'))
+            print(_c(C.YELLOW, '  Uso: smartorch agent "tarea" [--plan] [--effort rapido|normal|maximo] [--max-steps N] [--web] [--pentest] [-y]'))
             sys.exit(1)
         _new_conversation()
         agent_command(task, plan=args.plan, effort=args.effort, approval=args.approval, web=args.web,
-                      pentest=args.pentest, workspace=args.cwd, yes=args.yes)
+                      pentest=args.pentest, workspace=args.cwd, yes=args.yes, max_steps=args.max_steps)
         return
 
     _new_conversation()  # cada llamada suelta queda guardada en el historial compartido

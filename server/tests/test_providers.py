@@ -263,7 +263,7 @@ def test_agent_turn_through_a_cloud_api(monkeypatch):
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
         monkeypatch.setattr(providers, "cloud_target",
-                            lambda: ("deepseek", f"http://127.0.0.1:{server.server_port}", "k-123", "deepseek-chat"))
+                            lambda effort=None, **_: ("deepseek", f"http://127.0.0.1:{server.server_port}", "k-123", "deepseek-chat"))
         monkeypatch.setattr(providers, "record_call", lambda *a, **k: None)
         specs = [{"type": "function", "function": {"name": "read_file", "parameters": {"type": "object"}}}]
         msg = agent_chat._chat("qwen2.5-coder:14b", [{"role": "user", "content": "lee app.py"}], specs, effort.get("normal"))
