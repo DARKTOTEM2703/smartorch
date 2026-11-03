@@ -176,6 +176,16 @@ class AgentLoopTests(unittest.TestCase):
         waits = [e for e in events if e["type"] == "tool_call" and e["needs_approval"]]
         self.assertEqual([w["name"] for w in waits], ["run_command"])
 
+    def test_auto_mode_runs_commands_and_edits_without_asking(self):
+        # "auto" es autopiloto real: ediciones y comandos van sin approval_wait
+        events, _ = self.play([call("read_file", path="app.py"),
+                               call("edit_file", path="app.py", old_text="'hola'", new_text="'auto'"),
+                               call("run_command", command="echo hola"), final()],
+                              mode="auto")
+        self.assertIn("auto", self.read_app())
+        self.assertNotIn("approval_wait", self.types(events))
+        self.assertTrue(all(not e["needs_approval"] for e in events if e["type"] == "tool_call"))
+
     def test_blocked_command_never_asks_nor_runs(self):
         events, _ = self.play([call("run_command", command="rm -rf /"), final()], answers=[True])
         self.assertNotIn("approval_wait", self.types(events))
@@ -387,6 +397,35 @@ class AgentLoopTests(unittest.TestCase):
         events, _ = self.play([call("read_file", path="app.py"), final()])
         self.assertEqual(events[-1]["type"], "done")
         self.assertIn("read_file(app.py)", events[-1]["tool_log"][0])
+
+    def test_cancel_stops_the_run_before_the_next_tool(self):
+        started = threading.Event()
+        release = threading.Event()
+
+        def fake(model, messages, specs=None, eff=None, **_):
+            started.set()
+            release.wait(5)  # simula un modelo lento: cancelamos mientras piensa
+            return call("read_file", path="app.py")
+
+        events: list[dict] = []
+
+        def worker():
+            for ev in loop.run([{"role": "user", "content": "arregla el bug"}], self.root,
+                               session_id="ses_cancel_test"):
+                events.append(ev)
+
+        with mock.patch.object(loop, "_chat", fake):
+            th = threading.Thread(target=worker, daemon=True)
+            th.start()
+            self.assertTrue(started.wait(5))
+            self.assertTrue(loop.cancel("ses_cancel_test"))
+            release.set()
+            th.join(5)
+
+        self.assertFalse(th.is_alive())
+        finals = [e["content"] for e in events if e["type"] == "final"]
+        self.assertTrue(finals and "Cancelado" in finals[-1])
+        self.assertNotIn("tool_call", self.types(events))
 
 
 if __name__ == "__main__":

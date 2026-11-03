@@ -27,6 +27,7 @@ from typing import Optional
 import asyncio
 
 from smartorch.config import HOST, PORT, API_KEY, MODELS, AGENT_WORK_DIR, model_context_window
+from smartorch import __version__
 from smartorch.core import ollama_client as ollama, indexer
 from smartorch.agent import loop as agent_loop
 from smartorch.core import analysis, context, effort as effort_mod, gating, history, orchestrator, workspaces
@@ -91,7 +92,7 @@ def _try_load_rag():
         logger.info("[RAG] sentence-transformers/chromadb no instalados — usando TF-IDF")
 
 
-app = FastAPI(title="SmartOrch", version="2.0.0", lifespan=lifespan)
+app = FastAPI(title="SmartOrch", version=__version__, lifespan=lifespan)
 
 # Solo la propia web local y los paneles de VS Code pueden llamar a la API desde un navegador;
 # una pagina cualquiera no debe poder leer el historial con la key por defecto.
@@ -179,7 +180,7 @@ async def ui_config(request: Request):
         "auth":       bool(API_KEY),
         "workspace":  workspaces.current_root() or "",
         "donate_url": os.environ.get("SMARTORCH_DONATE_URL", "https://github.com/DARKTOTEM2703/smartorch"),
-        "version":    "2.0.0",
+        "version":    __version__,
     }
 
 
@@ -194,7 +195,7 @@ async def health():
     return {
         "status": "ok",
         "service": "SmartOrch",
-        "version": "2.0.0",
+        "version": __version__,
         "index_chunks": idx.size,
         "rag_chunks": rag_chunks,
         "rag_mode": "semantic" if rag_chunks > 0 else "tfidf",
@@ -693,6 +694,10 @@ class AgentAnswer(BaseModel):
     answer: str
 
 
+class AgentCancel(BaseModel):
+    conversation_id: str
+
+
 @app.post("/smartorch/agent/run", dependencies=[Depends(verify_key)])
 async def agent_run(req: AgentRequest):
     """El agente trabaja sobre un workspace con herramientas; lo que modifica o sale a internet espera aprobacion."""
@@ -747,6 +752,12 @@ async def agent_answer(body: AgentAnswer):
     if not agent_loop.registry.decide(body.call_id, body.answer):
         raise HTTPException(status_code=404, detail="No hay una pregunta pendiente con ese id")
     return {"status": "ok"}
+
+
+@app.post("/smartorch/agent/cancel", dependencies=[Depends(verify_key)])
+async def agent_cancel(body: AgentCancel):
+    """Detiene la tarea de esa conversación (botón Detener del chat)."""
+    return {"cancelled": agent_loop.cancel(body.conversation_id)}
 
 
 @app.get("/smartorch/capabilities", dependencies=[Depends(verify_key)])
@@ -1137,7 +1148,7 @@ def start():
 
 def _print_banner():
     print(f"""
-  SmartOrch v2.0 -- Local AI Orchestrator [FastAPI]
+  SmartOrch v{__version__} -- Local AI Orchestrator [FastAPI]
   Modelos pequenos. RAG semantico. Sin pagar.
   -----------------------------------------------
   API (OpenAI):  http://{HOST}:{PORT}/v1/chat/completions
@@ -1145,3 +1156,6 @@ def _print_banner():
   Docs:          http://localhost:{PORT}/docs
   API Key:       {API_KEY[:24]}...
 """)
+
+if __name__ == "__main__":
+    start()

@@ -11,7 +11,7 @@ import unittest
 from pathlib import Path
 
 from smartorch.agent import tools as T
-from smartorch.agent.snapshot import _rollback, _take_snapshot
+from smartorch.agent.snapshot import _rollback, _snapshot_file, _take_snapshot
 from smartorch.agent.state import RunState
 from smartorch.core import effort as effort_mod
 
@@ -39,12 +39,24 @@ class RollbackSafetyTests(unittest.TestCase):
     def test_rollback_with_a_snapshot_restores_edits_and_removes_new_files(self):
         st = self._state()
         _take_snapshot(st)
+        _snapshot_file(st, self.root / "app.py")   # el agente copia el archivo antes de editarlo
         (self.root / "app.py").write_text("roto", encoding="utf-8")
         (self.root / "nuevo.py").write_text("basura", encoding="utf-8")
+        st.created.add(self.root / "nuevo.py")  # lo creó el agente
         touched = _rollback(st)
         self.assertGreaterEqual(touched, 2)
         self.assertEqual((self.root / "app.py").read_text(encoding="utf-8"), "def hola():\n    return 1\n")
         self.assertFalse((self.root / "nuevo.py").exists())
+
+    def test_rollback_leaves_user_files_created_during_the_run(self):
+        st = self._state()
+        _take_snapshot(st)
+        _snapshot_file(st, self.root / "app.py")
+        (self.root / "app.py").write_text("roto", encoding="utf-8")
+        (self.root / "notas_del_usuario.py").write_text("mia", encoding="utf-8")
+        _rollback(st)
+        self.assertEqual((self.root / "app.py").read_text(encoding="utf-8"), "def hola():\n    return 1\n")
+        self.assertTrue((self.root / "notas_del_usuario.py").exists())
 
 
 if __name__ == "__main__":

@@ -44,7 +44,8 @@ def _client_version() -> str:
         from importlib.metadata import version
         return version("smartorch")
     except Exception:
-        return "3.0.0"
+        from smartorch import __version__
+        return __version__
 
 
 def _is_opencode(base_url: str) -> bool:

@@ -1,6 +1,7 @@
 """Estado compartido del agente y sistema de aprobaciones."""
 import os
 import threading
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
@@ -8,7 +9,7 @@ from typing import Optional
 from smartorch.agent import tools as T
 from smartorch.core import effort as effort_mod
 
-APPROVAL_TIMEOUT = int(os.environ.get("AGENT_APPROVAL_TIMEOUT", "300"))
+APPROVAL_TIMEOUT = int(os.environ.get("AGENT_APPROVAL_TIMEOUT", "90"))
 MODES = ("ask", "auto_edits", "auto", "readonly")
 MAX_NUDGES = 2
 MEMORY_FILES = ("SMARTORCH.md", "AGENTS.md", "CLAUDE.md")
@@ -40,12 +41,23 @@ class Approvals:
             entry["event"].set()
             return True
 
-    def wait(self, call_id: str, timeout: float):
+    def wait(self, call_id: str, timeout: float, cancel: Optional[threading.Event] = None):
         with self._lock:
             entry = self._pending.get(call_id)
         if not entry:
             return None
-        answered = entry["event"].wait(timeout)
+        # Espera en tramos cortos para atender una cancelación del usuario sin esperar el timeout completo.
+        deadline = time.time() + timeout
+        answered = False
+        while True:
+            remaining = deadline - time.time()
+            if remaining <= 0:
+                break
+            if entry["event"].wait(min(0.5, remaining)):
+                answered = True
+                break
+            if cancel is not None and cancel.is_set():
+                break
         with self._lock:
             self._pending.pop(call_id, None)
         return entry["value"] if answered else None
@@ -72,6 +84,8 @@ class RunState:
     last_failure: str = ""
     snapshot: dict = field(default_factory=dict)
     snapshot_paths: Optional[set] = None
+    snapshot_skipped: set = field(default_factory=set)   # archivos > SNAPSHOT_MAX_BYTES: no restaurables
+    created: set = field(default_factory=set)            # archivos que creó el agente (para borrarlos al deshacer)
     rolled_back: int = 0
     errored: bool = False
     preloaded: set = field(default_factory=set)
@@ -82,3 +96,4 @@ class RunState:
     task_type: str = "general"
     provider: str = "ollama"   # de donde vino la ultima respuesta; si cambia a una API remota se avisa
     session_id: Optional[str] = None  # x-opencode-session estable por conversación (OpenCode Go)
+    cancelled: threading.Event = field(default_factory=threading.Event)  # el usuario pulsó detener

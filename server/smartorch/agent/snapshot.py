@@ -4,30 +4,41 @@ from pathlib import Path
 from typing import Optional
 
 from smartorch.agent.state import RunState, SNAPSHOT_MAX_BYTES
-from smartorch.agent.agent_context import is_action
+from smartorch.agent.agent_context import wants_edits
 from smartorch.core import analysis
 
 
 def _take_snapshot(st: RunState) -> None:
-    """Copia del proyecto antes del primer cambio, para poder deshacer un intento fallido."""
-    paths = set()
-    for p in analysis._walk(st.root):
-        paths.add(p)
-        try:
-            if p.stat().st_size <= SNAPSHOT_MAX_BYTES:
-                st.snapshot[p] = p.read_bytes()
-        except OSError:
-            pass
-    st.snapshot_paths = paths
+    """Marca el estado inicial del proyecto. Los bytes se copian al editar cada archivo (lazy)."""
+    st.snapshot_paths = set(analysis._walk(st.root))
+
+
+def _snapshot_file(st: RunState, path) -> None:
+    """Copia un archivo antes de modificarlo (copy-on-write), sin recorrer todo el proyecto."""
+    if st.snapshot_paths is None:
+        return
+    try:
+        p = Path(path).resolve()
+    except OSError:
+        return
+    if p in st.snapshot or p in st.snapshot_skipped:
+        return
+    try:
+        if p.is_file() and p.stat().st_size <= SNAPSHOT_MAX_BYTES:
+            st.snapshot[p] = p.read_bytes()
+        elif p.is_file():
+            st.snapshot_skipped.add(p)
+    except OSError:
+        pass
 
 
 def _rollback(st: RunState) -> int:
     """
     Deja el proyecto como estaba antes del intento. Devuelve cuántos archivos tocó.
 
-    Sin snapshot no hay "antes" que restaurar: `snapshot_paths` en None significa que nunca
-    se tomó uno (nunca se edito nada todavia), no que el proyecto estaba vacio. Tratarlo como
-    conjunto vacio borraria cualquier archivo indexable del proyecto real del usuario.
+    Solo borra archivos que el agente creó (st.created): un archivo nuevo del usuario o
+    generado por otra herramienta durante la tarea no se toca. Los archivos copiados en
+    st.snapshot se restauran; los que superan SNAPSHOT_MAX_BYTES se avisan en el log.
     """
     if st.snapshot_paths is None:
         return 0
@@ -39,12 +50,17 @@ def _rollback(st: RunState) -> int:
                 touched += 1
         except OSError:
             pass
-    for p in set(analysis._walk(st.root)) - (st.snapshot_paths or set()):
+    for p in list(st.created):
         try:
-            p.unlink()
-            touched += 1
+            if Path(p).exists():
+                Path(p).unlink()
+                touched += 1
         except OSError:
             pass
+    st.created.clear()
+    if st.snapshot_skipped:
+        st.log.append(f"⚠ {len(st.snapshot_skipped)} archivo(s) grandes no se pudieron restaurar")
+        st.snapshot_skipped.clear()
     st.edited.clear()
     st.read_paths = set(st.preloaded)
     st.listing.clear()
@@ -58,7 +74,7 @@ def _rollback(st: RunState) -> int:
 def _wants_retry(st: RunState, user_text: str, attempt: int) -> bool:
     """Los tests siguen fallando tras agotar las reparaciones: si quedan intentos, se deshace y se prueba otro enfoque."""
     return (not st.plan and st.approval != "readonly" and attempt < st.eff.candidates and bool(st.edited)
-            and st.last_tests_ok is False and st.snapshot_paths is not None and is_action(user_text))
+            and st.last_tests_ok is False and st.snapshot_paths is not None and wants_edits(user_text))
 
 
 def _retry_hint(st: RunState, attempt: int = 2, tried_files: Optional[list] = None) -> str:

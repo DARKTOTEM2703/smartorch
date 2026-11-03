@@ -38,7 +38,7 @@ from smartorch.agent.chat import _chat, _chat_json, _forced_calls
 from smartorch.agent.parsing import _extract_calls, _clean_args, _describe, MAX_CALLS_PER_STEP
 from smartorch.agent.agent_context import (
     compact, _memory_text, _preload, _failure_context, _targeted_test_files,
-    is_action, is_conversational, split_request, _protects_tests, _size, _norm,
+    is_conversational, split_request, wants_edits, _protects_tests, _size, _norm,
     _plain, _mentioned_files,
 )
 from smartorch.agent.execute import _execute, _act_nudge, _preflight_symbol
@@ -96,6 +96,50 @@ def busy() -> bool:
     return _active_runs > 0
 
 
+_busy_roots: set[str] = set()
+_busy_roots_lock = threading.Lock()
+
+
+def _root_key(root: Path) -> str:
+    # En Windows el filesystem no distingue mayúsculas; en Linux/macOS sí.
+    return str(root).lower() if os.name == "nt" else str(root)
+
+
+def _claim_root(root: Path) -> bool:
+    """Reserva el proyecto para una sola tarea: dos agentes a la vez pisarían edits y rollbacks."""
+    key = _root_key(root)
+    with _busy_roots_lock:
+        if key in _busy_roots:
+            return False
+        _busy_roots.add(key)
+        return True
+
+
+def _release_root(root: Path) -> None:
+    with _busy_roots_lock:
+        _busy_roots.discard(_root_key(root))
+
+
+_runs: dict[str, "RunState"] = {}
+_runs_lock = threading.Lock()
+
+
+def _run_key(root: Path, session_id: Optional[str]) -> str:
+    return session_id or _root_key(root)
+
+
+def cancel(session_id: str) -> bool:
+    """Pide detener la tarea de esa conversación (botón Detener del chat)."""
+    if not session_id:
+        return False
+    with _runs_lock:
+        st = _runs.get(session_id)
+    if not st:
+        return False
+    st.cancelled.set()
+    return True
+
+
 def _tag(event: dict, tag: Optional[str]) -> dict:
     if tag:
         event["agent"] = tag
@@ -110,7 +154,8 @@ def _explorer(st: RunState, question: str):
     except Exception:
         overview = "(sin análisis disponible)"
     sub = RunState(root=st.root, sandbox=st.sandbox, eff=effort_mod.get("rapido"), approval="readonly", plan=True,
-                   web=False, model=st.model, read_paths=set(), listing=st.listing, session_id=st.session_id)
+                   web=False, model=st.model, read_paths=set(), listing=st.listing, session_id=st.session_id,
+                   cancelled=st.cancelled)
     sub.eff = effort_mod.Effort(**{**st.eff.__dict__, "max_steps": 6, "run_tests": False, "explore": False, "plan_first": False})
     specs = T.specs_for(plan=True, explore=False, web=False)
     specs = [s for s in specs if s["function"]["name"] in ("list_files", "glob", "read_file", "search_text", "symbol_context")]
@@ -129,8 +174,14 @@ def _loop(convo: list[dict], st: RunState, specs: list[dict], user_text: str, li
     nudges = {"act": 0, "repair": 0, "empty": 0, "force": 0, "more": 0}
     seen: dict[str, int] = {}
     budget = int(st.eff.num_ctx * 3.2 * 0.7)
+    action = wants_edits(user_text)
 
     for step in range(1, limit + 1):
+        if st.cancelled.is_set():
+            final = "⏹ Cancelado por el usuario."
+            if depth == 0:
+                yield _tag({"type": "final", "content": final}, tag)
+            return final, step
         used = _size(convo)
         yield _tag({"type": "step", "n": step, "context_chars": used, "context_budget": budget}, tag)
         convo[:], changed = compact(convo, budget)
@@ -145,6 +196,11 @@ def _loop(convo: list[dict], st: RunState, specs: list[dict], user_text: str, li
         notice = _provider_notice(st, message, tag)
         if notice:
             yield notice
+        if st.cancelled.is_set():
+            final = "⏹ Cancelado por el usuario."
+            if depth == 0:
+                yield _tag({"type": "final", "content": final}, tag)
+            return final, step
 
         calls = _extract_calls(message)
         if len(calls) > MAX_CALLS_PER_STEP:
@@ -152,14 +208,14 @@ def _loop(convo: list[dict], st: RunState, specs: list[dict], user_text: str, li
             if message.get("tool_calls"):
                 message = {**message, "tool_calls": message["tool_calls"][:MAX_CALLS_PER_STEP]}
         content = (message.get("content") or "").strip()
-        if (not calls and depth == 0 and not st.plan and st.approval != "readonly" and is_action(user_text)
+        if (not calls and depth == 0 and not st.plan and st.approval != "readonly" and action
                 and not st.edited and nudges["act"] >= FORCE_AFTER[st.eff.name] and nudges["force"] < 1 and step < limit):
             nudges["force"] += 1
             calls = _forced_calls(st, convo, specs, content)
             if calls:
                 message = {"tool_calls": [{"function": {"name": c["name"], "arguments": c["args"]}} for c in calls]}
                 yield _tag({"type": "text", "content": "El modelo describió el cambio sin aplicarlo; le pido la herramienta en formato estructurado…"}, tag)
-        if (not calls and content and depth == 0 and not st.plan and st.approval != "readonly" and is_action(user_text)
+        if (not calls and content and depth == 0 and not st.plan and st.approval != "readonly" and action
                 and st.edited and st.eff.name != "rapido" and nudges["more"] < 1 and step < limit):
             nudges["more"] += 1
             calls = _forced_calls(st, convo, specs, content, completion_of=user_text)
@@ -174,7 +230,7 @@ def _loop(convo: list[dict], st: RunState, specs: list[dict], user_text: str, li
                 yield _tag({"type": "text", "content": "El modelo no respondió; se lo pido de nuevo…"}, tag)
                 continue
             if depth == 0 and not st.plan and st.approval != "readonly":
-                if is_action(user_text) and not st.edited and nudges["act"] < 2 and step < limit:
+                if action and not st.edited and nudges["act"] < 2 and step < limit:
                     nudges["act"] += 1
                     convo.append({"role": "assistant", "content": content})
                     convo.append({"role": "user", "content": _act_nudge(user_text, st)})
@@ -196,7 +252,7 @@ def _loop(convo: list[dict], st: RunState, specs: list[dict], user_text: str, li
                 elif st.rolled_back and not st.edited:
                     content = (f"⚠ Probé {st.rolled_back + 1} enfoques y ninguno logró que los tests pasen; "
                                "dejé el proyecto como estaba.\n\n") + content
-                elif is_action(user_text) and not st.edited and st.approval != "readonly":
+                elif action and not st.edited and st.approval != "readonly":
                     content = "⚠ No modifiqué ningún archivo.\n\n" + content
             final = content
             if depth == 0:  # el final de una fase interna (TDD, explorador, auto-corrección) es interno: no se emite
@@ -245,26 +301,46 @@ def _provider_notice(st, message: dict, tag) -> Optional[dict]:
 def run(messages: list[dict], workspace: str, model: Optional[str] = None, approval: str = "ask",
         effort: str = "normal", plan: bool = False, web: bool = False, pentest: bool = False,
         max_steps: Optional[int] = None, session_id: Optional[str] = None) -> Iterator[dict]:
-    approval = approval if approval in MODES else "ask"
-    eff = effort_mod.get(effort)
-    model = model or MODELS["agent"]
-    started = time.time()
-
+    """Punto de entrada: valida el workspace y evita dos tareas simultáneas en el mismo proyecto."""
     try:
         root = check_workspace(workspace)
     except ValueError as e:
         yield {"type": "error", "message": str(e)}
         return
+    if not _claim_root(root):
+        yield {"type": "error",
+               "message": f"Ya hay una tarea de SmartOrch ejecutándose en «{root.name}». "
+                          "Espera a que termine antes de lanzar otra."}
+        return
+    try:
+        yield from _run(root, messages, model=model, approval=approval, effort=effort, plan=plan,
+                        web=web, pentest=pentest, max_steps=max_steps, session_id=session_id)
+    finally:
+        with _runs_lock:
+            _runs.pop(_run_key(root, session_id), None)
+        _release_root(root)
+
+
+def _run(root: Path, messages: list[dict], model: Optional[str] = None, approval: str = "ask",
+         effort: str = "normal", plan: bool = False, web: bool = False, pentest: bool = False,
+         max_steps: Optional[int] = None, session_id: Optional[str] = None) -> Iterator[dict]:
+    approval = approval if approval in MODES else "ask"
+    eff = effort_mod.get(effort)
+    model = model or MODELS["agent"]
+    started = time.time()
 
     web_on = bool(web) and W.enabled()
     st = RunState(root=root, sandbox=T.Sandbox(str(root)), eff=eff, approval=approval, plan=plan, web=web_on,
                   model=model, session_id=session_id)
+    with _runs_lock:
+        _runs[_run_key(root, session_id)] = st
     user_text = next((m["content"] for m in reversed(messages) if m.get("role") == "user"), "")
     st.protect_tests = _protects_tests(user_text)
     _ATTACH_PREFIX = re.compile(
         r"^(?:Archivo `[^`]+` \([^)]+\):\n```[^\n]*\n[\s\S]*?```\n\n)+", re.MULTILINE)
     user_core = _ATTACH_PREFIX.sub("", user_text).strip()
-    casual = gating.is_casual(user_core) and not is_action(user_core)
+    action = wants_edits(user_core)
+    casual = gating.is_casual(user_core) and not action
     overview = ""
     if not casual:
         try:
@@ -283,17 +359,17 @@ def run(messages: list[dict], workspace: str, model: Optional[str] = None, appro
                 "- Si te falta información crítica, termina tu respuesta preguntándola; en lo demás, decide tú y actúa.\n")
     task_type = LN._task_type(user_text) if not casual else "general"
     st.task_type = task_type
-    struct_rules = TASK_STRUCTURE.get(task_type, "") if (not plan and is_action(user_text)) else ""
+    struct_rules = TASK_STRUCTURE.get(task_type, "") if (not plan and action) else ""
     system = (CASUAL_SYSTEM if casual else SYSTEM.format(
         ask_rule=ask_rule, name=root.name, extra_auto=extra_auto, needs_approval=needs or "ninguna",
         mode_rules=(PLAN_RULES if plan else "") + (PLAN_FIRST_RULES if (eff.plan_first and not plan) else "")
-        + (ACTION_RULES if (is_action(user_text) and not plan) else "") + struct_rules,
+        + (ACTION_RULES if (action and not plan) else "") + struct_rules,
         web_rules=WEB_RULES if web_on else "", memory=_memory_text(root), overview=overview))
     convo = [{"role": "system", "content": system}]
     convo += [{"role": m["role"], "content": m["content"]} for m in messages if m.get("role") != "system"]
     preload = "" if casual else _preload(user_text, st)
     st.preloaded = set(st.read_paths)
-    if not plan and is_action(user_text):
+    if not plan and action:
         remembered = experience.render(_safe(experience.recall, str(root), user_text) or [])
         if remembered:
             preload = (preload + "\n\n" if preload else "") + remembered
@@ -313,7 +389,7 @@ def run(messages: list[dict], workspace: str, model: Optional[str] = None, appro
            "effort": eff.name, "plan": plan, "web": web_on}
 
     big = len(_project_files_cached(st)) >= EXPLORE_MIN_FILES
-    specs = T.specs_for(plan=plan, explore=eff.explore and big and not casual, web=web_on, pentest=pentest, edits=is_action(user_text))
+    specs = T.specs_for(plan=plan, explore=eff.explore and big and not casual, web=web_on, pentest=pentest, edits=action)
     limit = max_steps or eff.max_steps
     focus = yield from _failure_context(st, specs)
     if focus and convo[-1]["role"] == "user":
@@ -322,7 +398,7 @@ def run(messages: list[dict], workspace: str, model: Optional[str] = None, appro
     # ── TDD automático ──────────────────────────────────────────────────────────
     tdd_test_written = False
     if (not plan and not casual and task_type == "bugfix"
-            and eff.name in ("normal", "maximo") and is_action(user_text)
+            and eff.name in ("normal", "maximo") and action
             and T.detect_test_command(st.root) is not None):
         tdd_specs = [s for s in specs if s["function"]["name"] in
                      ("read_file", "glob", "symbol_context", "search_text", "add_test", "run_tests")]
@@ -348,7 +424,7 @@ def run(messages: list[dict], workspace: str, model: Optional[str] = None, appro
                 yield {"type": "text", "content": "⚠ No se pudo escribir el test TDD, continuando sin él."}
 
     # ── Scratchpad pass ─────────────────────────────────────────────────────────
-    if (not plan and not casual and is_action(user_text)
+    if (not plan and not casual and action
             and eff.name in ("normal", "maximo") and task_type in ("bugfix", "feature", "refactor")):
         scratch_system = (
             "Eres un ingeniero de software experto. Antes de tocar cualquier archivo, "
@@ -377,7 +453,7 @@ def run(messages: list[dict], workspace: str, model: Optional[str] = None, appro
 
     # ── Ensemble voting ─────────────────────────────────────────────────────────
     if (not plan and not casual and eff.name == "maximo"
-            and task_type == "bugfix" and is_action(user_text)):
+            and task_type == "bugfix" and action):
         ensemble_ctx = _safe(CR.ensemble_vote, user_text, st.first_failure or "", 3)
         if ensemble_ctx:
             yield {"type": "text", "content": f"🗳️ Ensemble ({3} análisis): {ensemble_ctx.splitlines()[0]}"}
@@ -387,7 +463,7 @@ def run(messages: list[dict], workspace: str, model: Optional[str] = None, appro
 
     # ── Borrador especulativo ───────────────────────────────────────────────────
     if (not plan and not casual and eff.name == "maximo"
-            and task_type in ("bugfix", "feature") and is_action(user_text)):
+            and task_type in ("bugfix", "feature") and action):
         try:
             draft_prompt = (
                 f"Tarea de programacion: {user_text[:400]}\n\n"
@@ -407,7 +483,7 @@ def run(messages: list[dict], workspace: str, model: Optional[str] = None, appro
     base_convo = list(convo)
     _set_active(+1)
     try:
-        parts = split_request(user_text) if (is_action(user_text) and not plan) else [user_text]
+        parts = split_request(user_text) if (action and not plan) else [user_text]
         final, steps = yield from _loop(convo, st, specs, parts[0], limit, tag=None, depth=0)
         for n, part in enumerate(parts[1:], start=2):
             if st.errored:
@@ -470,7 +546,7 @@ def run(messages: list[dict], workspace: str, model: Optional[str] = None, appro
 
     # ── Escalado adaptativo de esfuerzo ────────────────────────────────────────
     if (not plan and not casual and not st.errored and eff.name == "normal"
-            and st.last_tests_ok is False and is_action(user_text)
+            and st.last_tests_ok is False and action
             and task_type in ("bugfix", "feature")):
         yield {"type": "text", "content": "⬆ Escalando a esfuerzo máximo para resolver los tests fallidos..."}
         eff_max = effort_mod.get("maximo")

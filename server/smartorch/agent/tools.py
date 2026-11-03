@@ -33,9 +33,11 @@ SENSITIVE_PATTERNS = (".env", ".env.*", "*.pem", "*.key", "id_rsa*", "id_ed25519
 
 BLOCKED_COMMANDS = [
     r"\brm\s+(-[a-z]*\s+)*(/|~|\*|\.\.)(\s|$)",
+    r"\brm\s+(-[a-z]*\s+)*(\.|\./)(\s|$)",
     r"\brm\s+-[a-z]*r[a-z]*f?[a-z]*\s+/",
     r"\bdel\s+(/[a-z]\s+)*[a-z]:\\",
-    r"\brd\s+/s\b.*[a-z]:\\",
+    r"\b(del|erase)\s+/[sq]\b",
+    r"\brd\s+/s\b",
     r"remove-item\b.*-recurse.*([a-z]:\\|\\\\|~)",
     r"\bformat\s+[a-z]:",
     r"\b(mkfs|diskpart|shutdown|reboot|halt|poweroff)\b",
@@ -45,7 +47,30 @@ BLOCKED_COMMANDS = [
     r"-enc(odedcommand)?\s",
     r"\bchmod\s+-r\s+777\s+/",
     r">\s*/dev/sd[a-z]",
+    r"\bgit\s+clean\s+-[a-z]*[fdx]",
+    r"\bgit\s+reset\s+--hard\b",
+    r"\bgit\s+(checkout|restore)\s+(--\s+)?\.\s*$",
+    r"\bfind\b.*-delete\b",
+    r"\bxargs\b.*\brm\b",
+    r"\bshred\b",
 ]
+
+# Comandos que el modo "auto" puede ejecutar sin preguntar: solo verifican o leen.
+# Cualquier otro run_command sigue pidiendo aprobación (evita un `rm` o un `git clean` accidental).
+_SAFE_COMMANDS = [
+    r"^pytest\b",
+    r"^(python|py)(\d(\.\d+)?)?\s+-m\s+(pytest|unittest|ruff|black|mypy|flake8|isort)\b",
+    r"^(npm|pnpm|yarn|bun)\s+(test|run\s+(test|lint|build|typecheck|check))\b",
+    r"^(npx|pnpm\s+dlx)\s+(tsc|eslint|prettier|vitest|jest)\b",
+    r"^cargo\s+(test|check|build|clippy)\b",
+    r"^go\s+(test|build|vet)\b",
+    r"^dotnet\s+(test|build)\b",
+    r"^(mvn|mvnw|gradle|gradlew)\s+(test|build|check)\b",
+    r"^(ruff|black|mypy|flake8|isort|eslint|prettier|tsc)\b",
+    r"^git\s+(status|diff|log|show|branch|remote|blame)\b",
+    r"^(ls|dir|pwd|echo|cat|type|head|tail|wc)\b",
+]
+_SHELL_META = re.compile(r"[;&|><`\n]|\$\(", re.IGNORECASE)
 
 
 class SandboxError(Exception):
@@ -98,6 +123,22 @@ def check_command(command: str) -> Optional[str]:
     if not command.strip():
         return "comando vacio"
     return None
+
+
+def is_safe_command(command: str) -> bool:
+    """True solo para comandos de verificacion/lectura (tests, lint, build, git de lectura).
+
+    El modo `auto` los ejecuta sin aprobacion; cualquier otro comando (o uno con encadenamiento
+    de shell, redirecciones, `rm`, `git clean`...) sigue pidiendo permiso al usuario.
+    """
+    cmd = " ".join((command or "").strip().split())
+    if not cmd or len(cmd) > 300:
+        return False
+    if check_command(cmd):
+        return False
+    if _SHELL_META.search(cmd):
+        return False
+    return any(re.match(pattern, cmd, re.IGNORECASE) for pattern in _SAFE_COMMANDS)
 
 
 def is_mutating(tool: str) -> bool:

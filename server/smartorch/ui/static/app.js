@@ -853,7 +853,12 @@ async function init() {
     try { localStorage.setItem("smartorch_theme", next); } catch {}
   };
   $("sendBtn").onclick = () => send();
-  $("stopBtn").onclick = () => state.abort?.abort();
+  $("stopBtn").onclick = () => {
+  state.abort?.abort();
+  if (state.current) {
+    api("/smartorch/agent/cancel", { method: "POST", body: JSON.stringify({ conversation_id: state.current }) }).catch(() => {});
+  }
+};
   $("vscodeBtn").onclick = () => { location.href = `vscode://smartorch.smartorch/open?conv=${state.current}`; };
   $("copyMdBtn").onclick = async () => { try { await navigator.clipboard.writeText(await api(`/smartorch/conversations/${state.current}/export`)); toast("Conversación copiada como Markdown"); } catch { toast("No se pudo copiar"); } };
 

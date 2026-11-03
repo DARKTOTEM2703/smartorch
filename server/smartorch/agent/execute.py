@@ -9,7 +9,7 @@ from smartorch.agent import web as W
 from smartorch.agent import failure as F
 from smartorch.agent.state import RunState, registry, APPROVAL_TIMEOUT
 from smartorch.agent.agent_context import _norm, _mentioned_files, _plain, _TEST_PATH
-from smartorch.agent.snapshot import _take_snapshot
+from smartorch.agent.snapshot import _snapshot_file, _take_snapshot
 from smartorch.core import learning as LN
 
 MAX_PREVIEW_FILE = 8000
@@ -102,6 +102,24 @@ def _usage(name: str, specs: list[dict]) -> str:
     return f"Uso: {name}({', '.join(parts)})"
 
 
+def _snapshot_targets(st: RunState, name: str, args: dict, proposed: Optional[dict]) -> list[Path]:
+    """Archivos que la herramienta va a tocar, para copiarlos antes de escribir (rollback seguro)."""
+    if name == "replace_in_files":
+        try:
+            plan = T._replace_plan(st.sandbox, str(args.get("old", "")), str(args.get("new", "")),
+                                   bool(args.get("whole_word", True)), str(args.get("path", ".")))
+        except (T.SandboxError, OSError, ValueError):
+            plan = []
+        return [fp for fp, *_ in plan]
+    raw = (proposed or {}).get("path") or args.get("path")
+    if not raw:
+        return []
+    try:
+        return [st.sandbox.resolve(str(raw))]
+    except T.SandboxError:
+        return []
+
+
 def _run_web(name: str, args: dict) -> "T.ToolOutcome":
     if not W.enabled():
         return T.ToolOutcome(False, "La búsqueda web está desactivada en este servidor (SMARTORCH_WEB=0).")
@@ -132,6 +150,11 @@ def _execute(st: RunState, specs: list[dict], name: str, args: dict, tag, depth:
     def call_event(**extra) -> dict:
         return event({"type": "tool_call", "id": call_id, "name": name, "args": args, **extra})
 
+    if st.cancelled.is_set():
+        msg = "Cancelado por el usuario."
+        yield result(False, msg)
+        return {"ok": False, "output": msg}
+
     if name not in offered:
         if name in T.EDIT_TOOLS:
             msg = ("Esta herramienta no está disponible porque el usuario hizo una pregunta, no pidió modificar archivos. "
@@ -161,7 +184,7 @@ def _execute(st: RunState, specs: list[dict], name: str, args: dict, tag, depth:
         yield call_event(mutating=False, needs_approval=False, preview="")
         registry.create(call_id)
         yield event({"type": "ask", "id": call_id, "question": question, "options": options, "timeout": APPROVAL_TIMEOUT})
-        answer = registry.wait(call_id, APPROVAL_TIMEOUT)
+        answer = registry.wait(call_id, APPROVAL_TIMEOUT, st.cancelled)
         text = f"El usuario respondió: {answer}" if isinstance(answer, str) and answer.strip() else "El usuario no respondió; continúa con tu mejor criterio y dilo."
         yield result(isinstance(answer, str) and bool(answer.strip()), text)
         return {"ok": True, "output": text}
@@ -230,13 +253,17 @@ def _execute(st: RunState, specs: list[dict], name: str, args: dict, tag, depth:
     blocked = mutating and (st.approval == "readonly" or st.plan)
     edit_tools = ("write_file", "edit_file", "multi_replace", "edit_function", "append_file", "add_to_class", "add_test", "replace_in_files")
     exec_tools = ("run_command", "run_tests")
-    auto_ok = mutating and (
+    # "auto_edits" auto-aprueba solo ediciones de archivos. "auto" es autopiloto total:
+    # ediciones, comandos (run_command/run_tests) y consultas web van sin preguntar;
+    # los comandos destructivos o de ejecución remota los bloquea check_command antes.
+    auto_ok = (
         (st.approval == "auto_edits" and name in edit_tools)
-        or (st.approval == "auto" and name in edit_tools + exec_tools)
-    )
+        or (st.approval == "auto" and (name in edit_tools + exec_tools or network))
+    ) and (mutating or network)
     needs_approval = (mutating or network) and not auto_ok and not blocked
 
-    extra = {}
+    extra: dict = {}
+    proposed: Optional[dict] = None
     if name in ("write_file", "edit_file", "multi_replace", "edit_function", "append_file", "add_to_class", "add_test") and not blocked:
         proposed = T.proposed_content(st.sandbox, name, args)
         if proposed:
@@ -251,14 +278,26 @@ def _execute(st: RunState, specs: list[dict], name: str, args: dict, tag, depth:
     if needs_approval:
         registry.create(call_id)
         yield event({"type": "approval_wait", "id": call_id, "timeout": APPROVAL_TIMEOUT})
-        decision = registry.wait(call_id, APPROVAL_TIMEOUT)
+        decision = registry.wait(call_id, APPROVAL_TIMEOUT, st.cancelled)
         if decision is not True:
             msg = "El usuario rechazó la acción." if decision is False else "Sin respuesta del usuario a tiempo: acción cancelada."
             yield result(False, msg)
             return {"ok": False, "output": msg}
 
-    if mutating and name != "run_tests" and st.snapshot_paths is None:
-        _take_snapshot(st)
+    if st.cancelled.is_set():
+        msg = "Cancelado por el usuario."
+        yield result(False, msg)
+        return {"ok": False, "output": msg}
+
+    snapshot_targets: list[Path] = []
+    existed_before: dict[Path, bool] = {}
+    if mutating and name != "run_tests":
+        if st.snapshot_paths is None:
+            _take_snapshot(st)
+        snapshot_targets = _snapshot_targets(st, name, args, proposed)
+        for target in snapshot_targets:
+            existed_before[target] = target.exists()
+            _snapshot_file(st, target)
     try:
         if network:
             outcome = _run_web(name, args)
@@ -273,6 +312,10 @@ def _execute(st: RunState, specs: list[dict], name: str, args: dict, tag, depth:
     if mutating:
         from smartorch.agent.loop import _audit
         _audit(st.root, name, args, outcome.ok)
+        if outcome.ok:
+            for target in snapshot_targets:
+                if not existed_before.get(target, True):
+                    st.created.add(target)
         output = outcome.output
         if name == "replace_in_files" and outcome.ok:
             st.edited.add("replace_in_files:" + str(args.get("old", "")))

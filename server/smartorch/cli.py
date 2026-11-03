@@ -1215,7 +1215,7 @@ def main():
     parser.add_argument("--reset", action="store_true", help="smartorch data: volver a la carpeta por defecto")
     parser.add_argument("--plan", action="store_true", help="smartorch agent: investigar y proponer un plan, sin modificar nada")
     parser.add_argument("--effort", choices=("rapido", "normal", "maximo"), default="normal", help="esfuerzo: rapido, normal o maximo")
-    parser.add_argument("--approval", choices=("ask", "auto_edits", "auto", "readonly"), default="ask", help="smartorch agent: permisos (auto = edita y ejecuta comandos seguros sin preguntar)")
+    parser.add_argument("--approval", choices=("ask", "auto_edits", "auto", "readonly"), default="ask", help="smartorch agent: permisos (auto = autopiloto: edita, ejecuta comandos y consulta web sin preguntar)")
     parser.add_argument("--web", action="store_true", help="smartorch agent: permitir buscar en internet (cada consulta se aprueba)")
     parser.add_argument("--pentest", action="store_true", help="smartorch agent: habilitar herramientas de pentesting (nmap, gobuster, sqlmap, ffuf, nikto)")
     parser.add_argument("--cwd", default=None, help="smartorch agent: carpeta del proyecto (por defecto la actual)")

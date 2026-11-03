@@ -16,7 +16,10 @@ MAX_PRELOAD_FILES = 3
 _FILE_TOKEN = re.compile(r"[\w./\\-]+\.[A-Za-z0-9]{1,6}")
 _ACTION = re.compile(
     r"\b(arregl|corrig|agreg|anad|crea|renombr|implement|refactor|cambi|elimin|borr|escrib|edit|actualiz|"
-    r"instal|ejecut|migr|mueve|mover|reemplaz|fix|add|remove|rename|create|write|haz|modific|solucion|resuelv)\w*", re.IGNORECASE)
+    r"instal|ejecut|migr|mueve|mover|reemplaz|fix|add|remove|rename|create|write|haz|modific|solucion|resuelv|"
+    # verbos de ejecucion/verificacion: sin ellos el modelo no recibe run_command ni run_tests
+    r"corre|corr|lanza|lanz|prueba|prueb|testea|teste|verific|checa|chec|revisa|revis|mira|mir|"
+    r"diagnostic|compil|build|deploy|despliega|git|npm|pytest|terminal|consola|comando)\w*", re.IGNORECASE)
 _FIX = re.compile(r"\b(bug|fall|error|arregl|corrig|fix|repar|solucion|resuelv)\w*")
 _WRITE_TESTS = re.compile(r"\b(escrib|agreg|anad|crea|add|write|genera|haz)\w*\s+(\w+\s+){0,3}(test|prueba)")
 _TEST_PATH = re.compile(r"(^|/)(tests?|__tests__|spec)/|(^|/)(test_[^/]*|[^/]*_test\.\w+|[^/]*\.(test|spec)\.\w+)$")
@@ -101,6 +104,25 @@ def split_request(user_text: str) -> list[str]:
 
 def is_action(user_text: str) -> bool:
     return bool(_ACTION.search(_plain(user_text)))
+
+
+# Verbos de cambio que no están en _ACTION: solo cuentan si además se nombra un archivo.
+# Así «pon el botón en app.py» recibe herramientas de edición sin convertir preguntas en acciones.
+_ACTION_FALLBACK = re.compile(
+    r"\b(pon|poner|quita|quit|sube|sub|baja|baj|mejora|mejor|optimiz|limpia|limpi|ordena|orden|"
+    r"formatea|format|documenta|comenta|conecta|integra|separa|divide|genera|exporta|importa|"
+    r"valida|protege|asegura|bautiza|traduce)\w*", re.IGNORECASE)
+
+
+def wants_edits(user_text: str) -> bool:
+    """is_action o una pista fuerte: archivo mencionado + verbo de cambio.
+
+    Evita que una redacción fuera del regex deje al agente sin herramientas de edición;
+    exigir un archivo mencionado mantiene fuera las preguntas generales.
+    """
+    if is_action(user_text):
+        return True
+    return bool(_FILE_TOKEN.search(user_text or "") and _ACTION_FALLBACK.search(_plain(user_text or "")))
 
 
 def is_conversational(user_text: str) -> bool:
