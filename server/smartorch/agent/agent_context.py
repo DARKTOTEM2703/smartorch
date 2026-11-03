@@ -175,7 +175,9 @@ def _preload(user_text: str, st: RunState) -> str:
             if text is not None:
                 blocks.append(f"[Tests de {rel}]\n```\n{text}\n```")
                 st.read_paths.add(_norm(rel))
-    if not mentioned:
+    if not mentioned and not is_action(user_text):
+        # El README es prosa para quien pregunta por el proyecto; en una tarea de codigo
+        # ese espacio de contexto rinde mas con estructura/simbolos, no con marketing.
         readme = next((f for f in _project_files(st) if f.lower() in ("readme.md", "readme.rst", "readme.txt")), None)
         text = _read_for_preload(st, readme, PRELOAD_README_CHARS) if readme else None
         if text is not None:

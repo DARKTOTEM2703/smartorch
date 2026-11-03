@@ -6,7 +6,9 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from smartorch.agent import loop
+from smartorch.agent import loop, parsing
+from smartorch.agent import chat as agent_chat
+from smartorch.agent import execute as agent_execute
 from smartorch.core import datadir
 
 
@@ -17,7 +19,16 @@ class FakeModel:
         self.replies = list(replies)
         self.received = []
 
-    def __call__(self, model, messages, specs=None, eff=None):
+    def __call__(self, model, messages, specs=None, eff=None, **_ignored):
+        # El scratchpad pass llama a _chat (el mismo mock) antes del loop principal; si lo
+        # dejamos consumir self.replies se desfasan todos los pasos que el test guionó.
+        if messages and messages[0].get("role") == "system" and \
+                messages[0].get("content", "").startswith("Eres un ingeniero de software experto"):
+            return {"role": "assistant", "content": ""}
+        # La fase TDD automatica corre su propio _loop() completo (no una llamada suelta) cuando
+        # detecta un comando de tests real; sin esto se comeria las respuestas guionadas del test.
+        if messages and "FASE TDD" in (messages[-1].get("content") or ""):
+            return {"role": "assistant", "content": "(TDD omitido en el test)"}
         self.received.append([dict(m) for m in messages])
         if not self.replies:
             return {"role": "assistant", "content": "fin"}
@@ -38,9 +49,16 @@ class AgentLoopTests(unittest.TestCase):
         Path(self.root, "app.py").write_text("def hola():\n    return 'hola'\n", encoding="utf-8")
         audit_dir = tempfile.mkdtemp(prefix="so-audit-")
         for p in (mock.patch.object(datadir, "DATA_DIR", audit_dir),
-                  mock.patch.object(loop, "APPROVAL_TIMEOUT", 5),
-                  mock.patch.object(loop, "_chat_json", return_value=""),  # los tests nunca llaman a Ollama
-                  mock.patch.object(loop.analysis, "get_profile", side_effect=RuntimeError("sin analisis"))):
+                  # execute.py importo APPROVAL_TIMEOUT de state.py como nombre propio;
+                  # parchear loop.APPROVAL_TIMEOUT no lo alcanza.
+                  mock.patch.object(agent_execute, "APPROVAL_TIMEOUT", 5),
+                  # _forced_calls vive en chat.py y resuelve _chat_json en su propio modulo:
+                  # parchear loop._chat_json no lo intercepta, hay que parchear chat._chat_json.
+                  mock.patch.object(agent_chat, "_chat_json", return_value=""),
+                  mock.patch.object(loop.analysis, "get_profile", side_effect=RuntimeError("sin analisis")),
+                  # la fase TDD automatica usa _loop() de verdad (no un _chat suelto) y consumiria
+                  # las respuestas guionadas del test si detecta un comando de tests real.
+                  mock.patch.object(loop.T, "detect_test_command", return_value=None)):
             p.start()
             self.addCleanup(p.stop)
         self.audit_dir = audit_dir
@@ -58,7 +76,7 @@ class AgentLoopTests(unittest.TestCase):
 
         patches = [mock.patch.object(loop, "_chat", fake)]
         if timeout is not None:
-            patches.append(mock.patch.object(loop, "APPROVAL_TIMEOUT", timeout))
+            patches.append(mock.patch.object(agent_execute, "APPROVAL_TIMEOUT", timeout))
         for p in patches:
             p.start()
         try:
@@ -265,7 +283,7 @@ class AgentLoopTests(unittest.TestCase):
 
     def test_narrating_model_is_forced_into_a_structured_tool_call(self):
         reply = '{"tool": "edit_file", "arguments": {"path": "app.py", "old_text": "", "new_text": "def adios():\\n    return 1"}}'
-        with mock.patch.object(loop, "_chat_json", return_value=reply) as forced:
+        with mock.patch.object(agent_chat, "_chat_json", return_value=reply) as forced:
             events, fake = self.play([final("voy a agregarla"), final("claro, ya casi"), final("listo")],
                                      answers=[True], user="agrega una función adios a app.py")
         self.assertEqual(forced.call_count, 2)  # la llamada forzada y despues el juez de completitud (que aqui no ve que falte nada)
@@ -279,7 +297,7 @@ class AgentLoopTests(unittest.TestCase):
     def test_forced_call_with_invalid_json_or_missing_args_falls_back_to_the_honest_warning(self):
         for bad in ("esto no es json", '{"tool": "borrar_todo", "arguments": {}}',
                     '{"tool": "append_file", "arguments": {"path": "app.py"}}'):
-            with mock.patch.object(loop, "_chat_json", return_value=bad):
+            with mock.patch.object(agent_chat, "_chat_json", return_value=bad):
                 events, _ = self.play([final("a"), final("b"), final("c")], user="agrega una función adios a app.py")
             self.assertTrue([e["content"] for e in events if e["type"] == "final"][0].startswith("⚠ No modifiqué ningún archivo."), bad)
             self.assertNotIn("adios", self.read_app())
@@ -291,16 +309,16 @@ class AgentLoopTests(unittest.TestCase):
         self.assertEqual(next(e for e in events if e["type"] == "tool_call")["name"], "append_file")
         self.assertIn("def adios():", self.read_app())
         evil = 'read_file(path=__import__("os").system("echo pwned"))'
-        self.assertEqual(loop._calls_from_python_syntax(evil), [])
-        self.assertEqual(loop._calls_from_python_syntax('formatear_disco(path="/")'), [])
+        self.assertEqual(parsing._calls_from_python_syntax(evil), [])
+        self.assertEqual(parsing._calls_from_python_syntax('formatear_disco(path="/")'), [])
 
     def test_tool_call_written_as_json_text_is_understood_even_inside_a_code_block(self):
         text = 'Usa esto:\n```json\n{"name": "append_file", "arguments": {"path": "app.py", "content": "def adios():\\n    return 1\\n"}}\n```'
         events, _ = self.play([final(text), final("listo")], answers=[True], user="agrega adios a app.py")
         self.assertEqual(next(e for e in events if e["type"] == "tool_call")["name"], "append_file")
         self.assertIn("def adios():", self.read_app())
-        self.assertEqual(loop._calls_from_json_text('{"name": "borrar_todo", "arguments": {}}'), [])
-        self.assertEqual(loop._calls_from_json_text('{"a": 1} texto {roto'), [])
+        self.assertEqual(parsing._calls_from_json_text('{"name": "borrar_todo", "arguments": {}}'), [])
+        self.assertEqual(parsing._calls_from_json_text('{"a": 1} texto {roto'), [])
 
     def test_a_flood_of_tool_calls_in_one_message_is_capped(self):
         flood = {"role": "assistant", "content": "",
@@ -313,7 +331,7 @@ class AgentLoopTests(unittest.TestCase):
     def test_completion_judge_applies_the_missing_half_of_a_two_part_request(self):
         verdict = ('{"complete": false, "missing": "el test", "tool": "append_file", '
                    '"arguments": {"path": "app.py", "content": "def test_hola():\\n    assert hola() == \'hola\'"}}')
-        with mock.patch.object(loop, "_chat_json", return_value=verdict) as judge:
+        with mock.patch.object(agent_chat, "_chat_json", return_value=verdict) as judge:
             events, _ = self.play([call("append_file", path="app.py", content="def adios():\n    return 1"),
                                    final("agregué adios"), final("y también el test")],
                                   answers=[True, True], user="agrega adios a app.py junto con su test")
@@ -323,16 +341,16 @@ class AgentLoopTests(unittest.TestCase):
         self.assertEqual([e["content"] for e in events if e["type"] == "final"], ["y también el test"])
 
     def test_completion_judge_stays_quiet_when_everything_is_done_or_nothing_was_edited(self):
-        with mock.patch.object(loop, "_chat_json", return_value='{"complete": true}') as judge:
+        with mock.patch.object(agent_chat, "_chat_json", return_value='{"complete": true}') as judge:
             events, _ = self.play([call("append_file", path="app.py", content="def adios():\n    return 1"), final("listo")],
                                   answers=[True], user="agrega adios a app.py")
         self.assertEqual(judge.call_count, 1)
         self.assertEqual([e["content"] for e in events if e["type"] == "final"], ["listo"])
-        with mock.patch.object(loop, "_chat_json", side_effect=AssertionError("no debia consultar")):
+        with mock.patch.object(agent_chat, "_chat_json", side_effect=AssertionError("no debia consultar")):
             self.play([final("hace hola")], user="explica app.py")  # no es una tarea de modificar
 
     def test_forcing_is_not_used_for_questions_plan_or_readonly(self):
-        with mock.patch.object(loop, "_chat_json", side_effect=AssertionError("no debia forzar")):
+        with mock.patch.object(agent_chat, "_chat_json", side_effect=AssertionError("no debia forzar")):
             self.play([final("hace hola")], user="explica app.py")
             self.play([final("a"), final("b"), final("c")], mode="readonly", user="agrega una función")
 

@@ -7,6 +7,9 @@ from pathlib import Path
 from unittest import mock
 
 from smartorch.agent import loop, web
+from smartorch.agent import chat as agent_chat
+from smartorch.agent import execute as agent_execute
+from smartorch.core import critique as agent_critique
 from smartorch.core import datadir
 
 
@@ -16,7 +19,16 @@ class FakeModel:
         self.received = []
         self.specs_seen = []
 
-    def __call__(self, model, messages, specs=None, eff=None):
+    def __call__(self, model, messages, specs=None, eff=None, **_ignored):
+        # El scratchpad pass llama a _chat (el mismo mock) antes del loop principal; si lo
+        # dejamos consumir self.replies se desfasan todos los pasos que el test guionó.
+        if messages and messages[0].get("role") == "system" and \
+                messages[0].get("content", "").startswith("Eres un ingeniero de software experto"):
+            return {"role": "assistant", "content": ""}
+        # La fase TDD automatica corre su propio _loop() completo (no una llamada suelta) cuando
+        # detecta un comando de tests real; sin esto se comeria las respuestas guionadas del test.
+        if messages and "FASE TDD" in (messages[-1].get("content") or ""):
+            return {"role": "assistant", "content": "(TDD omitido en el test)"}
         self.received.append([dict(m) for m in messages])
         self.specs_seen.append([s["function"]["name"] for s in (specs or [])])
         return self.replies.pop(0) if self.replies else {"role": "assistant", "content": "fin"}
@@ -36,9 +48,20 @@ class AgentFeatureTests(unittest.TestCase):
         Path(self.root, "app.py").write_text("def hola():\n    return 'hola'\n", encoding="utf-8")
         audit_dir = tempfile.mkdtemp(prefix="so-feat-audit-")
         for p in (mock.patch.object(datadir, "DATA_DIR", audit_dir),
-                  mock.patch.object(loop, "APPROVAL_TIMEOUT", 5),
-                  mock.patch.object(loop, "_chat_json", return_value=""),  # los tests nunca llaman a Ollama
-                  mock.patch.object(loop.analysis, "get_profile", side_effect=RuntimeError("sin analisis"))):
+                  # execute.py importo APPROVAL_TIMEOUT de state.py como nombre propio;
+                  # parchear loop.APPROVAL_TIMEOUT no lo alcanza.
+                  mock.patch.object(agent_execute, "APPROVAL_TIMEOUT", 5),
+                  # _forced_calls vive en chat.py y resuelve _chat_json en su propio modulo:
+                  # parchear loop._chat_json no lo intercepta, hay que parchear chat._chat_json.
+                  mock.patch.object(agent_chat, "_chat_json", return_value=""),
+                  mock.patch.object(loop.analysis, "get_profile", side_effect=RuntimeError("sin analisis")),
+                  # las pasadas maximo (ensemble, borrador draft, PRM) hablan con Ollama por su
+                  # cuenta (http, no _chat); sin mockearlas los tests son no-deterministas.
+                  mock.patch.object(loop.CR, "ensemble_vote", return_value=""),
+                  mock.patch.object(loop.CR, "_ollama_chat", return_value=""),
+                  mock.patch.object(loop.CR, "pick_best", return_value=2),   # PRM: prefiere el intento más reciente (determinista)
+                  mock.patch.object(loop.CR, "confidence_score", return_value=(7, "")),
+                  mock.patch.object(loop.CR, "critique", return_value=None)):
             p.start()
             self.addCleanup(p.stop)
 
@@ -56,7 +79,7 @@ class AgentFeatureTests(unittest.TestCase):
 
         patches = [mock.patch.object(loop, "_chat", fake)]
         if timeout is not None:
-            patches.append(mock.patch.object(loop, "APPROVAL_TIMEOUT", timeout))
+            patches.append(mock.patch.object(agent_execute, "APPROVAL_TIMEOUT", timeout))
         for p in patches:
             p.start()
         try:
@@ -213,7 +236,9 @@ class AgentFeatureTests(unittest.TestCase):
             call("edit_file", path="calc.py", old_text="a - b", new_text="a / b"),   # el modelo corrige con el error a la vista
             final("arreglado"),                                                      # el bucle vuelve a correr los tests: pasan
         ], answers=[True] * 5, effort="maximo", user="arregla el bug de calc.py")
-        self.assertEqual([e["content"] for e in self.of(events, "final")], ["arreglado"])
+        # "final" de un sub-flujo (p.ej. la fase TDD) lleva "agent": igual que el servidor real,
+        # solo la respuesta sin ese tag es la que ve el usuario.
+        self.assertEqual([e["content"] for e in self.of(events, "final") if not e.get("agent")], ["arreglado"])
         runs = [e for e in self.of(events, "tool_result") if e["name"] == "run_tests"]
         # 1) los tests iniciales (el fallo real), 2) tras el arreglo equivocado, 3) tras el correcto
         self.assertEqual([r["ok"] for r in runs], [False, False, True])
@@ -298,8 +323,8 @@ class AgentFeatureTests(unittest.TestCase):
         self.assertEqual(Path(self.root, "calc.py").read_text(encoding="utf-8"), "def divide(a, b):\n    return a / b\n")
         self.assertEqual(self.of(events, "final")[-1]["content"], "arreglado")
         retry_prompt = next(m["content"] for m in reversed(fake.received[4]) if m["role"] == "user")
-        self.assertIn("[Intento anterior fallido]", retry_prompt)
-        self.assertIn("DISTINTO", retry_prompt)
+        self.assertIn("[Intento 1 FALLIDO]", retry_prompt)   # el hint de backtracking (0bf89c3)
+        self.assertIn("DIFERENTE", retry_prompt)
         self.assertTrue(self.of(events, "done")[0]["learned"])
 
     def test_rollback_also_removes_files_created_by_the_failed_attempt(self):

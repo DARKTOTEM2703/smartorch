@@ -22,6 +22,12 @@ def _auto_verify(st: RunState, specs: list[dict], convo: list[dict], tag):
     ok = False
     output = ""
     if targeted:
+        import uuid
+        call_id = uuid.uuid4().hex[:10]
+        ev_extra = {"agent": tag} if tag else {}
+        yield {"type": "tool_call", "id": call_id, "name": "run_tests",
+               "args": {"targeted": targeted}, "mutating": False, "needs_approval": False,
+               "preview": f"pytest {' '.join(targeted)}", **ev_extra}
         env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
         try:
             r = subprocess.run(
@@ -40,6 +46,8 @@ def _auto_verify(st: RunState, specs: list[dict], convo: list[dict], tag):
         except Exception:
             targeted = []
             output = ""
+        if targeted:
+            yield {"type": "tool_result", "id": call_id, "name": "run_tests", "ok": ok, "output": output, **ev_extra}
 
     if not targeted:
         from smartorch.agent.execute import _execute

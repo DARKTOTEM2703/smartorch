@@ -22,7 +22,15 @@ def _take_snapshot(st: RunState) -> None:
 
 
 def _rollback(st: RunState) -> int:
-    """Deja el proyecto como estaba antes del intento. Devuelve cuántos archivos tocó."""
+    """
+    Deja el proyecto como estaba antes del intento. Devuelve cuántos archivos tocó.
+
+    Sin snapshot no hay "antes" que restaurar: `snapshot_paths` en None significa que nunca
+    se tomó uno (nunca se edito nada todavia), no que el proyecto estaba vacio. Tratarlo como
+    conjunto vacio borraria cualquier archivo indexable del proyecto real del usuario.
+    """
+    if st.snapshot_paths is None:
+        return 0
     touched = 0
     for p, data in st.snapshot.items():
         try:

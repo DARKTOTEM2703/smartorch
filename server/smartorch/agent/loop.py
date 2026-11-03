@@ -110,7 +110,7 @@ def _explorer(st: RunState, question: str):
     except Exception:
         overview = "(sin análisis disponible)"
     sub = RunState(root=st.root, sandbox=st.sandbox, eff=effort_mod.get("rapido"), approval="readonly", plan=True,
-                   web=False, model=st.model, read_paths=set(), listing=st.listing)
+                   web=False, model=st.model, read_paths=set(), listing=st.listing, session_id=st.session_id)
     sub.eff = effort_mod.Effort(**{**st.eff.__dict__, "max_steps": 6, "run_tests": False, "explore": False, "plan_first": False})
     specs = T.specs_for(plan=True, explore=False, web=False)
     specs = [s for s in specs if s["function"]["name"] in ("list_files", "glob", "read_file", "search_text", "symbol_context")]
@@ -137,11 +137,14 @@ def _loop(convo: list[dict], st: RunState, specs: list[dict], user_text: str, li
         if changed:
             yield _tag({"type": "compact", "before": used, "after": _size(convo)}, tag)
         try:
-            message = _chat(st.model, convo, specs, st.eff)
+            message = _chat(st.model, convo, specs, st.eff, session_id=st.session_id)
         except ConnectionError as e:
             st.errored = True
             yield {"type": "error", "message": str(e)}
             return final, step
+        notice = _provider_notice(st, message, tag)
+        if notice:
+            yield notice
 
         calls = _extract_calls(message)
         if len(calls) > MAX_CALLS_PER_STEP:
@@ -196,7 +199,8 @@ def _loop(convo: list[dict], st: RunState, specs: list[dict], user_text: str, li
                 elif is_action(user_text) and not st.edited and st.approval != "readonly":
                     content = "⚠ No modifiqué ningún archivo.\n\n" + content
             final = content
-            yield _tag({"type": "final", "content": final, **({"plan": True} if st.plan and depth == 0 else {})}, tag)
+            if depth == 0:  # el final de una fase interna (TDD, explorador, auto-corrección) es interno: no se emite
+                yield _tag({"type": "final", "content": final, **({"plan": True} if st.plan else {})}, tag)
             break
 
         if content:
@@ -223,13 +227,24 @@ def _loop(convo: list[dict], st: RunState, specs: list[dict], user_text: str, li
             convo.append({"role": "tool", "content": result["output"] + hint, "tool_name": name})
     else:
         final = f"Llegué al límite de {limit} pasos sin terminar. Pídeme que continúe o acota la tarea."
-        yield _tag({"type": "final", "content": final}, tag)
+        if depth == 0:
+            yield _tag({"type": "final", "content": final}, tag)
     return final, step
+
+
+def _provider_notice(st, message: dict, tag) -> Optional[dict]:
+    """Evento `provider` cuando la respuesta viene de otro sitio que la anterior (p. ej. de local a una API remota)."""
+    prov = message.get("_provider", "ollama")
+    if prov == st.provider:
+        return None
+    st.provider = prov
+    return _tag({"type": "provider", "provider": prov, "remote": prov != "ollama",
+                 "model": message.get("_model", st.model)}, tag)
 
 
 def run(messages: list[dict], workspace: str, model: Optional[str] = None, approval: str = "ask",
         effort: str = "normal", plan: bool = False, web: bool = False, pentest: bool = False,
-        max_steps: Optional[int] = None) -> Iterator[dict]:
+        max_steps: Optional[int] = None, session_id: Optional[str] = None) -> Iterator[dict]:
     approval = approval if approval in MODES else "ask"
     eff = effort_mod.get(effort)
     model = model or MODELS["agent"]
@@ -242,7 +257,8 @@ def run(messages: list[dict], workspace: str, model: Optional[str] = None, appro
         return
 
     web_on = bool(web) and W.enabled()
-    st = RunState(root=root, sandbox=T.Sandbox(str(root)), eff=eff, approval=approval, plan=plan, web=web_on, model=model)
+    st = RunState(root=root, sandbox=T.Sandbox(str(root)), eff=eff, approval=approval, plan=plan, web=web_on,
+                  model=model, session_id=session_id)
     user_text = next((m["content"] for m in reversed(messages) if m.get("role") == "user"), "")
     st.protect_tests = _protects_tests(user_text)
     _ATTACH_PREFIX = re.compile(
@@ -321,7 +337,10 @@ def run(messages: list[dict], workspace: str, model: Optional[str] = None, appro
                 tdd_convo[-1] = {**tdd_convo[-1], "content": tdd_convo[-1]["content"] + "\n\n" + tdd_msg}
             yield {"type": "text", "content": "🧪 TDD: escribiendo test que reproduce el bug..."}
             tdd_before = set(st.edited)
-            tdd_final, _ = yield from _loop(tdd_convo, st, tdd_specs, user_text, 4, tag=None, depth=1)
+            # tag="tdd" (no None): sin esto sus eventos "final"/"text" no quedan marcados como
+            # de un sub-flujo y podrian colarse como si fueran la respuesta real al usuario
+            # (igual que "explorer" en la linea de arriba).
+            tdd_final, _ = yield from _loop(tdd_convo, st, tdd_specs, user_text, 4, tag="tdd", depth=1)
             tdd_test_written = bool(st.edited - tdd_before)
             if tdd_test_written:
                 yield {"type": "text", "content": "✅ Test escrito. Ahora arreglo el código para que pase."}
@@ -342,7 +361,10 @@ def run(messages: list[dict], workspace: str, model: Optional[str] = None, appro
             {"role": "user", "content": f"Tarea: {user_text[:500]}"},
         ]
         try:
-            scratch_msg = _chat(model, scratch_convo, [], eff)
+            scratch_msg = _chat(model, scratch_convo, [], eff, session_id=session_id)
+            notice = _provider_notice(st, scratch_msg, None)
+            if notice:
+                yield notice
             scratch_text = (scratch_msg.get("content") or "").strip()
             if scratch_text and len(scratch_text) > 50:
                 yield {"type": "text", "content": f"💭 Análisis previo:\n{scratch_text}"}
@@ -412,7 +434,9 @@ def run(messages: list[dict], workspace: str, model: Optional[str] = None, appro
             steps += more
             if use_prm:
                 candidates.append((final, hint))
-        if use_prm and len(candidates) >= 2 and not st.errored:
+        if use_prm and len(candidates) >= 2 and not st.errored and st.last_tests_ok is not True:
+            # Si el estado actual ya pasa los tests, eso es evidencia dura: no lo descartamos
+            # por el veredicto de un juez LLM (que si falla cae a "1" = preferir el primero).
             winner = _safe(CR.pick_best, st.first_failure, candidates[0][0], candidates[-1][0]) or 1
             if winner == 1 and candidates[0][0] != final:
                 _rollback(st)
@@ -464,7 +488,10 @@ def run(messages: list[dict], workspace: str, model: Optional[str] = None, appro
         )
         escalate_convo[-1] = {**escalate_convo[-1],
                                "content": escalate_convo[-1]["content"] + "\n\n" + escalate_hint}
-        _rollback(st)
+        # Sin snapshot no hay nada que deshacer: _rollback trata "sin snapshot" como "snapshot vacio"
+        # y borraria cualquier archivo indexable del proyecto real (nada se habria editado todavia aqui).
+        if st.snapshot_paths is not None:
+            _rollback(st)
         final, more = yield from _loop(escalate_convo, st, specs_max, user_text, limit_max, tag=None, depth=0)
         steps += more
 
@@ -484,7 +511,7 @@ def run(messages: list[dict], workspace: str, model: Optional[str] = None, appro
                 pass
 
     learned = _learn(st, user_text, final)
-    yield {"type": "done", "steps": steps, "model": model, "elapsed": round(time.time() - started, 1),
+    yield {"type": "done", "steps": steps, "model": model, "provider": st.provider, "elapsed": round(time.time() - started, 1),
            "tool_log": st.log, "final": final, "plan": plan, "effort": eff.name, "learned": learned,
            "critique": critique_result}
 
