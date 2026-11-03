@@ -468,7 +468,9 @@
     "compile": "node scripts/clean.js && node scripts/sync-ui.js && tsc -p ./",
     "watch": "tsc -watch -p ./",
     "package": "npm run compile && node scripts/package.js",
-    "publish:ovsx": "node scripts/publish-ovsx.js"
+    "publish": "node scripts/publish.js",
+    "publish:vsce": "node scripts/publish.js --target vsce",
+    "publish:ovsx": "node scripts/publish.js --target ovsx"
   },
   "devDependencies": {
     "@types/node": "^20.0.0",

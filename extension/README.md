@@ -120,25 +120,24 @@ SmartOrch también se publica en [Open VSX](https://open-vsx.org/extension/smart
 
 ---
 
-## Publicar en Open VSX (desarrollo)
+## Publicar (Marketplace + Open VSX)
 
-Open VSX es el registry que usan **Antigravity**, Cursor, VSCodium y otros forks de VS Code.
-
-1. Crea el namespace `smartorch` en https://open-vsx.org/user-settings/namespaces
-2. Genera un token en https://open-vsx.org/user-settings/tokens
-3. Publica:
+Un solo comando publica en **ambos registros**; salta el registry sin token o donde esa versión ya exista.
 
 ```powershell
+$env:VSCE_PAT = "..."   # Azure DevOps PAT (Marketplace → Manage)
+$env:OVSX_PAT = "..."   # https://open-vsx.org/user-settings/tokens
+
 cd extension
-$env:OVSX_PAT = "tu-token"
-npm run publish:ovsx
+npm run publish        # ambos
+npm run publish:vsce   # solo VS Code Marketplace
+npm run publish:ovsx   # solo Open VSX (VSCodium, Cursor, Windsurf, Antigravity)
 ```
 
-- `npm run publish:ovsx -- --no-build` publica el VSIX ya compilado en `dist/` (sin recompilar).
-- `npm run publish:ovsx -- --verify` comprueba token y namespace al terminar.
-- El script **no** permite republicar una versión que ya existe: sube `version` en `package.json` antes de cada release. El token se lee de `OVSX_PAT` y nunca se imprime.
-
-En Antigravity aparecerá al buscar “SmartOrch” en Extensiones (Open VSX); también puedes instalar `dist/smartorch-<versión>.vsix` con **Install from VSIX**.
+- `--no-build` usa el VSIX de `dist/`; `--dry-run` muestra el plan sin publicar; `--verify` comprueba token/namespace.
+- Sube `version` en `package.json` antes de una release nueva: si ya existe en un registry, se salta.
+- En CI: define `VSCE_PAT` y `OVSX_PAT` en GitHub → Settings → Secrets → Actions; `release.yml` publica al empujar un tag `v*` (o a mano con *Run workflow*).
+- **Open VSX** necesita el namespace `smartorch` creado en https://open-vsx.org/user-settings/namespaces y un token en https://open-vsx.org/user-settings/tokens.
 
 ---
 
