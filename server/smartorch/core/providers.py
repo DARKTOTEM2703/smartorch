@@ -20,6 +20,8 @@ entregado). Si falla antes de empezar, se prueba el siguiente proveedor configur
 """
 from __future__ import annotations
 import json
+import os
+import random
 import re
 import time
 import logging
@@ -30,6 +32,7 @@ from typing import Generator, Union
 
 from smartorch.config import MAX_TOKENS_OUT
 from smartorch.core import ollama_client as ollama
+from smartorch.core.model_roles import choose_model
 
 logger = logging.getLogger(__name__)
 
@@ -95,16 +98,25 @@ def _active_entry(cfg: dict | None = None) -> tuple[str, dict] | None:
     return pid, entry
 
 
-def _cloud_config(cfg: dict | None = None) -> tuple[str, str, str, str] | None:
+def _cloud_config(cfg: dict | None = None, effort: str | None = None) -> tuple[str, str, str, str] | None:
     """(id, base_url, api_key, model) del proveedor activo, o None."""
     found = _active_entry(cfg)
     if not found:
         return None
     pid, entry = found
-    return pid, entry["base_url"], entry["api_key"], entry.get("model", "")
+    return pid, entry["base_url"], entry["api_key"], choose_model(pid, entry, effort or _effort_name())
 
 
-def _configured_targets(cfg: dict | None = None) -> list[tuple[str, str, str, str]]:
+def _effort_name() -> str:
+    """Esfuerzo de la petición en curso (rapido/normal/maximo); decide Flash o Pro."""
+    try:
+        from smartorch.core import effort as effort_mod
+        return effort_mod.current().name
+    except Exception:
+        return "normal"
+
+
+def _configured_targets(cfg: dict | None = None, effort: str | None = None) -> list[tuple[str, str, str, str]]:
     """Proveedores utilizables en orden de intento: el activo primero y luego el resto.
 
     Sirve para que una key caída, agotada o limitada no deje al agente sin nube: se prueba
@@ -123,11 +135,12 @@ def _configured_targets(cfg: dict | None = None) -> list[tuple[str, str, str, st
     order += [pid for pid in providers if pid not in order]
     out: list[tuple[str, str, str, str]] = []
     seen: set[tuple[str, str]] = set()
+    effort = effort or _effort_name()
     for pid in order:
         entry = providers.get(pid) or {}
         base_url = (entry.get("base_url") or "").strip()
         api_key = (entry.get("api_key") or "").strip()
-        model = (entry.get("model") or "").strip()
+        model = (choose_model(pid, entry, effort) or "").strip()
         if not (base_url and api_key and model):
             continue
         key = (base_url.rstrip("/").lower(), model)
@@ -162,6 +175,38 @@ def current_provider() -> str:
     return "ollama"
 
 
+# ── Ventana de contexto del proveedor activo ──────────────────────────────────
+# Los modelos locales usan `effort.num_ctx` (8k/12k/14k); un modelo cloud suele
+# tener 64k–128k. Sin esto, el agente compactaba a ~32k chars aunque DeepSeek
+# pudiera con mucho más, y el % de contexto se medía contra 8k tokens.
+# Override por proveedor: cloud_config.json → providers.<id>.context_window
+# Override global: CLOUD_CONTEXT_TOKENS
+CLOUD_CONTEXT_WINDOWS: dict[str, int] = {
+    "opencode-go":      131072,
+    "opencode-console": 131072,
+    "openai":           128000,
+    "groq":             131072,
+    "deepseek":          65536,
+    "openrouter":        65536,
+}
+CLOUD_CONTEXT_FALLBACK = int(os.environ.get("CLOUD_CONTEXT_TOKENS", "65536"))
+
+
+def active_context_window() -> int | None:
+    """Tokens de contexto del proveedor cloud activo, o None si esta petición va a Ollama."""
+    if not _use_cloud():
+        return None
+    found = _active_entry()
+    if not found:
+        return None
+    pid, entry = found
+    try:
+        override = int(entry.get("context_window") or 0)
+    except (TypeError, ValueError):
+        override = 0
+    return override or CLOUD_CONTEXT_WINDOWS.get(pid, CLOUD_CONTEXT_FALLBACK)
+
+
 # ── Llamadas HTTP a APIs OpenAI-compatibles ───────────────────────────────────
 
 def list_models(base_url: str, api_key: str) -> list[str]:
@@ -184,6 +229,20 @@ def list_models(base_url: str, api_key: str) -> list[str]:
     return [m.get("id") or m.get("name", "") for m in items if isinstance(m, dict) and (m.get("id") or m.get("name"))]
 
 
+_RETRY_STATUS = {408, 409, 425, 429, 500, 502, 503, 504}
+_RETRY_MAX = int(os.environ.get("CLOUD_RETRIES", "3"))
+
+
+def _retry_delay(attempt: int, retry_after: str | None = None) -> float:
+    """Backoff exponencial con jitter; respeta Retry-After (segundos) si viene."""
+    if retry_after:
+        try:
+            return max(0.0, float(retry_after))
+        except ValueError:
+            pass
+    return min(8.0, 0.8 * (2 ** attempt)) + random.uniform(0, 0.4)
+
+
 def _post_json(base_url: str, api_key: str, body: dict, timeout: int = 120, session_id: str | None = None) -> dict:
     req = urllib.request.Request(
         f"{base_url.rstrip('/')}/chat/completions",
@@ -191,13 +250,27 @@ def _post_json(base_url: str, api_key: str, body: dict, timeout: int = 120, sess
         headers=_base_headers(api_key, base_url, session_id),
         method="POST",
     )
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            return json.loads(resp.read().decode())
-    except urllib.error.HTTPError as e:
-        raise ConnectionError(f"API cloud error {e.code}: {e.read().decode(errors='replace')[:200]}")
-    except urllib.error.URLError as e:
-        raise ConnectionError(f"API cloud no disponible: {e.reason}")
+    last: Exception | None = None
+    for attempt in range(_RETRY_MAX + 1):
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                return json.loads(resp.read().decode())
+        except urllib.error.HTTPError as e:
+            detail = e.read().decode(errors="replace")[:200]
+            if e.code not in _RETRY_STATUS or attempt >= _RETRY_MAX:
+                raise ConnectionError(f"API cloud error {e.code}: {detail}") from e
+            delay = _retry_delay(attempt, e.headers.get("Retry-After") if e.headers else None)
+            logger.warning(f"[PROVIDER] HTTP {e.code} — reintento {attempt + 1}/{_RETRY_MAX} en {delay:.1f}s")
+            time.sleep(delay)
+            last = e
+        except (urllib.error.URLError, TimeoutError, OSError) as e:
+            if attempt >= _RETRY_MAX:
+                raise ConnectionError(f"API cloud no disponible: {e}") from e
+            delay = _retry_delay(attempt)
+            logger.warning(f"[PROVIDER] red/timeout ({e}) — reintento {attempt + 1}/{_RETRY_MAX} en {delay:.1f}s")
+            time.sleep(delay)
+            last = e
+    raise ConnectionError(f"API cloud no disponible: {last}")
 
 
 def _api_chat(base_url: str, api_key: str, model: str, messages: list, temperature: float, max_tokens: int,
@@ -206,12 +279,15 @@ def _api_chat(base_url: str, api_key: str, model: str, messages: list, temperatu
     data = _post_json(base_url, api_key, {"model": model, "messages": messages, "stream": False,
                                           "max_tokens": max_tokens, "temperature": temperature},
                       session_id=session_id)
-    usage = data.get("usage", {})
+    usage = data.get("usage", {}) or {}
+    details = usage.get("prompt_tokens_details") or {}
+    cached = details.get("cached_tokens") or usage.get("prompt_cache_hit_tokens") or 0
     msg = data["choices"][0].get("message") or {}
     result = {
         "content":           msg.get("content") or "",
         "prompt_tokens":     usage.get("prompt_tokens", 0),
         "completion_tokens": usage.get("completion_tokens", 0),
+        "cached_tokens":     int(cached),
         "tokens_per_sec":    0.0,
         "total_duration_ms": round((time.time() - t0) * 1000),
     }
@@ -291,6 +367,7 @@ def record_call(provider: str, model: str, result: dict | None = None, error: st
             duration_ms=result.get("total_duration_ms", 0) if result else 0,
             prompt_tokens=result.get("prompt_tokens", 0) if result else 0,
             completion_tokens=result.get("completion_tokens", 0) if result else 0,
+            cached_tokens=result.get("cached_tokens", 0) if result else 0,
             error=error,
         )
     except Exception:
@@ -401,11 +478,11 @@ def chat_stream(
 # El bucle del agente habla el formato de Ollama (argumentos como dict, mensajes `tool` sin id).
 # Aqui se traduce en el borde con la nube; el bucle no cambia.
 
-def cloud_target() -> tuple[str, str, str, str] | None:
+def cloud_target(effort: str | None = None) -> tuple[str, str, str, str] | None:
     """(proveedor, base_url, api_key, modelo) si esta peticion debe ir a la nube; None = local."""
     if not _use_cloud():
         return None
-    return _cloud_config()  # type: ignore[return-value]
+    return _cloud_config(effort=effort)  # type: ignore[return-value]
 
 
 def _to_openai_messages(messages: list[dict]) -> list[dict]:
@@ -460,14 +537,14 @@ def _from_openai_message(msg: dict) -> dict:
 
 
 def _agent_call(target: tuple[str, str, str, str], body: dict,
-                session_id: str | None = None) -> tuple[dict, str, str]:
+                session_id: str | None = None, effort: str | None = None) -> tuple[dict, str, str]:
     """Un turno del agente en la nube con fallback entre proveedores configurados.
 
     Prueba primero el proveedor pedido y, si falla antes de responder, los demás que tengan
     key + base_url + modelo. Devuelve (data, proveedor_real, modelo_real) para que el bucle
     del agente registre con quién se respondió de verdad.
     """
-    targets = _configured_targets()
+    targets = _configured_targets(effort=effort)
     if target not in targets:
         targets.insert(0, target)
     last_err: Exception | None = None
@@ -481,10 +558,13 @@ def _agent_call(target: tuple[str, str, str, str], body: dict,
             last_err = e
             logger.warning(f"[PROVIDER] agente {provider} ({model}) falló ({e}) — siguiente proveedor")
             continue
-        usage = data.get("usage", {})
+        usage = data.get("usage", {}) or {}
+        details = usage.get("prompt_tokens_details") or {}
+        cached = details.get("cached_tokens") or usage.get("prompt_cache_hit_tokens") or 0
         record_call(provider, model, {"total_duration_ms": round((time.time() - t0) * 1000),
                                       "prompt_tokens": usage.get("prompt_tokens", 0),
-                                      "completion_tokens": usage.get("completion_tokens", 0)})
+                                      "completion_tokens": usage.get("completion_tokens", 0),
+                                      "cached_tokens": int(cached)})
         return data, provider, model
     if last_err:
         raise last_err
@@ -492,21 +572,21 @@ def _agent_call(target: tuple[str, str, str, str], body: dict,
 
 
 def cloud_agent_chat(target: tuple[str, str, str, str], messages: list[dict], specs: list[dict], max_tokens: int,
-                     session_id: str | None = None) -> dict:
+                     session_id: str | None = None, effort: str | None = None) -> dict:
     """Un turno del agente en la nube. Devuelve el mensaje en el formato interno (Ollama)."""
-    body: dict = {"messages": _to_openai_messages(messages), "temperature": 0.2, "max_tokens": max(max_tokens, 2048)}
+    body: dict = {"messages": _to_openai_messages(messages), "temperature": 0.2, "max_tokens": max(max_tokens, 8192)}
     if specs:
         body["tools"] = specs
-    data, provider, model = _agent_call(target, body, session_id=session_id)
+    data, provider, model = _agent_call(target, body, session_id=session_id, effort=effort)
     msg = _from_openai_message(data["choices"][0]["message"])
     msg["_provider"], msg["_model"] = provider, model
     return msg
 
 
 def cloud_agent_json(target: tuple[str, str, str, str], messages: list[dict], max_tokens: int,
-                     session_id: str | None = None) -> str:
+                     session_id: str | None = None, effort: str | None = None) -> str:
     """Respuesta en JSON (sin esquema estricto: la nube solo garantiza JSON valido, el prompt fija la forma)."""
     body = {"messages": _to_openai_messages(messages), "temperature": 0.1, "max_tokens": max(max_tokens, 1024),
             "response_format": {"type": "json_object"}}
-    data, _, _ = _agent_call(target, body, session_id=session_id)
+    data, _, _ = _agent_call(target, body, session_id=session_id, effort=effort)
     return data["choices"][0]["message"].get("content") or ""

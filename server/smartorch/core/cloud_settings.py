@@ -47,10 +47,11 @@ PROVIDER_CATALOG: list[dict] = [
      "base_url": "https://opencode.ai/inference/go/openai/v1",
      "model": "glm-5.3-flash", "free": False, "free_filter": None,
      "docs": "https://opencode.ai/console/go"},
-    {"id": "deepseek", "label": "DeepSeek", "base_url": "https://api.deepseek.com/v1",
-     "model": "deepseek-chat", "free": False, "free_filter": None,
-     "models": ["deepseek-chat", "deepseek-reasoner"],
-     "note": "deepseek-chat para el agente (tool calling); deepseek-reasoner para razonamiento (sin tools)",
+    {"id": "deepseek", "label": "DeepSeek (V4.1 Flash / V4 Pro)", "base_url": "https://api.deepseek.com/v1",
+     "model": "deepseek-flash", "free": False, "free_filter": None,
+     "models": ["deepseek-flash", "deepseek-v4-pro"],
+     "model_roles": {"fast": "deepseek-flash", "deep": "deepseek-v4-pro"},
+     "note": "Flash (rápido y barato) por defecto; Pro con esfuerzo máximo para agentes largos y razonamiento complejo",
      "docs": "https://platform.deepseek.com/api_keys"},
     {"id": "openai", "label": "OpenAI", "base_url": "https://api.openai.com/v1",
      "model": "gpt-4o-mini", "free": False, "free_filter": None,
@@ -64,15 +65,47 @@ def catalog() -> list[dict]:
 
 
 def _path() -> Path:
+    """`cloud_config.json` vive en la carpeta de datos (como el resto). Por compatibilidad,
+    si aún no existe y hay un config viejo suelto en el home, se sigue usando ese — pero solo
+    cuando la carpeta de datos es la de por defecto (así los tests con DATA_DIR temporal no
+    leen la config real del usuario)."""
     try:
-        from smartorch.core.datadir import get_data_dir
-        return Path(get_data_dir()) / "cloud_config.json"
+        from smartorch.core import datadir
+        base = Path(datadir.get_data_dir())
+        legacy = Path.home() / ".smartorch_cloud_config.json"
+        current = base / "cloud_config.json"
+        if (not current.exists() and legacy.exists()
+                and base.resolve() == Path(datadir.BOOTSTRAP_DIR).resolve()):
+            return legacy
+        return current
     except Exception:
         return Path.home() / ".smartorch_cloud_config.json"
 
 
 def _empty() -> dict:
     return {"cloud_mode": "auto", "active_provider": "", "providers": {}}
+
+
+# Ids de modelo retirados por DeepSeek. La API actual solo expone "deepseek-flash"
+# (V4.1 Flash 1017) y "deepseek-v4-pro"; "deepseek-v4-flash" nunca existió.
+_MODEL_ALIASES: dict[str, str] = {
+    "deepseek-chat": "deepseek-flash",
+    "deepseek-reasoner": "deepseek-flash",
+    "deepseek-v4-flash": "deepseek-flash",
+}
+
+
+def _normalize_models(cfg: dict) -> dict:
+    """Arregla configs viejas: ids retirados y roles fast/deep de DeepSeek."""
+    for pid, entry in (cfg.get("providers") or {}).items():
+        if not isinstance(entry, dict):
+            continue
+        model = (entry.get("model") or "").strip()
+        if model in _MODEL_ALIASES:
+            entry["model"] = _MODEL_ALIASES[model]
+        if pid == "deepseek" and not entry.get("model_roles"):
+            entry["model_roles"] = {"fast": "deepseek-flash", "deep": "deepseek-v4-pro"}
+    return cfg
 
 
 def _migrate_legacy(raw: dict) -> dict:
@@ -150,12 +183,12 @@ def load() -> dict:
         return json.loads(json.dumps(cached[1]))  # copia profunda barata
 
     if not mtime:
-        merged = _env_defaults()
+        merged = _normalize_models(_env_defaults())
     else:
         try:
             with _lock:
                 raw = json.loads(p.read_text(encoding="utf-8"))
-            merged = _migrate_legacy(raw)
+            merged = _normalize_models(_migrate_legacy(raw))
         except Exception:
             merged = _empty()
     merged.setdefault("offload_vram_pct", 101)

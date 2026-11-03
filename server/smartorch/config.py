@@ -89,7 +89,7 @@ MODEL_CONTEXT_CHARS: dict[str, int] = {
 }
 
 # ── Agente ────────────────────────────────────────────
-AGENT_MAX_STEPS    = int(os.environ.get("AGENT_MAX_STEPS", "8"))
+AGENT_MAX_STEPS    = int(os.environ.get("AGENT_MAX_STEPS", "0"))  # 0 = usar el max_steps del esfuerzo
 AGENT_WORK_DIR     = os.environ.get("AGENT_WORK_DIR", os.path.expanduser("~"))
 
 CONTEXT_WINDOW_DEFAULT = 8192
@@ -98,7 +98,7 @@ CONTEXT_WINDOW_DEFAULT = 8192
 # DeepSeek: api.deepseek.com/v1 — compatible con OpenAI
 DEEPSEEK_API_KEY  = os.environ.get("DEEPSEEK_API_KEY", "")
 DEEPSEEK_BASE_URL = os.environ.get("DEEPSEEK_BASE_URL", "https://api.deepseek.com/v1")
-DEEPSEEK_MODEL    = os.environ.get("DEEPSEEK_MODEL", "deepseek-chat")
+DEEPSEEK_MODEL    = os.environ.get("DEEPSEEK_MODEL", "deepseek-flash")
 
 # OpenAI o cualquier API compatible (OpenRouter, etc.)
 OPENAI_API_KEY  = os.environ.get("OPENAI_API_KEY", "")
