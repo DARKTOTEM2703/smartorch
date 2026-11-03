@@ -673,6 +673,55 @@ def process_stop(sb: Sandbox, id: str) -> ToolOutcome:
     return ToolOutcome(True, P.stop(info))
 
 
+def diagnostics(sb: Sandbox, path: str = ".") -> ToolOutcome:
+    """Errores de sintaxis (y de tipos si hay checker instalado) de un archivo o carpeta.
+
+    Es el "LSP-lite" del agente: se llama despues de editar para cerrar el bucle sin
+    ejecutar toda la suite. Para carpetas revisa hasta 80 archivos y, si el proyecto es
+    TypeScript con `node_modules/.bin/tsc`, corre `tsc --noEmit`.
+    """
+    target = sb.resolve(path)
+    problems: list[str] = []
+    if target.is_file():
+        problem = check_syntax(target)
+        if problem:
+            problems.append(f"{sb.rel(target)}: {problem}")
+        elif target.suffix.lower() == ".py":
+            for exe_name, args in (("pyright", ["--outputjson", str(target)]),
+                                   ("mypy", ["--no-error-summary", str(target)])):
+                exe = shutil.which(exe_name)
+                if not exe:
+                    continue
+                try:
+                    r = subprocess.run([exe, *args], cwd=str(sb.root), capture_output=True, text=True,
+                                       timeout=60, encoding="utf-8", errors="replace")
+                except (OSError, subprocess.TimeoutExpired):
+                    break
+                if r.returncode != 0 and (r.stdout.strip() or r.stderr.strip()):
+                    problems.append(_truncate((r.stdout + r.stderr).strip(), 3000))
+                break
+    else:
+        files = [p for p in _iter_files(target)][:80]
+        for p in files:
+            problem = check_syntax(p)
+            if problem:
+                problems.append(f"{sb.rel(p)}: {problem}")
+        tsc_name = "tsc.cmd" if os.name == "nt" else "tsc"
+        tsc = sb.root / "node_modules" / ".bin" / tsc_name
+        if (sb.root / "tsconfig.json").is_file() and tsc.exists():
+            try:
+                r = subprocess.run([str(tsc), "--noEmit", "--pretty", "false"], cwd=str(sb.root),
+                                   capture_output=True, text=True, timeout=120, encoding="utf-8",
+                                   errors="replace")
+                if r.returncode != 0:
+                    problems.append(_truncate((r.stdout + r.stderr).strip(), 4000))
+            except (OSError, subprocess.TimeoutExpired):
+                problems.append("tsc no termino a tiempo")
+    if not problems:
+        return ToolOutcome(True, "Sin errores de sintaxis detectados.")
+    return ToolOutcome(False, "Errores detectados:\n\n" + "\n\n".join(problems))
+
+
 # ── apply_patch: crear/editar/borrar varios archivos con un solo patch de texto ──
 # Formato (Codex/OpenCode):
 #   *** Begin Patch
@@ -1032,6 +1081,9 @@ TOOL_SPECS = [
           "Formato: *** Begin Patch / *** Add File: ruta / +lineas / *** Update File: ruta / @@ / contexto con ' ', '-' para quitar, '+' para anadir / *** Delete File: ruta / *** End Patch. "
           "Sin numeros de linea. Requiere aprobacion.",
           {"patch": {"type": "string"}}, ["patch"]),
+    _spec("diagnostics",
+          "Revisa errores de sintaxis/tipos tras editar (archivo o carpeta). Mas rapido que correr toda la suite.",
+          {"path": {"type": "string"}}, []),
 ]
 
 EXTRA_SPECS = {
@@ -1134,7 +1186,7 @@ EXTRA_SPECS = {
                             ["path"]),
 }
 
-READ_TOOLS = ["list_files", "glob", "read_file", "search_text", "symbol_context", "todo_write", "process_status", "web_inspect"]
+READ_TOOLS = ["list_files", "glob", "read_file", "search_text", "symbol_context", "todo_write", "process_status", "diagnostics", "web_inspect"]
 EDIT_TOOLS = ["write_file", "edit_file", "multi_replace", "edit_function", "append_file", "add_to_class", "add_test", "replace_in_files", "apply_patch", "run_command", "run_tests", "process_stop"]
 
 
@@ -1337,6 +1389,7 @@ TOOLS = {
     "list_files": list_files, "read_file": read_file, "search_text": search_text,
     "write_file": write_file, "edit_file": edit_file, "multi_replace": multi_replace, "run_command": run_command,
     "process_status": process_status, "process_stop": process_stop, "apply_patch": apply_patch,
+    "diagnostics": diagnostics,
     "glob": glob_files, "run_tests": run_tests, "replace_in_files": replace_in_files, "append_file": append_file, "add_to_class": add_to_class, "add_test": add_test, "edit_function": edit_function,
     "web_inspect": web_inspect, "web_search": web_search, "web_fetch": web_fetch,
     "nmap_scan": nmap_scan, "gobuster_scan": gobuster_scan, "ffuf_scan": ffuf_scan,
