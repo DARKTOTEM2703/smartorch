@@ -304,7 +304,7 @@ def _execute(st: RunState, specs: list[dict], name: str, args: dict, tag, depth:
 
     snapshot_targets: list[Path] = []
     existed_before: dict[Path, bool] = {}
-    if mutating and name != "run_tests":
+    if mutating and name not in ("run_tests", "process_stop"):
         if st.snapshot_paths is None:
             _take_snapshot(st)
         snapshot_targets = _snapshot_targets(st, name, args, proposed)

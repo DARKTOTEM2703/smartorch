@@ -184,16 +184,25 @@ def _test_counterparts(files: list[str], st: RunState) -> list[str]:
 def _preload(user_text: str, st: RunState) -> str:
     """Contexto que se entrega junto con la petición: los archivos nombrados y, en preguntas generales, el README."""
     blocks: list[str] = []
-    mentioned = _mentioned_files(user_text, st)[:MAX_PRELOAD_FILES]
+    # Con un modelo cloud de contexto grande se precargan más archivos y más completos.
+    try:
+        from smartorch.core import providers
+        big = (providers.active_context_window() or 0) >= 200_000
+    except Exception:
+        big = False
+    max_files = 6 if big else MAX_PRELOAD_FILES
+    file_chars = 12000 if big else PRELOAD_FILE_CHARS
+    readme_chars = 6000 if big else PRELOAD_README_CHARS
+    mentioned = _mentioned_files(user_text, st)[:max_files]
     for rel in mentioned:
-        text = _read_for_preload(st, rel, PRELOAD_FILE_CHARS)
+        text = _read_for_preload(st, rel, file_chars)
         if text is not None:
             blocks.append(f"[Archivo {rel}]\n```\n{text}\n```")
             st.read_paths.add(_norm(rel))
     tests = _test_counterparts(mentioned, st)[:2]
     for rel in tests:
         if rel not in mentioned:
-            text = _read_for_preload(st, rel, PRELOAD_FILE_CHARS // 2)
+            text = _read_for_preload(st, rel, file_chars // 2)
             if text is not None:
                 blocks.append(f"[Tests de {rel}]\n```\n{text}\n```")
                 st.read_paths.add(_norm(rel))
@@ -201,7 +210,7 @@ def _preload(user_text: str, st: RunState) -> str:
         # El README es prosa para quien pregunta por el proyecto; en una tarea de codigo
         # ese espacio de contexto rinde mas con estructura/simbolos, no con marketing.
         readme = next((f for f in _project_files(st) if f.lower() in ("readme.md", "readme.rst", "readme.txt")), None)
-        text = _read_for_preload(st, readme, PRELOAD_README_CHARS) if readme else None
+        text = _read_for_preload(st, readme, readme_chars) if readme else None
         if text is not None:
             blocks.append(f"[Archivo {readme}]\n```\n{text}\n```")
             st.read_paths.add(_norm(readme))

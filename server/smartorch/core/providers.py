@@ -186,7 +186,7 @@ CLOUD_CONTEXT_WINDOWS: dict[str, int] = {
     "opencode-console": 131072,
     "openai":           128000,
     "groq":             131072,
-    "deepseek":          65536,
+    "deepseek":      1_000_000,   # V4.1 Flash y V4 Pro: 1M de contexto (máx. salida 384K)
     "openrouter":        65536,
 }
 CLOUD_CONTEXT_FALLBACK = int(os.environ.get("CLOUD_CONTEXT_TOKENS", "65536"))
@@ -204,7 +204,11 @@ def active_context_window() -> int | None:
         override = int(entry.get("context_window") or 0)
     except (TypeError, ValueError):
         override = 0
-    return override or CLOUD_CONTEXT_WINDOWS.get(pid, CLOUD_CONTEXT_FALLBACK)
+    if override > 0:
+        return override  # override explícito en cloud_config.json: se respeta tal cual
+    window = CLOUD_CONTEXT_WINDOWS.get(pid, CLOUD_CONTEXT_FALLBACK)
+    # Tope de coste: aunque DeepSeek aguante 1M, no mandamos más de CLOUD_CONTEXT_TOKENS por defecto.
+    return min(window, CLOUD_CONTEXT_FALLBACK) if CLOUD_CONTEXT_FALLBACK > 0 else window
 
 
 # ── Llamadas HTTP a APIs OpenAI-compatibles ───────────────────────────────────
@@ -244,6 +248,10 @@ def _retry_delay(attempt: int, retry_after: str | None = None) -> float:
 
 
 def _post_json(base_url: str, api_key: str, body: dict, timeout: int = 120, session_id: str | None = None) -> dict:
+    from smartorch.core import budget as _budget
+    ok, reason = _budget.check_day()
+    if not ok:
+        raise _budget.BudgetExceeded(reason)
     req = urllib.request.Request(
         f"{base_url.rstrip('/')}/chat/completions",
         data=json.dumps(body).encode(),
@@ -306,6 +314,10 @@ def _api_stream(
     max_tokens: int,
     session_id: str | None = None,
 ) -> Generator[Union[str, dict], None, None]:
+    from smartorch.core import budget as _budget
+    ok, reason = _budget.check_day()
+    if not ok:
+        raise _budget.BudgetExceeded(reason)
     payload = json.dumps({
         "model":       model,
         "messages":    messages,
@@ -369,6 +381,14 @@ def record_call(provider: str, model: str, result: dict | None = None, error: st
             completion_tokens=result.get("completion_tokens", 0) if result else 0,
             cached_tokens=result.get("cached_tokens", 0) if result else 0,
             error=error,
+        )
+    except Exception:
+        pass
+    try:
+        from smartorch.core import budget
+        budget.add_usage(
+            result.get("prompt_tokens", 0) if result else 0,
+            result.get("completion_tokens", 0) if result else 0,
         )
     except Exception:
         pass
@@ -497,6 +517,8 @@ def _to_openai_messages(messages: list[dict]) -> list[dict]:
             while i + 1 + answered < n and messages[i + 1 + answered].get("role") == "tool":
                 answered += 1
             calls = calls[:answered]
+            reasoning = m.get("reasoning_content") or ""
+            extra = {"reasoning_content": reasoning} if reasoning else {}
             if calls:
                 pending = [f"call_{i}_{j}" for j in range(len(calls))]
                 tcs = []
@@ -506,9 +528,9 @@ def _to_openai_messages(messages: list[dict]) -> list[dict]:
                     tcs.append({"id": cid, "type": "function", "function": {
                         "name": fn.get("name", ""),
                         "arguments": args if isinstance(args, str) else json.dumps(args or {}, ensure_ascii=False)}})
-                out.append({"role": "assistant", "content": content, "tool_calls": tcs})
+                out.append({"role": "assistant", "content": content, "tool_calls": tcs, **extra})
             elif content:
-                out.append({"role": "assistant", "content": content})
+                out.append({"role": "assistant", "content": content, **extra})
         elif role == "tool":
             if pending:
                 out.append({"role": "tool", "tool_call_id": pending.pop(0), "content": content})
@@ -533,7 +555,15 @@ def _from_openai_message(msg: dict) -> dict:
     out = {"role": "assistant", "content": msg.get("content") or ""}
     if calls:
         out["tool_calls"] = calls
+    # DeepSeek V4 (thinking + tools) pide devolver el razonamiento en los turnos siguientes.
+    reasoning = msg.get("reasoning_content") or msg.get("reasoning")
+    if reasoning:
+        out["reasoning_content"] = reasoning
     return out
+
+
+def _is_deepseek(provider: str, base_url: str) -> bool:
+    return provider == "deepseek" or "deepseek" in (base_url or "").lower()
 
 
 def _agent_call(target: tuple[str, str, str, str], body: dict,
@@ -577,9 +607,26 @@ def cloud_agent_chat(target: tuple[str, str, str, str], messages: list[dict], sp
     body: dict = {"messages": _to_openai_messages(messages), "temperature": 0.2, "max_tokens": max(max_tokens, 8192)}
     if specs:
         body["tools"] = specs
+    if _is_deepseek(target[0], target[1]):
+        # V4 piensa por defecto (effort "high"). El esfuerzo de la tarea decide cuánto:
+        # máximo → "max"; rápido → sin thinking (latencia); normal → "high".
+        eff = (effort or _effort_name()).strip().lower()
+        if eff in ("maximo", "máximo", "max", "high"):
+            body["reasoning_effort"] = "max"
+        elif eff == "rapido":
+            body["thinking"] = {"type": "disabled"}
+        else:
+            body["reasoning_effort"] = "high"
     data, provider, model = _agent_call(target, body, session_id=session_id, effort=effort)
     msg = _from_openai_message(data["choices"][0]["message"])
     msg["_provider"], msg["_model"] = provider, model
+    usage = data.get("usage") or {}
+    msg["_usage"] = {
+        "prompt_tokens": usage.get("prompt_tokens", 0),
+        "completion_tokens": usage.get("completion_tokens", 0),
+        "cached_tokens": ((usage.get("prompt_tokens_details") or {}).get("cached_tokens")
+                          or usage.get("prompt_cache_hit_tokens") or 0),
+    }
     return msg
 
 

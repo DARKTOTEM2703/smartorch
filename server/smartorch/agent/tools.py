@@ -21,6 +21,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
+from smartorch.agent import processes as P
+
 MAX_READ_BYTES = 200_000
 MAX_OUTPUT_CHARS = 8_000
 MAX_LIST_ENTRIES = 300
@@ -143,7 +145,7 @@ def is_safe_command(command: str) -> bool:
 
 def is_mutating(tool: str) -> bool:
     """Herramientas que modifican archivos o ejecutan codigo: piden aprobacion y no corren en solo lectura."""
-    return tool in ("write_file", "edit_file", "multi_replace", "append_file", "add_to_class", "add_test", "edit_function", "replace_in_files", "run_command", "run_tests")
+    return tool in ("write_file", "edit_file", "multi_replace", "append_file", "add_to_class", "add_test", "edit_function", "replace_in_files", "run_command", "run_tests", "process_stop")
 
 
 def is_network(tool: str) -> bool:
@@ -622,10 +624,20 @@ def add_test(sb: Sandbox, module: str, function: str, assertions=None) -> ToolOu
     return ToolOutcome(True, f"Test de {function} agregado en {sb.rel(path)}", file=sb.rel(path))
 
 
-def run_command(sb: Sandbox, command: str, timeout: int = 60) -> ToolOutcome:
+def run_command(sb: Sandbox, command: str, timeout: int = 60, background: bool = False) -> ToolOutcome:
     reason = check_command(command)
     if reason:
         return ToolOutcome(False, reason)
+    if background:
+        try:
+            info = P.start(sb.root, command)
+        except RuntimeError as e:
+            return ToolOutcome(False, str(e))
+        return ToolOutcome(
+            True,
+            f"Proceso en segundo plano {info.id} (pid {info.proc.pid}). "
+            f"Consulta con process_status(id=\"{info.id}\", wait_seconds=...) y detén con process_stop(id=\"{info.id}\").",
+        )
     seconds = max(1, min(int(timeout or 60), MAX_COMMAND_SECONDS))
     try:
         r = subprocess.run(command, shell=True, cwd=str(sb.root), capture_output=True, text=True,
@@ -637,6 +649,27 @@ def run_command(sb: Sandbox, command: str, timeout: int = 60) -> ToolOutcome:
         combined += "\n[stderr]\n" + r.stderr
     out = _truncate(combined.strip() or "(sin salida)")
     return ToolOutcome(r.returncode == 0, f"codigo de salida {r.returncode}\n{out}")
+
+
+def process_status(sb: Sandbox, id: str = "", wait_seconds: int = 0) -> ToolOutcome:
+    """Estado y salida de un proceso en segundo plano (sin id: lista los del proyecto)."""
+    if not id:
+        return ToolOutcome(True, P.list_text(sb.root))
+    info = P.get(sb.root, id)
+    if not info:
+        return ToolOutcome(False, f"No hay ningun proceso con id '{id}' en este proyecto. "
+                                  "process_status sin id lista los activos.")
+    if wait_seconds:
+        P.wait(info, float(wait_seconds))
+    return ToolOutcome(True, P.describe(info))
+
+
+def process_stop(sb: Sandbox, id: str) -> ToolOutcome:
+    """Detiene un proceso en segundo plano por id."""
+    info = P.get(sb.root, id)
+    if not info:
+        return ToolOutcome(False, f"No hay ningun proceso con id '{id}' en este proyecto.")
+    return ToolOutcome(True, P.stop(info))
 
 
 def glob_files(sb: Sandbox, pattern: str) -> ToolOutcome:
@@ -784,7 +817,14 @@ TOOL_SPECS = [
                "old_text": {"type": "string"}, "new_text": {"type": "string"}}, "required": ["old_text", "new_text"]}}},
           ["path", "replacements"]),
     _spec("run_command", "Ejecuta un comando de shell en la raiz del proyecto. Requiere aprobacion del usuario.",
-          {"command": {"type": "string"}, "timeout": {"type": "integer", "description": "segundos, maximo 120"}}, ["command"]),
+          {"command": {"type": "string"},
+           "timeout": {"type": "integer", "description": "segundos, maximo 120"},
+           "background": {"type": "boolean", "description": "true para procesos largos (servidor, build, watcher): arranca y sigue; consulta con process_status"}},
+          ["command"]),
+    _spec("process_status", "Estado y salida de un proceso lanzado con run_command(background=true). Sin id lista los del proyecto; wait_seconds espera a que termine (max 30).",
+          {"id": {"type": "string"}, "wait_seconds": {"type": "integer"}}, []),
+    _spec("process_stop", "Detiene un proceso en segundo plano (servidor, watcher, build largo).",
+          {"id": {"type": "string"}}, ["id"]),
 ]
 
 EXTRA_SPECS = {
@@ -887,8 +927,8 @@ EXTRA_SPECS = {
                             ["path"]),
 }
 
-READ_TOOLS = ["list_files", "glob", "read_file", "search_text", "symbol_context", "todo_write", "web_inspect"]
-EDIT_TOOLS = ["write_file", "edit_file", "multi_replace", "edit_function", "append_file", "add_to_class", "add_test", "replace_in_files", "run_command", "run_tests"]
+READ_TOOLS = ["list_files", "glob", "read_file", "search_text", "symbol_context", "todo_write", "process_status", "web_inspect"]
+EDIT_TOOLS = ["write_file", "edit_file", "multi_replace", "edit_function", "append_file", "add_to_class", "add_test", "replace_in_files", "run_command", "run_tests", "process_stop"]
 
 
 def specs_for(plan: bool = False, explore: bool = False, web: bool = False, edits: bool = True,
@@ -1089,6 +1129,7 @@ TOOLS = {
     "symbol_context": symbol_context,
     "list_files": list_files, "read_file": read_file, "search_text": search_text,
     "write_file": write_file, "edit_file": edit_file, "multi_replace": multi_replace, "run_command": run_command,
+    "process_status": process_status, "process_stop": process_stop,
     "glob": glob_files, "run_tests": run_tests, "replace_in_files": replace_in_files, "append_file": append_file, "add_to_class": add_to_class, "add_test": add_test, "edit_function": edit_function,
     "web_inspect": web_inspect, "web_search": web_search, "web_fetch": web_fetch,
     "nmap_scan": nmap_scan, "gobuster_scan": gobuster_scan, "ffuf_scan": ffuf_scan,
@@ -1107,7 +1148,11 @@ def preview(sb: Sandbox, name: str, args: dict) -> str:
     if name == "multi_replace":
         return preview_multi_replace(sb, args.get("path", ""), args.get("replacements", []))
     if name == "run_command":
-        return str(args.get("command", ""))
+        return str(args.get("command", "")) + ("  [segundo plano]" if args.get("background") else "")
+    if name == "process_status":
+        return f"Proceso {args.get('id') or '(listar activos)'}"
+    if name == "process_stop":
+        return f"Detener proceso {args.get('id', '')}"
     if name == "run_tests":
         return preview_tests(sb)
     if name == "append_file":

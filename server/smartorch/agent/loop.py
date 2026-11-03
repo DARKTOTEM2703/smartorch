@@ -44,6 +44,7 @@ from smartorch.agent.agent_context import (
 from smartorch.agent.execute import _execute, _act_nudge, _preflight_symbol
 from smartorch.agent.snapshot import _take_snapshot, _rollback, _wants_retry, _retry_hint
 from smartorch.core import providers
+from smartorch.core import budget as budget_mod
 from smartorch.config import AGENT_MAX_STEPS
 from smartorch.agent.quality import _auto_verify, _learn
 from smartorch.config import MODELS
@@ -157,7 +158,7 @@ def _explorer(st: RunState, question: str):
         overview = "(sin análisis disponible)"
     sub = RunState(root=st.root, sandbox=st.sandbox, eff=effort_mod.get("rapido"), approval="readonly", plan=True,
                    web=False, model=st.model, read_paths=set(), listing=st.listing, session_id=st.session_id,
-                   cancelled=st.cancelled)
+                   cancelled=st.cancelled, budget=st.budget)
     sub.eff = effort_mod.Effort(**{**st.eff.__dict__, "max_steps": 6, "run_tests": False, "explore": False, "plan_first": False})
     specs = T.specs_for(plan=True, explore=False, web=False)
     specs = [s for s in specs if s["function"]["name"] in ("list_files", "glob", "read_file", "search_text", "symbol_context")]
@@ -177,6 +178,8 @@ def _loop(convo: list[dict], st: RunState, specs: list[dict], user_text: str, li
     seen: dict[str, int] = {}
     budget = int((providers.active_context_window() or st.eff.num_ctx) * 3.2 * 0.7)
     action = wants_edits(user_text)
+    if st.budget is None:
+        st.budget = budget_mod.TaskBudget()
 
     for step in range(1, limit + 1):
         if st.cancelled.is_set():
@@ -191,13 +194,34 @@ def _loop(convo: list[dict], st: RunState, specs: list[dict], user_text: str, li
             yield _tag({"type": "compact", "before": used, "after": _size(convo)}, tag)
         try:
             message = _chat(st.model, convo, specs, st.eff, session_id=st.session_id)
+        except budget_mod.BudgetExceeded as e:
+            st.errored = True
+            final = f"⛔ {e}"
+            if depth == 0:
+                yield _tag({"type": "final", "content": final}, tag)
+            return final, step
         except ConnectionError as e:
             st.errored = True
             yield {"type": "error", "message": str(e)}
             return final, step
+        usage = message.get("_usage") or {}
+        try:
+            budget_note = st.budget.add(usage.get("prompt_tokens", 0), usage.get("completion_tokens", 0))
+        except budget_mod.BudgetExceeded as e:
+            st.errored = True
+            final = f"⛔ {e}"
+            if depth == 0:
+                yield _tag({"type": "final", "content": final}, tag)
+            return final, step
+        if budget_note:
+            yield _tag({"type": "text", "content": f"⚠ {budget_note}"}, tag)
         notice = _provider_notice(st, message, tag)
         if notice:
             yield notice
+        reasoning = (message.get("reasoning_content") or "").strip()
+        if reasoning:
+            # DeepSeek V4 / modelos "thinking": se muestra plegado y se conserva para el siguiente turno.
+            yield _tag({"type": "thinking", "text": reasoning}, tag)
         if st.cancelled.is_set():
             final = "⏹ Cancelado por el usuario."
             if depth == 0:
@@ -263,7 +287,10 @@ def _loop(convo: list[dict], st: RunState, specs: list[dict], user_text: str, li
 
         if content:
             yield _tag({"type": "text", "content": content}, tag)
-        convo.append({"role": "assistant", "content": content, "tool_calls": message.get("tool_calls") or []})
+        assistant_msg = {"role": "assistant", "content": content, "tool_calls": message.get("tool_calls") or []}
+        if message.get("reasoning_content"):
+            assistant_msg["reasoning_content"] = message["reasoning_content"]
+        convo.append(assistant_msg)
 
         for call in calls:
             name = call["name"] or ""
@@ -358,11 +385,17 @@ def _run(root: Path, messages: list[dict], model: Optional[str] = None, approval
     casual = gating.is_casual(user_core) and not action
     overview = ""
     if not casual:
+        # Con 1M de contexto (DeepSeek V4) el modelo puede ver mucho más del proyecto: mapa y
+        # visión general más ricos. En local se mantiene el presupuesto pequeño de siempre.
         try:
-            overview = analysis.overview(analysis.get_profile(str(root)), 1800)
+            big_ctx = (providers.active_context_window() or 0) >= 200_000
+        except Exception:
+            big_ctx = False
+        try:
+            overview = analysis.overview(analysis.get_profile(str(root)), 8000 if big_ctx else 1800)
         except Exception:
             overview = "(sin análisis disponible)"
-        summary = projectmap.render(str(root), 1400)
+        summary = projectmap.render(str(root), 16000 if big_ctx else 1400)
         if summary:
             overview = "Resumen del proyecto (generado leyendo cada archivo):\n" + summary + "\n\n" + overview
 
@@ -375,6 +408,9 @@ def _run(root: Path, messages: list[dict], model: Optional[str] = None, approval
     task_type = LN._task_type(user_text) if not casual else "general"
     st.task_type = task_type
     strong_cloud = _strong_cloud()
+    # Con un modelo cloud fuerte y esfuerzo máximo sí merece la pena la auto-revisión:
+    # es una llamada barata frente a entregar un cambio roto.
+    keep_critique = strong_cloud and eff.name == "maximo"
     struct_rules = TASK_STRUCTURE.get(task_type, "") if (not plan and action) else ""
     system = (CASUAL_SYSTEM if casual else SYSTEM.format(
         ask_rule=ask_rule, name=root.name, extra_auto=extra_auto, needs_approval=needs or "ninguna",
@@ -414,7 +450,7 @@ def _run(root: Path, messages: list[dict], model: Optional[str] = None, approval
 
     # ── TDD automático ──────────────────────────────────────────────────────────
     tdd_test_written = False
-    if (not plan and not casual and task_type == "bugfix" and not strong_cloud
+    if (not plan and not casual and task_type == "bugfix" and (not strong_cloud or eff.name == "maximo")
             and eff.name in ("normal", "maximo") and action
             and T.detect_test_command(st.root) is not None):
         tdd_specs = [s for s in specs if s["function"]["name"] in
@@ -543,11 +579,11 @@ def _run(root: Path, messages: list[dict], model: Optional[str] = None, approval
     # ── Self-critique ───────────────────────────────────────────────────────────
     critique_result = None
     conf_score, conf_reason = 10, ""
-    if not plan and not casual and not st.errored and st.edited and final and not strong_cloud and task_type in ("bugfix", "feature", "test"):
+    if not plan and not casual and not st.errored and st.edited and final and (not strong_cloud or keep_critique) and task_type in ("bugfix", "feature", "test"):
         conf_score, conf_reason = _safe(CR.confidence_score, user_text, final) or (7, "")
         if conf_score < 6:
             yield {"type": "text", "content": f"⚠ Confianza baja ({conf_score}/10): {conf_reason} — activando revisión..."}
-    if (not plan and not casual and not st.errored and st.edited and not strong_cloud
+    if (not plan and not casual and not st.errored and st.edited and (not strong_cloud or keep_critique)
             and (eff.name in ("normal", "maximo") or conf_score < 6)
             and task_type in ("bugfix", "feature", "test")):
         issues = _safe(CR.critique, user_text, final or "", task_type)

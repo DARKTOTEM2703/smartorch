@@ -57,6 +57,33 @@ class LegacyModelMigrationTests(unittest.TestCase):
         self.assertEqual(entry["model_roles"], {"fast": "deepseek-flash", "deep": "deepseek-v4-pro"})
 
 
+class ReasoningRoundTripTests(unittest.TestCase):
+    def test_reasoning_survives_the_tool_turn(self):
+        msg = {
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [{"function": {"name": "read_file", "arguments": '{"path": "a.py"}'}}],
+            "reasoning_content": "primero leo el archivo",
+        }
+        internal = providers._from_openai_message(msg)
+        self.assertEqual(internal["reasoning_content"], "primero leo el archivo")
+        convo = [
+            {"role": "user", "content": "mira a.py"},
+            internal,
+            {"role": "tool", "content": "print(1)", "tool_name": "read_file"},
+        ]
+        out = providers._to_openai_messages(convo)
+        assistant = next(m for m in out if m["role"] == "assistant")
+        self.assertEqual(assistant["reasoning_content"], "primero leo el archivo")
+        self.assertEqual(assistant["tool_calls"][0]["function"]["name"], "read_file")
+
+    def test_messages_without_reasoning_are_unchanged(self):
+        internal = providers._from_openai_message({"role": "assistant", "content": "hola"})
+        self.assertNotIn("reasoning_content", internal)
+        out = providers._to_openai_messages([internal])
+        self.assertNotIn("reasoning_content", out[0])
+
+
 class ModelRoutingTests(unittest.TestCase):
     def setUp(self):
         from smartorch.core import effort as effort_mod

@@ -468,6 +468,11 @@ function agentEvent(ev, ctx) {
   }
   else if (ev.type === "provider") { announceProvider(ev.provider, ev.remote); target.append(providerNote(ev.provider, ev.remote)); }
   else if (ev.type === "compact") target.append(el("div", "agent-note", "Contexto compactado para ahorrar memoria."));
+  else if (ev.type === "thinking") {
+    const box = el("details", "thinking-box");
+    box.append(el("summary", "", "💭 Razonamiento"), el("div", "thinking-body", ev.text));
+    target.append(box);
+  }
   else if (ev.type === "candidate") target.append(el("div", "agent-note", "↺ Los tests siguen fallando: deshice los cambios y pruebo otro enfoque (intento " + ev.attempt + " de " + ev.of + ")."));
   else if (ev.type === "tool_call") {
     if (HIDDEN_TOOLS.has(ev.name)) cards.set(ev.id, null);
