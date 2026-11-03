@@ -11,6 +11,7 @@ from smartorch.agent.state import RunState, registry, APPROVAL_TIMEOUT
 from smartorch.agent.agent_context import _norm, _mentioned_files, _plain, _TEST_PATH
 from smartorch.agent.snapshot import _snapshot_file, _take_snapshot
 from smartorch.core import learning as LN
+from smartorch.core import permissions
 
 MAX_PREVIEW_FILE = 8000
 
@@ -173,6 +174,15 @@ def _execute(st: RunState, specs: list[dict], name: str, args: dict, tag, depth:
         yield result(False, msg)
         return {"ok": False, "output": msg}
 
+    perm = permissions.decide(st.root, name)
+    if perm == "deny":
+        group = permissions.group_of(name)
+        msg = (f"Permiso denegado para {name} (grupo {group}). "
+               "Ajusta .smartorch/permissions.json o SMARTORCH_PERMISSIONS.")
+        yield call_event(mutating=T.is_mutating(name), needs_approval=False, preview="")
+        yield result(False, msg)
+        return {"ok": False, "output": msg}
+
     if name == "todo_write":
         todos = [{"text": str(t.get("text", ""))[:200], "done": bool(t.get("done"))}
                  for t in (args.get("todos") or []) if isinstance(t, dict) and t.get("text")][:30]
@@ -289,6 +299,7 @@ def _execute(st: RunState, specs: list[dict], name: str, args: dict, tag, depth:
     auto_ok = (
         (st.approval == "auto_edits" and name in edit_tools)
         or (st.approval == "auto" and (name in edit_tools + exec_tools or network))
+        or perm == "allow"
     ) and (mutating or network)
     needs_approval = (mutating or network) and not auto_ok and not blocked
 

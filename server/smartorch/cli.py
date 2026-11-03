@@ -972,6 +972,23 @@ def _cmd_data(new_path: str | None, move: bool, reset: bool):
     print()
 
 
+def _cmd_permissions():
+    """Muestra los permisos por grupo del proyecto actual."""
+    from smartorch.core import permissions
+    current = permissions.decisions(os.getcwd())
+    print()
+    print(_c(C.BOLD, "  Permisos de herramientas"))
+    print(_c(C.GRAY, "  " + "─" * 40))
+    for group in permissions.GROUPS:
+        value = current[group]
+        color = C.GREEN if value == "allow" else (C.RED if value == "deny" else C.YELLOW)
+        print(f"  {group:<6} {_c(color, value)}")
+    print()
+    print(_c(C.GRAY, "  Configura en .smartorch/permissions.json o SMARTORCH_PERMISSIONS"))
+    print(_c(C.GRAY, '  Ej: {"edit": "deny", "bash": "allow"}'))
+    print()
+
+
 def _cmd_checkpoints():
     """Lista los checkpoints (puntos de deshacer) del proyecto actual."""
     from smartorch.agent import checkpoints
@@ -1408,6 +1425,10 @@ def main():
 
     if args.command == "checkpoints":
         _cmd_checkpoints()
+        return
+
+    if args.command == "permissions":
+        _cmd_permissions()
         return
 
     if args.command == "undo":

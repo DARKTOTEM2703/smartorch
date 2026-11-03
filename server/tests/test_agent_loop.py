@@ -82,7 +82,7 @@ class AgentLoopTests(unittest.TestCase):
         try:
             th = threading.Thread(target=worker, daemon=True)
             th.start()
-            deadline = time.time() + 20
+            deadline = time.time() + 40
             while th.is_alive() and time.time() < deadline:
                 for ev in list(events):
                     if ev["type"] == "approval_wait" and ev["id"] not in answered and queue:

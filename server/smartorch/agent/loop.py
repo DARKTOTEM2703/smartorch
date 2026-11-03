@@ -17,6 +17,7 @@ Eventos que emite run() (diccionarios JSON):
 Los eventos del explorador llevan "agent": "explorer".
 """
 import json
+import contextvars
 import os
 import re
 import threading
@@ -169,6 +170,29 @@ def _explorer(st: RunState, question: str):
     return final or "El explorador no encontró una respuesta."
 
 
+def _chat_with_progress(st: RunState, convo: list[dict], specs: list[dict], tag):
+    """Llama al modelo en un hilo y emite `heartbeat` cada 10 s (la UI no parece colgada)."""
+    box: dict = {}
+    done = threading.Event()
+    ctx = contextvars.copy_context()  # conserva esfuerzo/proveedor (ContextVars) en el hilo
+
+    def run():
+        try:
+            box["message"] = ctx.run(_chat, st.model, convo, specs, st.eff, session_id=st.session_id)
+        except BaseException as e:  # se relanza en el hilo del agente
+            box["error"] = e
+        finally:
+            done.set()
+
+    threading.Thread(target=run, daemon=True, name="smartorch-chat").start()
+    started = time.time()
+    while not done.wait(10.0):
+        yield _tag({"type": "heartbeat", "waiting": round(time.time() - started)}, tag)
+    if "error" in box:
+        raise box["error"]
+    return box.get("message") or {"role": "assistant", "content": ""}
+
+
 def _loop(convo: list[dict], st: RunState, specs: list[dict], user_text: str, limit: int,
           tag: Optional[str], depth: int):
     """Bucle de pasos. Emite eventos y devuelve (respuesta final, pasos)."""
@@ -193,7 +217,7 @@ def _loop(convo: list[dict], st: RunState, specs: list[dict], user_text: str, li
         if changed:
             yield _tag({"type": "compact", "before": used, "after": _size(convo)}, tag)
         try:
-            message = _chat(st.model, convo, specs, st.eff, session_id=st.session_id)
+            message = yield from _chat_with_progress(st, convo, specs, tag)
         except budget_mod.BudgetExceeded as e:
             st.errored = True
             final = f"⛔ {e}"
