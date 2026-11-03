@@ -185,6 +185,43 @@ function verify(target) {
   return run(cmd, [...base, "verify-pat", pkg.publisher, "-p", tokens.vsce]);
 }
 
+const AGREEMENT_HELP = `
+[ERROR] Open VSX exige firmar el Eclipse Foundation Open VSX Publisher Agreement.
+Es un tramite legal de una sola vez (el token no lo sustituye):
+
+  1) Crea una cuenta en https://accounts.eclipse.org/user/register
+     IMPORTANTE: rellena el campo "GitHub Username" con el MISMO usuario de GitHub
+     con el que entras a open-vsx.org.
+  2) Entra en https://open-vsx.org con GitHub.
+  3) Ve a https://open-vsx.org/user-settings/profile y pulsa "Log in with Eclipse";
+     autoriza la conexion.
+  4) En esa misma pagina pulsa "Show Publisher Agreement", lee y pulsa "Agree".
+  5) Vuelve a https://open-vsx.org/user-settings/tokens y genera un token nuevo.
+  6) Relanza la publicacion con OVSX_PAT actualizado.
+
+No hace falta firmar el Eclipse Contributor Agreement (ECA); ese es para contribuir
+codigo a proyectos de Eclipse, no para publicar extensiones.`;
+
+function ensureNamespace() {
+  const [cmd, ...base] = ovsx();
+  const res = spawnSync(cmd, [...base, "create-namespace", pkg.publisher], {
+    cwd: root,
+    env: { ...process.env, OVSX_PAT: tokens.ovsx },
+    encoding: "utf8",
+    shell: true,
+    timeout: 60000,
+  });
+  const out = `${res.stdout || ""}${res.stderr || ""}`;
+  if (res.status === 0) return true;
+  if (/already exists|already created|already registered/i.test(out)) return true;
+  if (/Publisher Agreement|Eclipse Foundation account/i.test(out)) {
+    console.error(AGREEMENT_HELP);
+    return false;
+  }
+  console.error(`\n[ERROR] No se pudo crear/verificar el namespace '${pkg.publisher}':\n${out.trim().slice(0, 600)}`);
+  return false;
+}
+
 (async () => {
   console.log(`\nSmartOrch ${version} - ${extensionId} - target=${opts.target}`);
   if (opts.dryRun) console.log("[dry-run] no se publicara nada.\n");
@@ -220,6 +257,10 @@ function verify(target) {
     }
     if (opts.dryRun) {
       console.log(`\n[dry-run] publicaria ${vsix} en ${label}.`);
+      continue;
+    }
+    if (target === "ovsx" && !ensureNamespace()) {
+      failed++;
       continue;
     }
     console.log(`\n[2/3] Publicando en ${label}...`);

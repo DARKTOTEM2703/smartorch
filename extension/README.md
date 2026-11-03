@@ -137,7 +137,19 @@ npm run publish:ovsx   # solo Open VSX (VSCodium, Cursor, Windsurf, Antigravity)
 - `--no-build` usa el VSIX de `dist/`; `--dry-run` muestra el plan sin publicar; `--verify` comprueba token/namespace.
 - Sube `version` en `package.json` antes de una release nueva: si ya existe en un registry, se salta.
 - En CI: define `VSCE_PAT` y `OVSX_PAT` en GitHub → Settings → Secrets → Actions; `release.yml` publica al empujar un tag `v*` (o a mano con *Run workflow*).
-- **Open VSX** necesita el namespace `smartorch` creado en https://open-vsx.org/user-settings/namespaces y un token en https://open-vsx.org/user-settings/tokens.
+
+### Open VSX: Publisher Agreement (obligatorio)
+
+Si al publicar ves *“You must log in with an Eclipse Foundation account and sign a Publisher Agreement”*, falta un trámite legal de una sola vez:
+
+1. Crea una cuenta en https://accounts.eclipse.org/user/register e indica tu **GitHub Username** (el mismo con el que entras a open-vsx.org).
+2. Entra en https://open-vsx.org con GitHub.
+3. En https://open-vsx.org/user-settings/profile pulsa **Log in with Eclipse** y autoriza.
+4. En esa misma página pulsa **Show Publisher Agreement** → lee → **Agree**.
+5. Genera un token nuevo en https://open-vsx.org/user-settings/tokens y actualiza `OVSX_PAT`.
+6. El namespace se crea automáticamente con `ovsx create-namespace smartorch` (el script lo hace).
+
+No confundir con el **Eclipse Contributor Agreement (ECA)**: ese es para contribuir código a Eclipse, no para publicar.
 
 ---
 
