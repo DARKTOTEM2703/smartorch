@@ -103,6 +103,23 @@ SmartOrch detecta tu hardware y sugiere el stack óptimo:
 
 ---
 
+## Instalar en forks de VS Code (Open VSX)
+
+SmartOrch también se publica en [Open VSX](https://open-vsx.org/extension/smartorch/smartorch), el registry que usan **VSCodium, Cursor, Windsurf y Antigravity**.
+
+- **Galería**: abre Extensiones, busca «SmartOrch» e instala.
+- **CLI**:
+  ```bash
+  codium --install-extension smartorch.smartorch
+  cursor --install-extension smartorch.smartorch
+  windsurf --install-extension smartorch.smartorch
+  ```
+- **Manual**: descarga `smartorch-<versión>.vsix` y usa «Install from VSIX…» (o `code --install-extension smartorch-<versión>.vsix`).
+- Si tu fork apunta al Marketplace de Microsoft, instala el VSIX manualmente; el resto usa Open VSX por defecto.
+- **Requisitos**: Python 3.10+, Ollama y el servidor SmartOrch; el onboarding de la extensión te guía paso a paso.
+
+---
+
 ## Publicar en Open VSX (desarrollo)
 
 Open VSX es el registry que usan **Antigravity**, Cursor, VSCodium y otros forks de VS Code.

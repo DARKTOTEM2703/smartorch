@@ -45,6 +45,11 @@
       "url": "https://img.shields.io/badge/Ollama-local%20AI-blue",
       "href": "https://ollama.com",
       "description": "Powered by Ollama"
+    },
+    {
+      "url": "https://img.shields.io/open-vsx/v/smartorch/smartorch",
+      "href": "https://open-vsx.org/extension/smartorch/smartorch",
+      "description": "Open VSX"
     }
   ],
   "repository": {
