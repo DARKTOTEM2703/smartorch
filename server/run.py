@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-SmartOrch v2.0 — Inicia el servidor con todo automático.
+SmartOrch — Inicia el servidor con todo automático.
 
 Uso:
   python run.py                          # auto-detecta workspace VS Code

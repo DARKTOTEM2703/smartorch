@@ -46,7 +46,7 @@ project/
 ### Requisitos
 ```bash
 pip install pytest fastapi pydantic
-# SmartOrch server corriendo en http://localhost:8700
+# SmartOrch server corriendo en http://localhost:8080
 ```
 
 ### Correr todas las tareas

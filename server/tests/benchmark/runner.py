@@ -11,7 +11,7 @@ Uso:
   python runner.py --effort maximo          # nivel de esfuerzo (rapido|normal|maximo)
   python runner.py --type bugfix            # solo tareas de un tipo
   python runner.py --dry-run               # muestra las tareas sin ejecutarlas
-  python runner.py --server http://localhost:8700  # URL del servidor SmartOrch
+  python runner.py --server http://localhost:8080  # URL del servidor SmartOrch
 
 Ablacion (compara con/sin tecnicas):
   python runner.py --ablate rapido,normal,maximo   # corre con 3 niveles y compara
@@ -306,8 +306,8 @@ def generate_report(results: list[dict], efforts: list[str]) -> str:
 
 def main():
     parser = argparse.ArgumentParser(description="SmartOrch benchmark runner")
-    parser.add_argument("--server", default="http://localhost:8700",
-                        help="SmartOrch server URL (default: http://localhost:8700)")
+    parser.add_argument("--server", default="http://localhost:8080",
+                        help="SmartOrch server URL (default: http://localhost:8080)")
     parser.add_argument("--task", help="Run only this task id")
     parser.add_argument("--type", dest="task_type", help="Filter by task type (bugfix|feature|refactor|test)")
     parser.add_argument("--effort", default="normal",

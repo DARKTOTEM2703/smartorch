@@ -1,5 +1,5 @@
 @echo off
-echo Iniciando SmartOrch Server...
-cd /d "E:\SMARTORCH"
+rem Arranca el servidor SmartOrch desde la carpeta del script (server/)
+cd /d "%~dp0"
 python run.py
 pause

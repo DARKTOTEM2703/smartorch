@@ -456,7 +456,8 @@
     "sync-ui": "node scripts/sync-ui.js",
     "compile": "node scripts/clean.js && node scripts/sync-ui.js && tsc -p ./",
     "watch": "tsc -watch -p ./",
-    "package": "npm run compile && node scripts/package.js"
+    "package": "npm run compile && node scripts/package.js",
+    "publish:ovsx": "node scripts/publish-ovsx.js"
   },
   "devDependencies": {
     "@types/node": "^20.0.0",

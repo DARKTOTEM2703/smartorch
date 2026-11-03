@@ -1,10 +1,12 @@
-# SmartOrch — Local AI Orchestrator
+# SmartOrch — Local AI Orchestrator (servidor)
 
 > Modelos pequeños. Contexto inteligente. Sin pagar. Sin corporaciones.
 
-SmartOrch convierte modelos de lenguaje locales pequeños (7B-13B) en un asistente de IA poderoso comparable a Claude o GPT-4, usando técnicas de orquestación inteligente: RAG sobre tu código, Chain-of-Thought automático, y routing por tipo de tarea.
+Servidor FastAPI de SmartOrch: convierte modelos locales pequeños (1.5B–14B) en un asistente de programación completo usando orquestación inteligente — RAG sobre tu código, self-critique, PRM, routing por tipo de tarea y agente con herramientas. Opcionalmente puede usar un proveedor cloud en modo híbrido o forzado.
 
-**100% local. 100% gratis. 100% tuyo.**
+**100% local por defecto. Sin telemetría.**
+
+**Versión del servidor**: 3.0.2
 
 ---
 
@@ -12,16 +14,18 @@ SmartOrch convierte modelos de lenguaje locales pequeños (7B-13B) en un asisten
 
 | Herramienta | Modelo | Costo | Privacidad | RAG código |
 |-------------|--------|-------|------------|------------|
-| Claude / GPT | Grande (remoto) | $$$  | ❌ tu código sale | ❌ |
+| Claude / GPT | Grande (remoto) | $$$ | ❌ tu código sale | ❌ |
 | Ollama solo | Pequeño (local) | Gratis | ✅ | ❌ manual |
-| **SmartOrch** | Pequeño (local) | **Gratis** | **✅ nunca sale** | **✅ automático** |
+| **SmartOrch** | Pequeño (local) | **Gratis** | **✅ local por defecto** | **✅ automático** |
 
-### Técnicas aplicadas automáticamente:
-- **RAG (Retrieval-Augmented Generation)** — indexa tu proyecto, inyecta código relevante en cada pregunta
-- **Chain-of-Thought** — fuerza razonamiento paso a paso en modelos pequeños
+### Técnicas aplicadas automáticamente
+
+- **RAG (Retrieval-Augmented Generation)** — indexa tu proyecto e inyecta código relevante en cada pregunta
+- **Self-critique + PRM** — un modelo draft (1.5b) revisa el resultado con rúbricas por tipo de tarea
 - **Task Router** — código → modelo code-specialist, análisis → modelo agent
 - **Context Compressor** — gestiona la ventana de contexto inteligentemente
-- **File Watcher** — reindexia automáticamente cuando guardas cambios
+- **File Watcher** — reindexa automáticamente cuando guardas cambios
+- **Agente con herramientas** — edición de archivos, shell, web, tests y pentest, con niveles de aprobación (`ask`, `auto_edits`, `auto`, `readonly`)
 
 ---
 
@@ -33,17 +37,22 @@ SmartOrch convierte modelos de lenguaje locales pequeños (7B-13B) en un asisten
 
 ### Modelos recomendados
 ```bash
-ollama pull hermes3:8b          # agente sin restricciones, razonamiento
-ollama pull qwen2.5-coder:7b    # especialista en código, autocomplete
+ollama pull qwen2.5-coder:14b   # default del servidor (RTX 2070 8GB)
+ollama pull nomic-embed-text    # embeddings del RAG
 ```
 
 ### Instalar SmartOrch
 ```bash
-git clone https://github.com/tu-usuario/smartorch
-cd smartorch
-pip install -r requirements.txt    # solo stdlib, sin dependencias
-python run.py                      # inicia todo automáticamente
+cd server
+python -m venv .venv
+.venv\Scripts\activate            # Windows
+# source .venv/bin/activate       # Linux/macOS
+
+pip install -e .                  # instala smartorch + dependencias
+# o: pip install -r requirements.txt
 ```
+
+> El servidor **sí tiene dependencias** (FastAPI, Uvicorn, ChromaDB, sentence-transformers, scikit-learn, numpy). El CLI es ligero (solo stdlib), pero el servidor no.
 
 ---
 
@@ -55,6 +64,13 @@ python run.py                         # auto-detecta workspace abierto en VS Cod
 python run.py Z:\mi_proyecto          # workspace explícito
 python run.py --reindex Z:\proyecto   # fuerza reindexado
 python run.py --no-watch              # sin monitoreo de cambios
+python run.py --no-rag                # solo TF-IDF, sin embeddings
+```
+
+También:
+```bash
+smartorch serve            # tras `pip install -e .`
+uvicorn smartorch.api.server:app --port 8080   # servidor directo
 ```
 
 ### Indexar un proyecto manualmente
@@ -64,7 +80,19 @@ python index_project.py ~/mis_proyectos/webapp
 ```
 
 ### Web UI
-Abre `http://localhost:8080` en tu browser — chat completo con historial.
+Abre `http://localhost:8080/` en tu browser — chat, historial, métricas y configuración cloud.
+La documentación interactiva de la API está en `http://localhost:8080/docs`.
+
+### Modos de proveedor
+```bash
+smartorch modo                 # ver modo actual
+smartorch modo local           # solo Ollama (default)
+smartorch modo hibrido         # local; cloud solo si la máquina se satura
+smartorch modo proveedor       # siempre el proveedor cloud activo
+smartorch provider list        # proveedores configurados (keys enmascaradas)
+```
+
+Si el proveedor activo falla (key caída, límite, timeout), el servidor prueba el siguiente proveedor configurado y, si no queda ninguno, cae a Ollama local. Los proveedores sin key, base URL o modelo se omiten.
 
 ---
 
@@ -78,7 +106,7 @@ version: 1.0.0
 models:
   - name: SmartOrch (Auto-Router)
     provider: openai
-    model: hermes3:8b
+    model: qwen2.5-coder:14b
     apiBase: http://localhost:8080/v1
     apiKey: smartorch-local-key
     roles:
@@ -87,12 +115,14 @@ models:
 
   - name: SmartOrch Code
     provider: openai
-    model: qwen2.5-coder:7b
+    model: qwen2.5-coder:14b
     apiBase: http://localhost:8080/v1
     apiKey: smartorch-local-key
     roles:
       - autocomplete
 ```
+
+La extensión propia de SmartOrch (`extension/`) ya viene incluida en el repo y es la forma recomendada.
 
 ---
 
@@ -100,7 +130,7 @@ models:
 
 ```bash
 # En la máquina con GPU (servidor)
-python run.py Z:\mi_proyecto
+SMARTORCH_HOST=0.0.0.0 python run.py Z:\mi_proyecto
 
 # Desde laptop u otra máquina
 curl http://192.168.1.14:8080/health
@@ -112,19 +142,28 @@ Cualquier herramienta compatible con OpenAI API funciona apuntando a:
 - **URL:** `http://<IP>:8080/v1`
 - **API Key:** `smartorch-local-key` (o define `SMARTORCH_API_KEY`)
 
+> El host por defecto es `127.0.0.1` (solo local). Para exponerlo en la red, define `SMARTORCH_HOST=0.0.0.0`.
+
 ---
 
 ## API endpoints
 
 | Método | Endpoint | Descripción |
 |--------|----------|-------------|
-| GET | `/` | Web UI (chat) |
-| GET | `/health` | Estado del servidor |
+| GET | `/health` | Estado del servidor (sin auth) |
 | GET | `/v1/models` | Lista de modelos (formato OpenAI) |
-| POST | `/v1/chat/completions` | Chat principal (formato OpenAI) |
+| POST | `/v1/chat/completions` | Chat principal (SSE opcional) |
 | POST | `/v1/completions` | Completions legacy |
+| POST | `/smartorch/agent/run` | Agente con herramientas (SSE) |
+| GET | `/smartorch/conversations` | Historial de conversaciones |
+| GET | `/smartorch/learning` | Estadísticas de aprendizaje |
+| POST | `/smartorch/learning/export` | Exportar dataset JSONL |
 | GET | `/smartorch/status` | Estado interno + índice |
-| POST | `/smartorch/index` | Indexar directorio via API |
+| GET | `/smartorch/metrics` | Métricas de uso |
+| GET | `/smartorch/providers/catalog` | Catálogo de proveedores cloud |
+| GET/POST | `/smartorch/cloud-config` | Configuración cloud (UI) |
+
+Autenticación: `Authorization: Bearer <SMARTORCH_API_KEY>` (default `smartorch-local-key`).
 
 ---
 
@@ -132,23 +171,38 @@ Cualquier herramienta compatible con OpenAI API funciona apuntando a:
 
 ```env
 OLLAMA_URL=http://localhost:11434
-MODEL_CODE=qwen2.5-coder:7b
-MODEL_AGENT=hermes3:8b
-MODEL_CHAT=hermes3:8b
-SMARTORCH_HOST=0.0.0.0
+MODEL_CODE=qwen2.5-coder:14b
+MODEL_AGENT=qwen2.5-coder:14b
+MODEL_CHAT=qwen2.5-coder:14b
+MODEL_DRAFT=qwen2.5-coder:1.5b
+MODEL_COMPRESS=qwen2.5-coder:7b
+SMARTORCH_HOST=127.0.0.1
 SMARTORCH_PORT=8080
 SMARTORCH_API_KEY=smartorch-local-key
-MAX_CONTEXT_CHARS=6000
-AGENT_WORK_DIR=~
+SMARTORCH_DATA_DIR=~/.smartorch
+MAX_CONTEXT_CHARS=20000
+CLOUD_PROVIDER=auto
 ```
+
+Otras variables útiles: `OLLAMA_NUM_GPU` (-1 auto, 0 CPU), `OLLAMA_KEEP_ALIVE` (segundos), `OPENCODE_GO_API_KEY` / `OPENCODE_GO_BASE_URL` / `OPENCODE_GO_MODEL`, y las keys de los demás proveedores cloud (`OPENAI_API_KEY`, `OPENROUTER_API_KEY`, `GROQ_API_KEY`, `DEEPSEEK_API_KEY`…).
 
 ---
 
 ## Lenguajes soportados
 
-Python, JavaScript, TypeScript, Go, Rust, Java, C/C++, C#, Ruby, PHP,
-Kotlin, Swift, Shell/Bash, PowerShell, HTML, CSS/SCSS, Vue, Svelte,
-Markdown, YAML, JSON, TOML y más.
+Python, JavaScript, TypeScript, Go, Rust, Java, Kotlin, Scala, C/C++, C#, Ruby, PHP,
+Swift, Dart, Lua, R, Elixir, Haskell, Shell/Bash, PowerShell, SQL, HTML, CSS/SCSS/Sass/Less,
+Vue, Svelte, Astro, Markdown, YAML, JSON, TOML, XML, Terraform y más.
+
+---
+
+## Tests
+
+```bash
+python -m pytest tests/ -v                    # suite completa
+python -m pytest tests/test_agent_loop.py -v  # un módulo
+cd tests/benchmark && python runner.py        # benchmark de 10 tareas reales
+```
 
 ---
 

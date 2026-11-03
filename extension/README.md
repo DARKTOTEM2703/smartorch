@@ -4,7 +4,7 @@
 
 SmartOrch convierte tu máquina en un asistente de IA completo usando modelos Ollama. Mismo pipeline que herramientas de pago (self-critique, PRM, RAG, structured reasoning) — corriendo en local.
 
-**Versión**: 3.0.1
+**Versión**: 3.0.2
 
 ---
 
@@ -13,11 +13,11 @@ SmartOrch convierte tu máquina en un asistente de IA completo usando modelos Ol
 | Capacidad | Detalle |
 |---|---|
 | **Chat con streaming** | Respuestas en tiempo real con estado del pipeline |
-| **"Pensando…" plegable** | El razonamiento del modelo se muestra en un bloque que puedes expandir/colapsar |
+| **"Pensando…" plegable** | El razonamiento del modelo (p. ej. DeepSeek R1) se muestra en un bloque que puedes expandir/colapsar |
 | **Autocompletado inline** | Sugerencias mientras escribes (como Copilot) |
 | **RAG automático** | Indexa tu workspace y recupera contexto relevante |
 | **Modos Local / Híbrido / Proveedor** | Elige si SmartOrch es 100% local, usa cloud solo al saturarse, o siempre usa tu proveedor cloud |
-| **Multi-proveedor cloud** | OpenCode Go, OpenRouter, OpenAI, Groq, DeepSeek… configurables desde la web o la CLI |
+| **Multi-proveedor cloud + fallback** | OpenCode Go, OpenRouter, OpenAI, Groq, DeepSeek… configurables desde la web o la CLI; si el proveedor activo falla, se prueba el siguiente y, si no hay ninguno, se cae a Ollama local |
 | **Self-critique + PRM** | Un modelo draft (1.5b) critica el resultado; el mejor candidato gana |
 | **Multi-pass refinement** | El código pasa por una segunda pasada de autocrítica antes de entregarse (esfuerzo máximo) |
 | **Ensemble voting** | Dos modelos compiten — gana el mejor (esfuerzo máximo) |
@@ -100,6 +100,28 @@ SmartOrch detecta tu hardware y sugiere el stack óptimo:
 - **Sin suscripción** — modelos abiertos, corre offline
 - **Especializado** — prompts SOLID/DRY, YARA, Sigma, C2 integrados
 - **Escalable** — mismo pipeline que herramientas enterprise, en local — o híbrido cloud cuando tú lo decidas
+
+---
+
+## Publicar en Open VSX (desarrollo)
+
+Open VSX es el registry que usan **Antigravity**, Cursor, VSCodium y otros forks de VS Code.
+
+1. Crea el namespace `smartorch` en https://open-vsx.org/user-settings/namespaces
+2. Genera un token en https://open-vsx.org/user-settings/tokens
+3. Publica:
+
+```powershell
+cd extension
+$env:OVSX_PAT = "tu-token"
+npm run publish:ovsx
+```
+
+- `npm run publish:ovsx -- --no-build` publica el VSIX ya compilado en `dist/` (sin recompilar).
+- `npm run publish:ovsx -- --verify` comprueba token y namespace al terminar.
+- El script **no** permite republicar una versión que ya existe: sube `version` en `package.json` antes de cada release. El token se lee de `OVSX_PAT` y nunca se imprime.
+
+En Antigravity aparecerá al buscar “SmartOrch” en Extensiones (Open VSX); también puedes instalar `dist/smartorch-<versión>.vsix` con **Install from VSIX**.
 
 ---
 

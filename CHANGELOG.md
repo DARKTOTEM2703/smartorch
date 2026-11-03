@@ -2,82 +2,122 @@
 
 All notable changes to SmartOrch are documented here.
 
-## [Unreleased]
+## [3.0.2] — 2026-11-03
 
 ### Added
-- **"Pensando…" colapsable en el chat**: en modo `/ask` con effort que activa thinking, el servidor emite el razonamiento como evento `thinking` (`_thought_chunks` ya no lo descarta) y la UI lo muestra como un bloque plegable `💭 Pensando · Xs` (markdown) encima de la respuesta; visible igual en la web y en el panel de VS Code (misma fuente en `media/chat`)
-
-### Added
-- **OpenCode Go provider**: `OPENCODE_GO_API_KEY`/`OPENCODE_GO_BASE_URL`/`OPENCODE_GO_MODEL` in `config.py`; seeded as provider `opencode-go` on first run (legacy `CLOUD_PROVIDER=opencode` is normalized to `opencode-go`); selectable from the web UI (catalog → "OpenCode Go") or `cloud_config.json`
-- **OpenCode client headers**: all requests to `opencode.ai` send `User-Agent: smartorch/<version>` and a stable `x-opencode-session` per conversation (threaded from `conversation_id` through the agent loop); other providers also get the self-identifying UA
-- **Provider catalog**: `opencode-go` entry added to `PROVIDER_CATALOG` (one-click add in the UI)
-- **Unit tests** for session id normalization, OpenCode headers, env seeding, legacy migration and forced-provider selection (test_providers.py)
+- **Modo de aprobación `auto`**: el agente edita archivos y ejecuta comandos sin pedir confirmación (`--approval auto`, selector «Auto — edita y ejecuta comandos» en la web); los comandos destructivos conocidos (`rm`, `git clean`, `git reset --hard`, `del /s`…) se bloquean antes de ejecutarse
+- **Fallback entre proveedores cloud**: si el proveedor activo falla (key caída, límite, timeout), se prueba el siguiente proveedor configurado y, si no queda ninguno, se cae a Ollama local (`_configured_targets` en `providers.py`)
+- **Thinking de DeepSeek R1**: `reasoning_content`/`reasoning` del proveedor se emite como evento `thinking` y la UI lo muestra plegado
+- **Cancelación real**: el botón Detener interrumpe la tarea y las esperas de aprobación (`RunState.cancelled`)
+- **Lock por workspace**: solo una ejecución del agente a la vez por proyecto (`_claim_root`/`_release_root`), para que web, CLI y VS Code no se pisen edits ni rollbacks
+- Tests de fallback de proveedores y de lock por workspace
 
 ### Changed
-- `CLOUD_PROVIDER` now accepts `auto | ollama | "<provider_id>"` (e.g. `opencode-go`); unseeded ids degrade to `auto`
-- `providers.chat/chat_stream/cloud_agent_chat/cloud_agent_json` accept an optional `session_id`
+- Aprobaciones: timeout por defecto 300 s → 90 s (`AGENT_APPROVAL_TIMEOUT`)
+- Snapshots del agente: registra los archivos creados y omite los que superan el tamaño máximo, para poder deshacer/restaurar correctamente
+- Rediseño visual de la web: marca SmartOrch navy + cyan/azul eléctrico
+- Icono del Marketplace actualizado al logo nuevo (`extension/media/smartorch-logo.png`)
+- Créditos corregidos: autor Jafeth Gamboa en README y LICENSE
+- El VSIX se empaqueta en `extension/dist/smartorch-<versión>.vsix` (`npm run package`); `install.py` ya busca ahí (con fallback a la ubicación antigua)
+- Versión del servidor alineada a 3.0.2 (`pyproject.toml` y `__version__`)
+
+---
+
+## [3.0.1] — 2026-11-03
+
+### Added
+- **Modos Local / Híbrido / Proveedor** visibles y elegibles en web (modal de configuración cloud), CLI (`smartorch modo local|hibrido|proveedor`) y VS Code (comando «SmartOrch: Modo de proveedor», QuickPick); el status bar muestra el modo actual
+- **OpenCode Go provider**: `OPENCODE_GO_API_KEY` / `OPENCODE_GO_BASE_URL` / `OPENCODE_GO_MODEL` en `config.py`; se siembra como proveedor `opencode-go` en la primera ejecución (el legacy `CLOUD_PROVIDER=opencode` se normaliza a `opencode-go`); seleccionable desde la web (catálogo → «OpenCode Go») o `cloud_config.json`
+- **OpenCode client headers**: todas las peticiones a `opencode.ai` envían `User-Agent: smartorch/<versión>` y un `x-opencode-session` estable por conversación (desde el `conversation_id` del agente); el resto de proveedores también recibe UA identificable
+- **Catálogo de proveedores**: entrada `opencode-go` en `PROVIDER_CATALOG` (alta de un clic en la UI) y configuración cloud multi-API
+- **Multi-provider routing + resource monitor + configuración cloud en la web**
+- **"Pensando…" colapsable en el chat**: en modos con thinking, el servidor emite el razonamiento como evento `thinking` (`_thought_chunks` ya no lo descarta) y la UI lo muestra como un bloque plegable `💭 Pensando · Xs` (markdown) encima de la respuesta; igual en la web y en el panel de VS Code (misma fuente en `media/chat`)
+- **Unit tests** para normalización de session id, headers de OpenCode, siembra por env, migración legacy y selección forzada de proveedor (`test_providers.py`)
+
+### Changed
+- `CLOUD_PROVIDER` acepta `auto | ollama | "<provider_id>"` (p. ej. `opencode-go`); los ids sin sembrar degradan a `auto`
+- `providers.chat/chat_stream/cloud_agent_chat/cloud_agent_json` aceptan un `session_id` opcional
+- El 404 del servidor muestra un mensaje claro pidiendo reiniciar (endpoints `cloud-config`/catálogo ausentes en el proceso viejo)
+
+### Fixed
+- Hardening del agente tras auditoría completa; suite de tests reparada
+
+---
+
+## [3.0.0] — 2026-10-21
+
+### Added
+- **Módulos de seguridad**: SAST, detección de secretos, análisis de dependencias, reglas YARA y análisis de binarios (`smartorch/security/`)
+- **ROM as RAM + optimizaciones demoscene** para reducir el uso de contexto y memoria en modelos pequeños
+- **Loop del agente dividido en módulos** (`loop.py`, `execute.py`, `parsing.py`, `quality.py`, `failure.py`, `snapshot.py`, `symbols_edit.py`, `testgen.py`)
+- **Métricas del servidor** (`/smartorch/metrics`, `/smartorch/usage`, `/smartorch/cache`)
+
+### Fixed
+- `PENTEST_SPECS`: se agregaron los specs JSON que faltaban para las 5 herramientas de pentest
 
 ---
 
 ## [2.2.0] — 2026-10-21
 
 ### Added
-- **Anti-hallucination preflight**: before `edit_function`/`add_to_class`, verifies the function/class exists in the file; shows fuzzy-matched suggestions if not found (prevents wasted tool calls on hallucinated names)
-- **Error pattern memory**: `learning.db` gains an `error_patterns` table; on each retry failure the error type is recorded; on success the winning fix strategy is stored; `_retry_hint()` injects known strategies for that error type
-- **Speculative drafting**: in maximo effort, the 1.5b draft model generates a concrete code patch before the 14b acts — gives the main model a starting point and reduces cold-start exploration
-- **5 new unit tests** for error pattern memory (33/33 pass)
+- **Anti-hallucination preflight**: antes de `edit_function`/`add_to_class`, verifica que la función/clase exista en el archivo; muestra sugerencias con fuzzy matching si no la encuentra (evita llamadas al vacío con nombres inventados)
+- **Memoria de patrones de error**: `learning.db` gana una tabla `error_patterns`; en cada reintento fallido se registra el tipo de error y, al acertar, la estrategia de fix ganadora; `_retry_hint()` inyecta estrategias conocidas para ese tipo de error
+- **Speculative drafting**: en esfuerzo máximo, el draft 1.5b genera un parche concreto antes de que actúe el 14b — reduce la exploración en frío
+- **Ensemble voting + backtracking inteligente**
+- **TDD automático, RAG por call-graph, confidence scoring y scratchpad pass**
+- **5 tests unitarios** para la memoria de patrones de error (33/33 pasan)
 
 ---
 
 ## [2.1.0] — 2026-10-20
 
 ### Added
-- **Self-critique**: draft model (1.5b) reviews solutions with task-type rubrics before delivering
-- **PRM (Process Reward Model)**: on max effort bugfixes, compares candidates and picks the best
-- **Structured reasoning**: per-task-type prompts force root-cause → minimal-change → verification
-- **Few-shot dynamic learning**: injects similar successful examples from local SQLite history
-- **ML dataset export**: JSONL Alpaca format for LoRA fine-tuning with unsloth
-- **Security RAG**: HackTricks + PayloadsAllTheThings indexed locally in ChromaDB (E:\smartorch-project\rag-data\)
-- **Pentest mode**: nmap, gobuster, ffuf, sqlmap, nikto tools via `--pentest` flag
-- **Context bar**: live usage indicator in CLI terminal and web UI
-- **Native VS Code diff**: auto-opens diff view when agent proposes file changes
-- **Web tools**: web_search and web_fetch available in agent loop
-- **Install wizard**: `python install.py` sets up everything in one command with auto RAM detection
-- **CLI commands**: `/learn`, `/export`, `/rag-index`, `/rag-status` in REPL
-- **Unit tests**: 28 tests for learning.py and critique.py (28/28 pass)
+- **Self-critique**: el modelo draft (1.5b) revisa las soluciones con rúbricas por tipo de tarea antes de entregarlas
+- **PRM (Process Reward Model)**: en bugfixes de esfuerzo máximo compara candidatos y elige el mejor
+- **Structured reasoning**: prompts por tipo de tarea que fuerzan causa-raíz → cambio mínimo → verificación
+- **Few-shot dinámico**: inyecta ejemplos exitosos similares desde el historial SQLite local
+- **Export de dataset ML**: formato JSONL Alpaca para fine-tuning LoRA con unsloth
+- **RAG de seguridad**: HackTricks + PayloadsAllTheThings indexados localmente en ChromaDB (los datos se indexan en la máquina del usuario; no están en el repo)
+- **Modo pentest**: herramientas nmap, gobuster, ffuf, sqlmap y nikto vía `--pentest`
+- **Barra de contexto**: indicador de uso en vivo en la CLI y en la web
+- **Diff nativo en VS Code**: abre la vista diff cuando el agente propone cambios
+- **Herramientas web**: `web_search` y `web_fetch` disponibles en el loop del agente
+- **Wizard de instalación**: `python install.py` configura todo con un comando y detecta la RAM
+- **Comandos CLI**: `/learn`, `/export`, `/rag-index`, `/rag-status` en el REPL
+- **Tests unitarios**: 28 tests para `learning.py` y `critique.py` (28/28 pasan)
 
 ### Changed
-- Default model bumped to `qwen2.5-coder:14b` (optimized for RTX 2070 8GB)
-- `install.py` auto-detects RAM and recommends the best model
-- `pyproject.toml` updated with full Marketplace metadata
-- Extension description updated for VS Code Marketplace
+- Modelo por defecto a `qwen2.5-coder:14b` (optimizado para RTX 2070 8GB)
+- `install.py` auto-detecta la RAM y recomienda el mejor modelo
+- `pyproject.toml` con metadata completa para publicación
+- Descripción de la extensión actualizada para VS Code Marketplace
 
 ### Fixed
-- `[llm_start]` step label now shows `[generando]` in CLI instead of raw key
-- Task type detection order: security and test now take priority over feature
+- La etiqueta `[llm_start]` muestra `[generando]` en la CLI en vez de la clave cruda
+- Orden de detección de tipo de tarea: seguridad y tests ahora tienen prioridad sobre feature
 
 ---
 
 ## [2.0.0] — 2026-10-06
 
 ### Added
-- Agent loop with Ollama native tool calling
+- Agent loop con tool calling nativo de Ollama
 - FastAPI + SSE streaming
-- Context compressor (7b compress model)
-- Effort levels: rápido / normal / máximo
-- RAG over codebase (ChromaDB + sentence-transformers)
-- VS Code extension: chat webview, project tree, diff view
-- CLI REPL with slash commands
-- Conversation history (SQLite)
-- Experience memory per project
-- Project map (AI-generated summaries per file)
-- Code graph (call/import analysis)
+- Context compressor (modelo 7b)
+- Niveles de esfuerzo: rápido / normal / máximo
+- RAG sobre el codebase (ChromaDB + sentence-transformers)
+- Extensión VS Code: chat webview, árbol de proyecto, vista diff
+- REPL de CLI con slash commands
+- Historial de conversaciones (SQLite)
+- Memoria de experiencia por proyecto
+- Project map (resúmenes de archivo generados por IA)
+- Code graph (análisis de llamadas/imports)
 
 ---
 
 ## [1.0.0] — 2026-09-01
 
 ### Added
-- Initial release: basic Ollama chat integration
-- FastAPI server
-- Simple VS Code webview
+- Release inicial: integración básica de chat con Ollama
+- Servidor FastAPI
+- Webview simple para VS Code

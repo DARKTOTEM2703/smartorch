@@ -1,8 +1,15 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+- Script `npm run publish:ovsx` (`scripts/publish-ovsx.js`): empaqueta y publica en Open VSX usando `OVSX_PAT`, avisa si la versión ya existe y no expone el token en la línea de comandos
+
 ## [3.0.2] — 2026-11-03
+- Rediseño visual de la web (marca navy + cyan/azul eléctrico)
 - Icono del Marketplace actualizado al logo nuevo (`media/smartorch-logo.png`)
 - Créditos corregidos: autor Jafeth Gamboa en README y LICENSE
+- El VSIX se empaqueta en `dist/smartorch-<versión>.vsix` (`npm run package`)
 
 ## [3.0.1] — 2026-11-03
 - Pensando visible: bloque plegable con el razonamiento del modelo antes de la respuesta (web y VS Code; misma fuente en `media/chat`)

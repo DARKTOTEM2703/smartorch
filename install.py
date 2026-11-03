@@ -70,7 +70,7 @@ def _recommend_model(ram_gb: float) -> str:
 HERE = os.path.dirname(os.path.abspath(__file__))
 SERVER_DIR = os.path.join(HERE, "server")
 VENV_DIR = os.path.join(SERVER_DIR, ".venv")
-PORT = 8700
+PORT = int(os.environ.get("SMARTORCH_PORT", "8080"))
 OLLAMA_URL = f"http://localhost:11434"
 SERVER_URL = f"http://localhost:{PORT}/smartorch/health"
 
@@ -91,7 +91,8 @@ VSCODE_CLI = (
     if IS_WIN else shutil.which("code") or "code"
 )
 
-VSIX_PATH = os.path.join(HERE, "extension", "smartorch-*.vsix")
+VSIX_PATH = os.path.join(HERE, "extension", "dist", "smartorch-*.vsix")
+VSIX_PATH_LEGACY = os.path.join(HERE, "extension", "smartorch-*.vsix")
 
 
 def _c(text, color):
@@ -209,13 +210,13 @@ def step_extension(skip: bool):
         return
 
     import glob
-    vsix_files = glob.glob(VSIX_PATH)
+    vsix_files = glob.glob(VSIX_PATH) or glob.glob(VSIX_PATH_LEGACY)
     cli = VSCODE_CLI if IS_WIN else (shutil.which("code") or "")
 
     if not vsix_files:
         _warn("No se encontro el archivo .vsix compilado.")
-        _info("Para compilar: cd extension && npm install && npx vsce package")
-        _info(f"Luego instala con: {cli} --install-extension extension/smartorch-*.vsix")
+        _info("Para compilar: cd extension && npm install && npm run package")
+        _info(f"Luego instala con: {cli} --install-extension extension/dist/smartorch-*.vsix")
         return
 
     if not os.path.exists(cli if IS_WIN else cli):
@@ -244,17 +245,20 @@ def step_server():
     _info(f"Arrancando servidor en puerto {PORT}...")
     python = _python()
     log = os.path.join(HERE, "smartorch-server.log")
+    # run.py es el entrypoint documentado (singleton + auto-detección de workspace + indexado TF-IDF)
+    env = dict(os.environ, SMARTORCH_PORT=str(PORT))
+    run_py = os.path.join(SERVER_DIR, "run.py")
     if IS_WIN:
         subprocess.Popen(
-            [python, "-m", "smartorch.api.server", "--port", str(PORT)],
+            [python, run_py],
             cwd=SERVER_DIR, stdout=open(log, "w"), stderr=subprocess.STDOUT,
-            creationflags=subprocess.DETACHED_PROCESS,
+            creationflags=subprocess.DETACHED_PROCESS, env=env,
         )
     else:
         subprocess.Popen(
-            [python, "-m", "smartorch.api.server", "--port", str(PORT)],
+            [python, run_py],
             cwd=SERVER_DIR, stdout=open(log, "w"), stderr=subprocess.STDOUT,
-            start_new_session=True,
+            start_new_session=True, env=env,
         )
 
     for _ in range(15):
@@ -299,21 +303,20 @@ def _print_summary(model: str):
     print(_c("\n" + "=" * 60, "bold"))
     print(_c("  SmartOrch instalado correctamente", "green"))
     print(_c("=" * 60, "bold"))
-    python = _python()
     print(f"""
   Modelo activo : {model}
   Servidor      : http://localhost:{PORT}
-  UI web        : http://localhost:{PORT}/smartorch/ui
+  UI web        : http://localhost:{PORT}/   (chat)   |   http://localhost:{PORT}/docs   (API)
 
   Para iniciar el servidor manualmente:
-    {python} -m smartorch.api.server
+    cd server && python run.py        (o: smartorch serve, si instalaste el paquete)
 
   Para usar el CLI:
-    {python} -m smartorch.cli
+    smartorch                         (o: python -m smartorch.cli desde server/)
 
   Para instalar la extension de VS Code:
-    cd extension && npm install && npx vsce package
-    {VSCODE_CLI} --install-extension extension/smartorch-*.vsix
+    cd extension && npm install && npm run package
+    {VSCODE_CLI} --install-extension extension/dist/smartorch-*.vsix
 """)
 
 
