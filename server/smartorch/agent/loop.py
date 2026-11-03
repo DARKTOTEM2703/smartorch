@@ -419,7 +419,9 @@ def _run(root: Path, messages: list[dict], model: Optional[str] = None, approval
             overview = analysis.overview(analysis.get_profile(str(root)), 8000 if big_ctx else 1800)
         except Exception:
             overview = "(sin análisis disponible)"
-        summary = codegraph.repo_map(str(root), user_text, 24000 if big_ctx else 5000)
+        summary = ""
+        if big_ctx or len(_project_files_cached(st)) >= 20:
+            summary = codegraph.repo_map(str(root), user_text, 24000 if big_ctx else 5000)
         if not summary:
             summary = projectmap.render(str(root), 16000 if big_ctx else 1400)
         if summary:
