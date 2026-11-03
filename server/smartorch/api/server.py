@@ -116,6 +116,15 @@ async def verify_key(authorization: Optional[str] = Header(None)):
         raise HTTPException(status_code=401, detail="API key inválida")
 
 
+def _pentest_authorized(confirmed: bool = False) -> bool:
+    """Pentest solo con confirmación explícita del usuario o SMARTORCH_PENTEST_AUTHORIZED=1."""
+    if confirmed:
+        return True
+    return os.environ.get("SMARTORCH_PENTEST_AUTHORIZED", "").strip().lower() in (
+        "1", "true", "yes", "si", "sí",
+    )
+
+
 # ── Schemas ──────────────────────────────────────────────────────────────────
 class Message(BaseModel):
     role: str
@@ -231,7 +240,15 @@ async def usage():
     """Consumo de tokens de esta sesión — como OpenAI/Anthropic usage endpoint."""
     from smartorch.core import cache as resp_cache
     from smartorch.core import failures as failure_log
+    from smartorch.core import budget as budget_mod
     fstats = failure_log.get_stats()
+    entries = failure_log.get_recent(500)
+    costs = [
+        budget_mod.estimate_cost(e.get("model", ""), e.get("prompt_tokens", 0),
+                                 e.get("cached_tokens", 0), e.get("completion_tokens", 0))
+        for e in entries
+    ]
+    priced = [c for c in costs if c is not None]
     uptime_s  = int(time.time() - _usage["session_start"])
     total_tok = _usage["total_prompt_tokens"] + _usage["total_completion_tokens"]
     reqs      = max(_usage["total_requests"], 1)
@@ -255,6 +272,18 @@ async def usage():
             "cached_tokens":  fstats["cached_tokens"],
             "cache_hit_pct":  round(fstats["cached_tokens"] / fstats["prompt_tokens"] * 100, 1) if fstats["prompt_tokens"] else 0.0,
             "by_provider":    fstats["by_provider"],
+        },
+        "budget": {
+            "max_task_tokens":     budget_mod.MAX_TASK,
+            "max_day_tokens":      budget_mod.MAX_DAY,
+            "warn_pct":            budget_mod.WARN_PCT,
+            "today":               budget_mod.today(),
+            "estimated_cost_usd":  round(sum(priced), 4) if priced else None,
+        },
+        "context": {
+            "effective_tokens": providers.active_context_window(),
+            "cap_tokens":       getattr(providers, "CLOUD_CONTEXT_CAP", None),
+            "local_num_ctx":    effort_mod.current().num_ctx,
         },
         "cache": {
             "entries":       cs["entries"],
@@ -554,12 +583,14 @@ async def export_dataset():
 
 @app.get("/smartorch/security/status", dependencies=[Depends(verify_key)])
 async def security_rag_status():
-    """Estado del RAG de seguridad (HackTricks + PayloadsAllTheThings)."""
+    """Estado del RAG de seguridad (HackTricks + PayloadsAllTheThings) y binarios de pentest."""
     from smartorch.rag import security as S
+    from smartorch.agent import tools as T
     return {
         "indexed": not S.needs_index(),
         "chunks":  S.chunk_count(),
         "dir":     str(S.RAG_SECURITY_DIR),
+        "pentest_binaries": T.pentest_binaries_status(),
     }
 
 
@@ -695,6 +726,7 @@ class AgentRequest(BaseModel):
     max_steps: Optional[int] = None          # override del tope de pasos (None = esfuerzo)
     web: Optional[bool] = False              # busqueda web (cada consulta se aprueba)
     pentest: Optional[bool] = False          # herramientas de pentesting (nmap, gobuster, sqlmap, ffuf, nikto)
+    pentest_authorized: Optional[bool] = False  # confirmación explícita de autorización escrita
     conversation_id: Optional[str] = None
     source: Optional[str] = "api"
     title: Optional[str] = None
@@ -721,6 +753,12 @@ async def agent_run(req: AgentRequest):
     msgs = [{"role": m.role, "content": m.content} for m in req.messages]
     if not msgs:
         raise HTTPException(status_code=400, detail="messages requeridos")
+    if req.pentest and not _pentest_authorized(bool(req.pentest_authorized)):
+        raise HTTPException(
+            status_code=403,
+            detail=("Pentest requiere autorización explícita. Confirma en la CLI/UI o define "
+                    "SMARTORCH_PENTEST_AUTHORIZED=1 (solo objetivos con permiso escrito)."),
+        )
     workspace = req.workspace or workspaces.current_root()
     _ensure_indexed(workspace)
     workspaces.use_root(workspace)
@@ -774,6 +812,35 @@ async def agent_answer(body: AgentAnswer):
 async def agent_cancel(body: AgentCancel):
     """Detiene la tarea de esa conversación (botón Detener del chat)."""
     return {"cancelled": agent_loop.cancel(body.conversation_id)}
+
+
+class CheckpointUndo(BaseModel):
+    workspace: Optional[str] = None
+    id: Optional[str] = None
+
+
+@app.get("/smartorch/checkpoints", dependencies=[Depends(verify_key)])
+async def checkpoints_list(workspace: Optional[str] = None):
+    """Puntos de deshacer del proyecto (los crea el agente al editar)."""
+    from smartorch.agent import checkpoints
+    root = workspace or workspaces.current_root()
+    if not root:
+        raise HTTPException(status_code=400, detail="indica un workspace")
+    return {"checkpoints": [{k: v for k, v in m.items() if not k.startswith("_")}
+                            for m in checkpoints.list_all(root)]}
+
+
+@app.post("/smartorch/checkpoints/undo", dependencies=[Depends(verify_key)])
+async def checkpoints_undo(body: CheckpointUndo):
+    """Restaura los originales y borra solo los archivos que creó el agente."""
+    from smartorch.agent import checkpoints
+    root = body.workspace or workspaces.current_root()
+    if not root:
+        raise HTTPException(status_code=400, detail="indica un workspace")
+    result = checkpoints.undo(root, body.id)
+    if not result.get("ok"):
+        raise HTTPException(status_code=400, detail=result.get("error", "no se pudo deshacer"))
+    return result
 
 
 @app.get("/smartorch/capabilities", dependencies=[Depends(verify_key)])

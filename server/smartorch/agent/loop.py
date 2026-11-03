@@ -450,7 +450,7 @@ def _run(root: Path, messages: list[dict], model: Optional[str] = None, approval
 
     big = len(_project_files_cached(st)) >= EXPLORE_MIN_FILES
     specs = T.specs_for(plan=plan, explore=eff.explore and big and not casual, web=web_on, pentest=pentest, edits=action,
-                        agents=(not casual and eff.name != "rapido"))
+                        agents=(not casual and eff.name != "rapido"), security=not casual)
     limit = max_steps or (AGENT_MAX_STEPS or eff.max_steps)
     focus = yield from _failure_context(st, specs)
     if focus and convo[-1]["role"] == "user":
@@ -614,7 +614,7 @@ def _run(root: Path, messages: list[dict], model: Optional[str] = None, approval
         st.eff = eff_max
         st.repairs = 0
         specs_max = T.specs_for(plan=False, explore=eff_max.explore and big and not casual,
-                                web=web_on, pentest=pentest, edits=True, agents=not casual)
+                                web=web_on, pentest=pentest, edits=True, agents=not casual, security=not casual)
         limit_max = eff_max.max_steps
         ens_ctx = "" if strong_cloud else _safe(CR.ensemble_vote, user_text, st.last_failure or "", 3)
         escalate_convo = list(base_convo)
@@ -648,9 +648,16 @@ def _run(root: Path, messages: list[dict], model: Optional[str] = None, approval
                 pass
 
     learned = _learn(st, user_text, final)
+    checkpoint_id = ""
+    if not plan and (st.edited or st.created) and st.snapshot_paths is not None:
+        try:
+            from smartorch.agent import checkpoints as CK
+            checkpoint_id = CK.save(root, st) or ""
+        except Exception:
+            checkpoint_id = ""
     yield {"type": "done", "steps": steps, "model": model, "provider": st.provider, "elapsed": round(time.time() - started, 1),
            "tool_log": st.log, "final": final, "plan": plan, "effort": eff.name, "learned": learned,
-           "critique": critique_result}
+           "critique": critique_result, "checkpoint": checkpoint_id}
 
 
 def _project_files_cached(st: RunState) -> dict:

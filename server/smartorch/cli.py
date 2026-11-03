@@ -28,7 +28,7 @@ Uso:
   smartorch modelo deepseek-v4-flash # Cambiar de modelo
   smartorch status                  # Estado del servidor + métricas
   smartorch serve                   # Iniciar el servidor SmartOrch
-  smartorch agent "tarea"           # Agente con herramientas (--plan, --effort, --max-steps, --web, -y)
+  smartorch agent "tarea"           # Agente con herramientas (--plan, --effort, --max-steps, --web, --pentest, -y)
   smartorch data [carpeta]          # Ver o cambiar dónde se guardan historial, índice y RAG
   smartorch history                 # Conversaciones guardadas (web · CLI · editor)
   smartorch resume [id]             # Retomar una conversación (la última por defecto)
@@ -621,6 +621,10 @@ def _repl(resume_id: str | None = None):
             _cmd_status()
             continue
 
+        if raw in ("/usage", "/cost"):
+            _cmd_usage()
+            continue
+
         if raw in ("/learn", "/learning"):
             _cmd_learning()
             continue
@@ -736,6 +740,7 @@ def _print_help():
         ("/plan <t>",    "Investigar y proponer un plan, sin modificar nada"),
         ("/effort <n>",  "Esfuerzo: rapido, normal o maximo"),
         ("/status",      "Estado del servidor y métricas"),
+        ("/usage",       "Consumo de tokens/coste de hoy y presupuesto"),
         ("/learn",       "Estadísticas de aprendizaje acumulado"),
         ("/export",      "Exportar dataset de fine-tuning (JSONL Alpaca)"),
         ("/rag-index",   "Indexar RAG de seguridad (HackTricks + PayloadsAllTheThings)"),
@@ -813,6 +818,36 @@ def _cmd_status():
         print(f"  Hit rate:    {_c(hr_color, f'{hit_rate:.1f}%')}")
         print(f"  Entradas:    {_c(C.GRAY, str(cache.get('entries', 0)))}")
 
+    print()
+
+
+def _cmd_usage():
+    """Muestra el consumo de tokens/coste de hoy y el presupuesto."""
+    try:
+        data = _request("GET", "/smartorch/usage", timeout=8)
+    except Exception as e:
+        print(_c(C.RED, f"  No pude leer el consumo: {e}"))
+        return
+    budget = data.get("budget") or {}
+    today = budget.get("today") or {}
+    prov = data.get("providers") or {}
+    ctx = data.get("context") or {}
+    print()
+    print(_c(C.BOLD, "  SmartOrch — Consumo de hoy"))
+    print(_c(C.GRAY, "  " + "─" * 40))
+    print(f"  Tokens entrada : {today.get('prompt_tokens', 0):,}")
+    print(f"  Tokens salida  : {today.get('completion_tokens', 0):,}")
+    print(f"  Llamadas       : {today.get('calls', 0)}")
+    print(f"  Cache hits     : {prov.get('cache_hit_pct', 0.0)}%")
+    cost = budget.get("estimated_cost_usd")
+    print(f"  Coste estimado : {'$' + format(cost, '.4f') if cost is not None else 'sin pricing.json'}")
+    print(f"  Límite tarea   : {budget.get('max_task_tokens', 0):,} tokens")
+    day = budget.get("max_day_tokens", 0)
+    print(f"  Límite día     : {day:,} tokens" if day else "  Límite día     : sin límite")
+    effective = ctx.get("effective_tokens") or ctx.get("local_num_ctx") or 0
+    if effective:
+        cap = ctx.get("cap_tokens")
+        print(f"  Contexto       : {effective:,} tokens" + (f" (tope {cap:,})" if cap else ""))
     print()
 
 
@@ -935,6 +970,43 @@ def _cmd_data(new_path: str | None, move: bool, reset: bool):
     print(_c(C.GRAY, "  Cambiar:    smartorch data <carpeta>      (copia lo existente)"))
     print(_c(C.GRAY, "  Restablecer: smartorch data --reset"))
     print()
+
+
+def _cmd_checkpoints():
+    """Lista los checkpoints (puntos de deshacer) del proyecto actual."""
+    from smartorch.agent import checkpoints
+    items = checkpoints.list_all(os.getcwd())
+    print()
+    print(_c(C.BOLD, "  Checkpoints del proyecto"))
+    print(_c(C.GRAY, "  " + "─" * 44))
+    if not items:
+        print(_c(C.GRAY, "  No hay checkpoints. Se crean al editar archivos con el agente."))
+        print()
+        return
+    for m in items[:20]:
+        ts = time.strftime("%Y-%m-%d %H:%M", time.localtime(m.get("ts", 0)))
+        undone = bool(m.get("undone"))
+        print(f"  {_c(C.CYAN, m['id'])}  {ts}  {_c(C.GRAY if undone else C.GREEN, 'deshecho' if undone else 'disponible')}"
+              f"  {len(m.get('files', []))} restaurables, {len(m.get('created', []))} creados")
+    print()
+    print(_c(C.GRAY, "  Deshacer el ultimo:  smartorch undo"))
+    print(_c(C.GRAY, "  Deshacer uno:        smartorch undo <id>"))
+    print()
+
+
+def _cmd_undo(value: str | None = None):
+    """Deshace un checkpoint: restaura los originales y borra los archivos creados."""
+    from smartorch.agent import checkpoints
+    res = checkpoints.undo(os.getcwd(), value)
+    if not res.get("ok"):
+        print(_c(C.RED, f"  {res.get('error', 'no se pudo deshacer')}"))
+        return
+    print(_c(C.GREEN, f"  Checkpoint {res['id']} deshecho: "
+                      f"{len(res['restored'])} archivo(s) restaurado(s), {len(res['removed'])} borrado(s)."))
+    for rel in res["restored"][:10]:
+        print(_c(C.GRAY, f"    restaure {rel}"))
+    for rel in res["removed"][:10]:
+        print(_c(C.GRAY, f"    borre {rel}"))
 
 
 def _cmd_failures(n: int = 20):
@@ -1277,6 +1349,7 @@ def main():
     parser.add_argument("--approval", choices=("ask", "auto_edits", "auto", "readonly"), default="ask", help="smartorch agent: permisos (auto = autopiloto: edita, ejecuta comandos y consulta web sin preguntar)")
     parser.add_argument("--web", action="store_true", help="smartorch agent: permitir buscar en internet (cada consulta se aprueba)")
     parser.add_argument("--pentest", action="store_true", help="smartorch agent: habilitar herramientas de pentesting (nmap, gobuster, sqlmap, ffuf, nikto)")
+    parser.add_argument("--pentest-authorized", action="store_true", help="smartorch agent: confirmar autorización escrita para pentest (sin preguntar)")
     parser.add_argument("--cwd", default=None, help="smartorch agent: carpeta del proyecto (por defecto la actual)")
     parser.add_argument("--yes", "-y", action="store_true", help="smartorch agent: aplicar ediciones de archivos sin preguntar")
     parser.add_argument(
@@ -1333,6 +1406,14 @@ def main():
         _cmd_map(args.cwd or args.input)
         return
 
+    if args.command == "checkpoints":
+        _cmd_checkpoints()
+        return
+
+    if args.command == "undo":
+        _cmd_undo(args.input)
+        return
+
     # Auto-arrancar servidor para todo lo demás
     if not _auto_start_server():
         print(_c(C.RED, "  No se puede conectar al servidor SmartOrch."))
@@ -1353,11 +1434,12 @@ def main():
         from smartorch.cli_agent import agent_command
         task = args.input or (sys.stdin.read().strip() if not sys.stdin.isatty() else "")
         if not task:
-            print(_c(C.YELLOW, '  Uso: smartorch agent "tarea" [--plan] [--effort rapido|normal|maximo] [--max-steps N] [--web] [--pentest] [-y]'))
+            print(_c(C.YELLOW, '  Uso: smartorch agent "tarea" [--plan] [--effort rapido|normal|maximo] [--max-steps N] [--web] [--pentest] [--pentest-authorized] [-y]'))
             sys.exit(1)
         _new_conversation()
         agent_command(task, plan=args.plan, effort=args.effort, approval=args.approval, web=args.web,
-                      pentest=args.pentest, workspace=args.cwd, yes=args.yes, max_steps=args.max_steps)
+                      pentest=args.pentest, pentest_authorized=args.pentest_authorized,
+                      workspace=args.cwd, yes=args.yes, max_steps=args.max_steps)
         return
 
     _new_conversation()  # cada llamada suelta queda guardada en el historial compartido
