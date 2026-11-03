@@ -1239,6 +1239,7 @@ def specs_for(plan: bool = False, explore: bool = False, web: bool = False, edit
     by_name.update(EXTRA_SPECS)
     # ask_user solo en modo plan: en modo agente un modelo chico lo usa para esquivar el trabajo
     names = list(READ_TOOLS) + (["ask_user"] if plan else (EDIT_TOOLS if edits else []))
+    names += list(PASSIVE_SECURITY_TOOLS)
     if explore:
         names.append("explore")
     if agents:
@@ -1413,8 +1414,10 @@ def security_binaries_status() -> dict:
 
 SECURITY_ANALYSIS_TOOLS = [
     "sast_scan", "secret_scan", "dep_audit", "yara_scan", "binary_info", "binary_strings",
-    "platform_audit", "trivy_scan",
 ]
+# Auditoría pasiva (no explota nada, solo consulta HTTP/TLS/DNS o escanea archivos):
+# disponible sin el toggle de pentest; sigue pidiendo aprobación por ser de red.
+PASSIVE_SECURITY_TOOLS = ["platform_audit", "trivy_scan"]
 
 
 def sast_scan(sb: Sandbox, path: str = ".", severity: str = "medium") -> ToolOutcome:
