@@ -1,9 +1,25 @@
 # Changelog
 
+## [3.0.2] — 2026-11-03
+- Icono del Marketplace actualizado al logo nuevo (`media/smartorch-logo.png`)
+- Créditos corregidos: autor Jafeth Gamboa en README y LICENSE
+
 ## [3.0.1] — 2026-11-03
-- Pensando visible: bloque plegable con el razonamiento del modelo antes de la respuesta (web y VS Code; misma fuente en media/chat)
-- 3 modos de proveedor — Local / Híbrido / Proveedor — elegibles en el modal de la web, en CLI (smartorch modo local|hibrido|proveedor, smartorch provider list) y con el comando «SmartOrch: Modo de proveedor» (command palette, QuickPick); el status bar muestra el modo actual
+- Pensando visible: bloque plegable con el razonamiento del modelo antes de la respuesta (web y VS Code; misma fuente en `media/chat`)
+- 3 modos de proveedor — Local / Híbrido / Proveedor — elegibles en el modal de la web, en CLI (`smartorch modo local|hibrido|proveedor`, `smartorch provider list`) y con el comando «SmartOrch: Modo de proveedor» (command palette, QuickPick); el status bar muestra el modo actual
+- Proveedor OpenCode Go y catálogo cloud multi-API configurables desde la web
 - 404 del servidor muestra mensaje claro pidiendo reiniciar el servidor (endpoints cloud-config/catálogo ausentes en el proceso viejo)
+
+## [3.0.0] — 2026-10-21
+- Alineación de versión con SmartOrch v3.0 (módulos de seguridad, ROM-as-RAM, optimizaciones demoscene, loop del agente dividido y métricas del servidor). Sin cambios propios de la extensión en esta versión.
+
+## [2.1.0] — 2026-10-05
+- Extensión propia ligera: chat webview nativo (no iframe) con transporte a través del host, autocompletado inline (FIM) y puente al editor
+- Agente con sandbox, niveles de esfuerzo (rápido/normal/máximo), modo plan, `todo/ask_user` y búsqueda web opcional
+- Árboles nativos de proyecto e historial, diff nativo, protección de tests y `SMARTORCH.md` como memoria del proyecto
+- Panel de onboarding, detección de hardware/RAM y metadata completa para Marketplace
+- Fix del endpoint de completions y de los IDs de comandos (`explain`/`fix`)
+- Incluye los builds 0.1.2–0.1.5 de la misma semana
 
 ## [0.1.1] — 2026-10-05
 - Fix: icono de barra de actividad apuntaba a archivo inexistente
