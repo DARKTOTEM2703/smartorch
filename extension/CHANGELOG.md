@@ -1,5 +1,10 @@
 # Changelog
 
+## [3.0.1] — 2026-11-03
+- Pensando visible: bloque plegable con el razonamiento del modelo antes de la respuesta (web y VS Code; misma fuente en media/chat)
+- 3 modos de proveedor — Local / Híbrido / Proveedor — elegibles en el modal de la web, en CLI (smartorch modo local|hibrido|proveedor, smartorch provider list) y con el comando «SmartOrch: Modo de proveedor» (command palette, QuickPick); el status bar muestra el modo actual
+- 404 del servidor muestra mensaje claro pidiendo reiniciar el servidor (endpoints cloud-config/catálogo ausentes en el proceso viejo)
+
 ## [0.1.1] — 2026-10-05
 - Fix: icono de barra de actividad apuntaba a archivo inexistente
 - Mejora: ícono SVG monocromático compatible con temas claro/oscuro y accesible
