@@ -49,6 +49,8 @@ PROVIDER_CATALOG: list[dict] = [
      "docs": "https://opencode.ai/console/go"},
     {"id": "deepseek", "label": "DeepSeek", "base_url": "https://api.deepseek.com/v1",
      "model": "deepseek-chat", "free": False, "free_filter": None,
+     "models": ["deepseek-chat", "deepseek-reasoner"],
+     "note": "deepseek-chat para el agente (tool calling); deepseek-reasoner para razonamiento (sin tools)",
      "docs": "https://platform.deepseek.com/api_keys"},
     {"id": "openai", "label": "OpenAI", "base_url": "https://api.openai.com/v1",
      "model": "gpt-4o-mini", "free": False, "free_filter": None,

@@ -15,7 +15,8 @@ OpenCode Go (opencode.ai) exige a los coding agents un User-Agent propio y un he
 el base_url apunta a opencode.ai.
 
 Si el proveedor cloud falla a mitad de una respuesta no hay fallback (duplicaría texto ya
-entregado); si falla antes de empezar, se reintenta en Ollama local.
+entregado). Si falla antes de empezar, se prueba el siguiente proveedor configurado
+(`_configured_targets`) y, si no queda ninguno, se cae a Ollama local.
 """
 from __future__ import annotations
 import json
@@ -102,6 +103,40 @@ def _cloud_config(cfg: dict | None = None) -> tuple[str, str, str, str] | None:
     return pid, entry["base_url"], entry["api_key"], entry.get("model", "")
 
 
+def _configured_targets(cfg: dict | None = None) -> list[tuple[str, str, str, str]]:
+    """Proveedores utilizables en orden de intento: el activo primero y luego el resto.
+
+    Sirve para que una key caída, agotada o limitada no deje al agente sin nube: se prueba
+    el siguiente proveedor configurado antes de caer a Ollama. Un proveedor sin key, sin
+    base_url o sin modelo elegido se omite (no está listo para usarse).
+    """
+    from smartorch.core import cloud_settings
+    if cfg is None:
+        cfg = cloud_settings.load()
+    if cfg.get("cloud_mode") == "ollama":
+        return []
+    providers = cfg.get("providers") or {}
+    mode = cfg.get("cloud_mode", "auto")
+    first = mode if mode not in ("auto", "ollama") else cfg.get("active_provider", "")
+    order = [first] if first else []
+    order += [pid for pid in providers if pid not in order]
+    out: list[tuple[str, str, str, str]] = []
+    seen: set[tuple[str, str]] = set()
+    for pid in order:
+        entry = providers.get(pid) or {}
+        base_url = (entry.get("base_url") or "").strip()
+        api_key = (entry.get("api_key") or "").strip()
+        model = (entry.get("model") or "").strip()
+        if not (base_url and api_key and model):
+            continue
+        key = (base_url.rstrip("/").lower(), model)
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append((pid, base_url, api_key, model))
+    return out
+
+
 def _use_cloud() -> bool:
     """True cuando hay que mandar la petición a cloud."""
     from smartorch.core import cloud_settings
@@ -171,13 +206,18 @@ def _api_chat(base_url: str, api_key: str, model: str, messages: list, temperatu
                                           "max_tokens": max_tokens, "temperature": temperature},
                       session_id=session_id)
     usage = data.get("usage", {})
-    return {
-        "content":           data["choices"][0]["message"]["content"],
+    msg = data["choices"][0].get("message") or {}
+    result = {
+        "content":           msg.get("content") or "",
         "prompt_tokens":     usage.get("prompt_tokens", 0),
         "completion_tokens": usage.get("completion_tokens", 0),
         "tokens_per_sec":    0.0,
         "total_duration_ms": round((time.time() - t0) * 1000),
     }
+    reasoning = msg.get("reasoning_content") or msg.get("reasoning")
+    if reasoning:
+        result["thinking"] = reasoning
+    return result
 
 
 def _api_stream(
@@ -214,7 +254,11 @@ def _api_stream(
                     break
                 try:
                     obj = json.loads(payload_str)
-                    delta = obj["choices"][0].get("delta", {})
+                    delta = obj["choices"][0].get("delta", {}) or {}
+                    reasoning = delta.get("reasoning_content") or delta.get("reasoning") or ""
+                    if reasoning:
+                        # DeepSeek R1 y modelos "thinking": la UI lo muestra plegado.
+                        yield {"type": "thinking", "text": reasoning}
                     text  = delta.get("content", "")
                     if text:
                         compl_tokens += 1
@@ -268,17 +312,18 @@ def chat(
     session_id: str | None = None,
 ) -> dict:
     if _use_cloud():
-        provider, base_url, api_key, cloud_model = _cloud_config()  # type: ignore[misc]
-        logger.info(f"[PROVIDER] → {provider} ({cloud_model}): carga local alta")
-        try:
-            result = _api_chat(base_url, api_key, cloud_model, messages, temperature, max_tokens,
-                               session_id=session_id)
-            record_call(provider, cloud_model, result)
-            _note_latency(result["total_duration_ms"])
-            return result
-        except Exception as e:
-            logger.warning(f"[PROVIDER] {provider} falló ({e}) — fallback a Ollama")
-            record_call(provider, cloud_model, error=str(e))
+        for provider, base_url, api_key, cloud_model in _configured_targets():
+            logger.info(f"[PROVIDER] → {provider} ({cloud_model})")
+            try:
+                result = _api_chat(base_url, api_key, cloud_model, messages, temperature, max_tokens,
+                                   session_id=session_id)
+                record_call(provider, cloud_model, result)
+                _note_latency(result["total_duration_ms"])
+                return result
+            except Exception as e:
+                logger.warning(f"[PROVIDER] {provider} ({cloud_model}) falló ({e}) — siguiente proveedor")
+                record_call(provider, cloud_model, error=str(e))
+        logger.warning("[PROVIDER] ningún proveedor cloud respondió — fallback a Ollama")
 
     t0 = time.time()
     try:
@@ -324,28 +369,29 @@ def chat_stream(
     session_id: str | None = None,
 ) -> Generator[Union[str, dict], None, None]:
     if _use_cloud():
-        provider, base_url, api_key, cloud_model = _cloud_config()  # type: ignore[misc]
-        logger.info(f"[PROVIDER] stream → {provider} ({cloud_model}): carga local alta")
-        t0 = time.time()
-        started = False
-        stats: dict = {}
-        try:
-            for chunk in _api_stream(base_url, api_key, cloud_model, messages, temperature, max_tokens,
-                                     session_id=session_id):
-                if isinstance(chunk, dict):
-                    stats = chunk
-                else:
-                    started = True
-                yield chunk
-            elapsed_ms = round((time.time() - t0) * 1000)
-            record_call(provider, cloud_model, {"total_duration_ms": elapsed_ms, **stats})
-            _note_latency(elapsed_ms)
-            return
-        except Exception as e:
-            record_call(provider, cloud_model, error=str(e))
-            if started:
-                raise  # ya se entregó texto: cambiar de proveedor a mitad duplicaría la respuesta
-            logger.warning(f"[PROVIDER] stream {provider} falló ({e}) — fallback a Ollama")
+        for provider, base_url, api_key, cloud_model in _configured_targets():
+            logger.info(f"[PROVIDER] stream → {provider} ({cloud_model})")
+            t0 = time.time()
+            started = False
+            stats: dict = {}
+            try:
+                for chunk in _api_stream(base_url, api_key, cloud_model, messages, temperature, max_tokens,
+                                         session_id=session_id):
+                    if isinstance(chunk, dict):
+                        stats = chunk
+                    else:
+                        started = True
+                    yield chunk
+                elapsed_ms = round((time.time() - t0) * 1000)
+                record_call(provider, cloud_model, {"total_duration_ms": elapsed_ms, **stats})
+                _note_latency(elapsed_ms)
+                return
+            except Exception as e:
+                record_call(provider, cloud_model, error=str(e))
+                if started:
+                    raise  # ya se entregó texto: cambiar de proveedor a mitad duplicaría la respuesta
+                logger.warning(f"[PROVIDER] stream {provider} falló ({e}) — siguiente proveedor")
+        logger.warning("[PROVIDER] ningún proveedor cloud respondió — fallback a Ollama")
 
     yield from _stream_local(model, messages, temperature, max_tokens)
 
@@ -412,20 +458,36 @@ def _from_openai_message(msg: dict) -> dict:
     return out
 
 
-def _agent_call(target: tuple[str, str, str, str], body: dict, session_id: str | None = None) -> dict:
-    provider, base_url, api_key, model = target
-    t0 = time.time()
-    try:
-        data = _post_json(base_url, api_key, {"model": model, "stream": False, **body}, timeout=300,
-                          session_id=session_id)
-    except Exception as e:
-        record_call(provider, model, error=str(e))
-        raise
-    usage = data.get("usage", {})
-    record_call(provider, model, {"total_duration_ms": round((time.time() - t0) * 1000),
-                                  "prompt_tokens": usage.get("prompt_tokens", 0),
-                                  "completion_tokens": usage.get("completion_tokens", 0)})
-    return data
+def _agent_call(target: tuple[str, str, str, str], body: dict,
+                session_id: str | None = None) -> tuple[dict, str, str]:
+    """Un turno del agente en la nube con fallback entre proveedores configurados.
+
+    Prueba primero el proveedor pedido y, si falla antes de responder, los demás que tengan
+    key + base_url + modelo. Devuelve (data, proveedor_real, modelo_real) para que el bucle
+    del agente registre con quién se respondió de verdad.
+    """
+    targets = _configured_targets()
+    if target not in targets:
+        targets.insert(0, target)
+    last_err: Exception | None = None
+    for provider, base_url, api_key, model in targets:
+        t0 = time.time()
+        try:
+            data = _post_json(base_url, api_key, {"model": model, "stream": False, **body}, timeout=300,
+                              session_id=session_id)
+        except Exception as e:
+            record_call(provider, model, error=str(e))
+            last_err = e
+            logger.warning(f"[PROVIDER] agente {provider} ({model}) falló ({e}) — siguiente proveedor")
+            continue
+        usage = data.get("usage", {})
+        record_call(provider, model, {"total_duration_ms": round((time.time() - t0) * 1000),
+                                      "prompt_tokens": usage.get("prompt_tokens", 0),
+                                      "completion_tokens": usage.get("completion_tokens", 0)})
+        return data, provider, model
+    if last_err:
+        raise last_err
+    raise ConnectionError("No hay proveedor cloud configurado")
 
 
 def cloud_agent_chat(target: tuple[str, str, str, str], messages: list[dict], specs: list[dict], max_tokens: int,
@@ -434,8 +496,9 @@ def cloud_agent_chat(target: tuple[str, str, str, str], messages: list[dict], sp
     body: dict = {"messages": _to_openai_messages(messages), "temperature": 0.2, "max_tokens": max(max_tokens, 2048)}
     if specs:
         body["tools"] = specs
-    msg = _from_openai_message(_agent_call(target, body, session_id=session_id)["choices"][0]["message"])
-    msg["_provider"], msg["_model"] = target[0], target[3]
+    data, provider, model = _agent_call(target, body, session_id=session_id)
+    msg = _from_openai_message(data["choices"][0]["message"])
+    msg["_provider"], msg["_model"] = provider, model
     return msg
 
 
@@ -444,4 +507,5 @@ def cloud_agent_json(target: tuple[str, str, str, str], messages: list[dict], ma
     """Respuesta en JSON (sin esquema estricto: la nube solo garantiza JSON valido, el prompt fija la forma)."""
     body = {"messages": _to_openai_messages(messages), "temperature": 0.1, "max_tokens": max(max_tokens, 1024),
             "response_format": {"type": "json_object"}}
-    return _agent_call(target, body, session_id=session_id)["choices"][0]["message"].get("content") or ""
+    data, _, _ = _agent_call(target, body, session_id=session_id)
+    return data["choices"][0]["message"].get("content") or ""
