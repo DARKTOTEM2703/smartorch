@@ -2,7 +2,7 @@
   "name": "smartorch",
   "displayName": "SmartOrch — Local AI Assistant",
   "description": "Local AI coding assistant: chat, agent, autocomplete and security RAG powered by Ollama. Self-critique, PRM and few-shot learning. Your code never leaves your machine.",
-  "version": "3.0.2",
+  "version": "3.0.3",
   "publisher": "smartorch",
   "license": "MIT",
   "qna": "https://github.com/DARKTOTEM2703/smartorch/discussions",
@@ -426,8 +426,8 @@
         },
         "smartorch.autoStart": {
           "type": "boolean",
-          "default": true,
-          "description": "Iniciar el servidor SmartOrch automáticamente al abrir VS Code."
+          "default": false,
+          "description": "Iniciar el servidor SmartOrch automáticamente al abrir VS Code. Si está apagado (recomendado), el servidor solo arranca cuando lo pides: desde el chat, la barra de estado o 'SmartOrch: Iniciar servidor'."
         },
         "smartorch.serverPath": {
           "type": "string",

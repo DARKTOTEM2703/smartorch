@@ -10,7 +10,7 @@ import * as fs from "fs";
 import * as vscode from "vscode";
 import { isServerRunning, startSmartOrchServer } from "./runtime";
 import { serverRoot } from "./bridge";
-import { ollamaTerminal, withOllamaExe } from "./storage";
+import { installOllama, isOllamaInstalled, ollamaTerminal, withOllamaExe } from "./storage";
 import { bridgeScript } from "./bridge-script";
 
 const MAX_TEXT = 200_000;
@@ -147,6 +147,15 @@ class ChatSurface {
         void this.render();
         break;
       case "startOllama": {
+        // El banner dice "Iniciar Ollama" asumiendo que ya está instalado; si no lo está,
+        // "ollama serve" fallaría en silencio en una terminal que el usuario no mira.
+        if (!isOllamaInstalled()) {
+          void vscode.window.showInformationMessage(
+            "Ollama no está instalado — lo instalo ahora.",
+          );
+          await installOllama();
+          break;
+        }
         const term = ollamaTerminal("SmartOrch — Ollama");
         term.sendText(withOllamaExe("ollama serve"));
         term.show(true);

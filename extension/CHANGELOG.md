@@ -1,9 +1,11 @@
 # Changelog
 
-## [Unreleased]
-
-### Added
-- Script `npm run publish:ovsx` (`scripts/publish-ovsx.js`): empaqueta y publica en Open VSX usando `OVSX_PAT`, avisa si la versión ya existe y no expone el token en la línea de comandos
+## [3.0.3] — 2026-11-05
+- Proveedores cloud configurables desde la UI (DeepSeek, OpenRouter, Groq, Cerebras, Gemini, OpenCode Console/Go y cualquier API compatible con OpenAI), con descubrimiento de modelos en vivo y aviso cuando una respuesta sale de tu máquina
+- Panel de monitoreo: gauges de CPU/RAM/VRAM, historial de llamadas y auto-offload a cloud cuando la máquina se satura
+- `smartorch serve` pregunta antes de arrancar (usa `-y` para saltarlo); la extensión ya pasa ese flag al lanzarlo por su cuenta
+- Instalación de Ollama asistida: winget/Chocolatey/Homebrew/script oficial según el sistema, con descarga + apertura del instalador como respaldo — tanto en el wizard de bienvenida como en el banner "Ollama no responde" del chat
+- Varios bugs de integridad del agente corregidos: pérdida de archivos al escalar a esfuerzo máximo sin snapshot previo, precarga de README en tareas de código, eventos de sub-flujos (TDD) sin marcar, verificación rápida de tests sin feedback visible, y el PRM descartando un arreglo bueno por un veredicto fallido
 
 ## [3.0.2] — 2026-11-03
 - Rediseño visual de la web (marca navy + cyan/azul eléctrico)

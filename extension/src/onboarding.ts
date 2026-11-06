@@ -15,6 +15,7 @@ import {
   pickDataFolder,
   resetDataFolder,
   freeGb,
+  installOllama,
   isCustomModelsPath,
   modelsPath,
   ollamaExe,
@@ -85,12 +86,17 @@ export class OnboardingPanel {
           await this._loadData(context);
         }
         if (msg.command === "openOllamaDownload") {
-          void vscode.env.openExternal(
-            vscode.Uri.parse("https://ollama.com/download"),
-          );
+          await installOllama();
+          await this._loadData(context);
         }
         if (msg.command === "serve") {
           await startSmartOrchServer(undefined, true);
+        }
+        if (msg.command === "setAutoStart") {
+          await vscode.workspace
+            .getConfiguration("smartorch")
+            .update("autoStart", !!msg.value, vscode.ConfigurationTarget.Global);
+          await this._loadData(context);
         }
         if (msg.command === "runtime") {
           await selectRuntime(msg.id as RuntimeId, msg.url as string);
@@ -124,15 +130,15 @@ export class OnboardingPanel {
     }
     const stack = recommendStack(sys);
     const dataInfo = await fetchDataInfo();
+    const smartorchCfg = vscode.workspace.getConfiguration("smartorch");
     this._panel.webview.html = _buildHtml(
       sys,
       stack,
       detectRuntimes(),
       currentRuntime(),
-      vscode.workspace
-        .getConfiguration("smartorch")
-        .get<string>("apiUrl", "http://localhost:8080/v1"),
+      smartorchCfg.get<string>("apiUrl", "http://localhost:8080/v1"),
       dataInfo,
+      smartorchCfg.get<boolean>("autoStart", false),
     );
   }
 
@@ -198,6 +204,7 @@ function _buildHtml(
   selectedRuntime: RuntimeId,
   apiUrl: string,
   dataInfo: DataInfo | undefined,
+  autoStart: boolean,
 ): string {
   const ollama = sys.ollama;
   const gpu = sys.gpu;
@@ -274,6 +281,11 @@ function _buildHtml(
 <div class="card">
   <div class="card-title">¿Dónde quieres correr SmartOrch?</div>
   <div class="rts">${_runtimeCards(runtimes, selectedRuntime, apiUrl)}</div>
+  <label style="display:flex;align-items:center;gap:.5rem;margin-top:1rem;font-size:.85rem;color:#c9d1d9;cursor:pointer">
+    <input type="checkbox" id="autoStart" ${autoStart ? "checked" : ""} onchange="setAutoStart(this.checked)">
+    Arrancar SmartOrch automáticamente al abrir VS Code
+  </label>
+  <p style="color:#6e7681;font-size:.75rem;margin-top:.25rem">Apagado (recomendado): el servidor solo arranca cuando tú lo pides — desde el chat, la barra de estado o este panel.</p>
 </div>
 
 <div class="card">
@@ -287,7 +299,7 @@ function _buildHtml(
   <div class="actions">
     <button onclick="send('pickModels')" style="${BTN_STYLE}background:#1f6feb">📁 Cambiar carpeta de modelos</button>
     <button onclick="send('pickOllama')" style="${BTN_STYLE}background:#1f6feb">📂 Elegir Ollama…</button>
-    <button onclick="send('openOllamaDownload')" style="${BTN_STYLE}background:#30363d">⬇ Descargar Ollama</button>
+    <button onclick="send('openOllamaDownload')" style="${BTN_STYLE}background:#30363d">⬇ Instalar Ollama</button>
     <button onclick="send('resetStorage')" style="${BTN_STYLE}background:#30363d">↺ Restablecer</button>
   </div>
 </div>
@@ -380,6 +392,9 @@ ${
   }
   function pullAll() {
     vscode.postMessage({ command: 'pullAll', cmds: ${JSON.stringify(allCmds)} });
+  }
+  function setAutoStart(value) {
+    vscode.postMessage({ command: 'setAutoStart', value: value });
   }
 </script>
 </body>

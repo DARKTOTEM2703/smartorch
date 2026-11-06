@@ -1294,7 +1294,7 @@ def _cmd_provider():
     print()
 
 
-def _cmd_serve():
+def _cmd_serve(skip_prompt: bool = False):
     """Inicia el servidor SmartOrch en primer plano."""
     run_py = os.path.join(SERVER_DIR, "run.py")
     if not os.path.isfile(run_py):
@@ -1304,12 +1304,16 @@ def _cmd_serve():
         print(_c(C.GREEN + C.BOLD, "  SmartOrch ya está corriendo ✔"))
         print(_c(C.GRAY, f"  URL: {SERVER_URL}  (usa 'smartorch' para chatear aquí en la terminal)"))
         return
-    try:
-        resp = input(_c(C.YELLOW, "  ¿Iniciar el servidor SmartOrch? [S/n] ")).strip().lower()
-    except (EOFError, KeyboardInterrupt):
-        return
-    if resp in ("n", "no"):
-        return
+    # --yes (o quien ya dio su consentimiento, como la extensión de VS Code al arrancar el
+    # servidor por su cuenta): sin esto, un lanzador no interactivo se queda esperando una
+    # respuesta que nunca llega y el caller termina creyendo que el servidor no arrancó.
+    if not skip_prompt:
+        try:
+            resp = input(_c(C.YELLOW, "  ¿Iniciar el servidor SmartOrch? [S/n] ")).strip().lower()
+        except (EOFError, KeyboardInterrupt):
+            return
+        if resp in ("n", "no"):
+            return
 
     print(_c(C.CYAN + C.BOLD, "  Iniciando SmartOrch Server..."))
     print(_c(C.GRAY, f"  Directorio: {SERVER_DIR}"))
@@ -1401,7 +1405,8 @@ def main():
     parser.add_argument("--pentest", action="store_true", help="smartorch agent: habilitar herramientas de pentesting (nmap, gobuster, sqlmap, ffuf, nikto)")
     parser.add_argument("--pentest-authorized", action="store_true", help="smartorch agent: confirmar autorización escrita para pentest (sin preguntar)")
     parser.add_argument("--cwd", default=None, help="smartorch agent: carpeta del proyecto (por defecto la actual)")
-    parser.add_argument("--yes", "-y", action="store_true", help="smartorch agent: aplicar ediciones de archivos sin preguntar")
+    parser.add_argument("--yes", "-y", action="store_true",
+                        help="smartorch agent: aplicar ediciones sin preguntar · smartorch serve: arrancar sin confirmar")
     parser.add_argument(
         "--url",
         default=None,
@@ -1421,7 +1426,7 @@ def main():
 
     # Comandos especiales que no necesitan el servidor para arrancar
     if args.command == "serve":
-        _cmd_serve()
+        _cmd_serve(skip_prompt=args.yes)
         return
 
     if args.command == "status":

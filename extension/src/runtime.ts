@@ -131,7 +131,9 @@ function nativeLaunch(): ServerLaunch | undefined {
   }
   const finder = process.platform === "win32" ? "where" : "which";
   if (run(finder, ["smartorch"]) !== undefined) {
-    return { cmd: "smartorch", args: ["serve"], shell: true };
+    // -y: ver nota en la rama "wsl" de abajo — sin esto, la terminal se queda esperando
+    // un [S/n] que la extensión nunca puede responder, y el arranque "falla" por timeout.
+    return { cmd: "smartorch", args: ["serve", "-y"], shell: true };
   }
   const dir = findServerDir();
   if (dir) {
@@ -140,7 +142,7 @@ function nativeLaunch(): ServerLaunch | undefined {
   if (run("python", ["-c", '"import smartorch"']) !== undefined) {
     return {
       cmd: "python",
-      args: ["-m", "smartorch.cli", "serve"],
+      args: ["-m", "smartorch.cli", "serve", "-y"],
       shell: false,
     };
   }
@@ -151,8 +153,10 @@ function launchFor(id: RuntimeId): ServerLaunch | undefined {
   if (id === "native") return nativeLaunch();
   if (id === "wsl") {
     return {
+      // -y: la extensión ya tiene el consentimiento del usuario (autoStart o un clic explícito);
+      // sin esto, "smartorch serve" espera un [S/n] que nunca llega en esta terminal sin supervisar.
       cmd: "wsl",
-      args: ["-e", "bash", "-lc", "smartorch serve"],
+      args: ["-e", "bash", "-lc", "smartorch serve -y"],
       shell: false,
     };
   }
@@ -268,7 +272,7 @@ export async function startSmartOrchServer(
   context?: vscode.ExtensionContext,
   force = false,
 ) {
-  if (!force && !cfg().get<boolean>("autoStart", true)) return;
+  if (!force && !cfg().get<boolean>("autoStart", false)) return;
   const runtime = currentRuntime();
   if (runtime === "remote") return;
 
@@ -312,7 +316,9 @@ export async function startSmartOrchServer(
     iconPath: new vscode.ThemeIcon("server"),
   });
   term.sendText(commandLine);
-  term.show(true);
+  // En arranque automático no robamos foco ni abrimos el panel de terminal;
+  // solo lo mostramos cuando el usuario lo pidió explícitamente (force).
+  if (force) term.show(true);
 
   let attempts = 0;
   const check = setInterval(async () => {

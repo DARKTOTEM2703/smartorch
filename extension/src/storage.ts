@@ -1,5 +1,6 @@
 import * as child_process from "child_process";
 import * as fs from "fs";
+import * as https from "https";
 import * as os from "os";
 import * as path from "path";
 import * as vscode from "vscode";
@@ -34,6 +35,12 @@ export function isCustomModelsPath(): boolean {
 export function ollamaExe(): string {
   const p = cfg().get<string>("ollamaPath", "");
   return p && fs.existsSync(p) ? p : "ollama";
+}
+
+/** True si el ejecutable de Ollama existe de verdad (configurado o en el PATH). */
+export function isOllamaInstalled(): boolean {
+  const exe = ollamaExe();
+  return exe !== "ollama" ? fs.existsSync(exe) : hasCommand("ollama");
 }
 
 export function freeGb(target: string): number | undefined {
@@ -109,6 +116,134 @@ export function withOllamaExe(cmd: string): string {
   if (exe === "ollama") return cmd;
   const prefix = process.platform === "win32" ? `& "${exe}"` : `"${exe}"`;
   return cmd.replace(/^ollama\b/, prefix);
+}
+
+function hasCommand(cmd: string): boolean {
+  const finder = process.platform === "win32" ? "where" : "which";
+  try {
+    return (
+      child_process.spawnSync(finder, [cmd], { timeout: 5000, shell: true })
+        .status === 0
+    );
+  } catch {
+    return false;
+  }
+}
+
+function downloadFile(url: string, dest: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const file = fs.createWriteStream(dest);
+    https
+      .get(url, (res) => {
+        if (
+          res.statusCode &&
+          res.statusCode >= 300 &&
+          res.statusCode < 400 &&
+          res.headers.location
+        ) {
+          file.close();
+          fs.unlink(dest, () => {});
+          downloadFile(res.headers.location, dest).then(resolve, reject);
+          return;
+        }
+        if (res.statusCode !== 200) {
+          file.close();
+          fs.unlink(dest, () => {});
+          reject(new Error(`HTTP ${res.statusCode}`));
+          return;
+        }
+        res.pipe(file);
+        file.on("finish", () => file.close(() => resolve()));
+      })
+      .on("error", (err) => {
+        fs.unlink(dest, () => {});
+        reject(err);
+      });
+  });
+}
+
+/**
+ * Instala Ollama con lo más directo que haya disponible: winget → Chocolatey (Windows),
+ * Homebrew (macOS), el script oficial (Linux) y, si no hay nada de eso, baja el instalador
+ * real de ollama.com y lo abre — el usuario sigue viendo y aceptando el instalador de Ollama,
+ * solo se ahorra ir al navegador a buscarlo.
+ */
+export async function installOllama(): Promise<void> {
+  const platform = process.platform;
+
+  if (platform === "win32" && hasCommand("winget")) {
+    const term = ollamaTerminal("SmartOrch — Instalando Ollama (winget)");
+    term.sendText(
+      "winget install --id Ollama.Ollama -e --accept-package-agreements --accept-source-agreements",
+    );
+    term.show(true);
+    void vscode.window.showInformationMessage(
+      "Instalando Ollama con winget — sigue el progreso en la terminal.",
+    );
+    return;
+  }
+  if (platform === "win32" && hasCommand("choco")) {
+    const term = ollamaTerminal("SmartOrch — Instalando Ollama (Chocolatey)");
+    term.sendText("choco install ollama -y");
+    term.show(true);
+    void vscode.window.showInformationMessage(
+      "Instalando Ollama con Chocolatey — puede pedir permisos de administrador.",
+    );
+    return;
+  }
+  if (platform === "darwin" && hasCommand("brew")) {
+    const term = ollamaTerminal("SmartOrch — Instalando Ollama (Homebrew)");
+    term.sendText("brew install ollama");
+    term.show(true);
+    void vscode.window.showInformationMessage(
+      "Instalando Ollama con Homebrew — sigue el progreso en la terminal.",
+    );
+    return;
+  }
+  if (platform === "linux") {
+    const term = ollamaTerminal("SmartOrch — Instalando Ollama");
+    term.sendText("curl -fsSL https://ollama.com/install.sh | sh");
+    term.show(true);
+    void vscode.window.showInformationMessage(
+      "Instalando Ollama con el script oficial — sigue el progreso en la terminal.",
+    );
+    return;
+  }
+  if (platform !== "win32") {
+    // macOS sin Homebrew: el .zip no es un instalador de un clic que valga la pena automatizar aquí.
+    void vscode.env.openExternal(
+      vscode.Uri.parse("https://ollama.com/download"),
+    );
+    return;
+  }
+
+  try {
+    await vscode.window.withProgress(
+      {
+        location: vscode.ProgressLocation.Notification,
+        title: "Descargando el instalador de Ollama…",
+        cancellable: false,
+      },
+      async () => {
+        const dest = path.join(os.tmpdir(), "OllamaSetup.exe");
+        await downloadFile("https://ollama.com/download/OllamaSetup.exe", dest);
+        child_process.spawn(dest, [], { detached: true, stdio: "ignore" }).unref();
+      },
+    );
+  } catch {
+    void vscode.window
+      .showWarningMessage(
+        "No se pudo descargar el instalador de Ollama automáticamente.",
+        "Abrir ollama.com/download",
+      )
+      .then((sel) => {
+        if (sel) {
+          void vscode.env.openExternal(
+            vscode.Uri.parse("https://ollama.com/download"),
+          );
+        }
+      });
+  }
 }
 
 export async function pickModelsFolder(): Promise<boolean> {
