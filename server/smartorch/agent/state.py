@@ -99,6 +99,7 @@ class RunState:
     task_type: str = "general"
     provider: str = "ollama"   # de donde vino la ultima respuesta; si cambia a una API remota se avisa
     session_id: Optional[str] = None  # x-opencode-session estable por conversación (OpenCode Go)
+    force_cloud: bool = False         # escalado por tests en rojo (SMARTORCH_CLOUD_ON_FAIL): sin vuelta a local
     role: Optional[str] = None        # "deep" (arquitecto/crítico) o "fast" (editor)
     cancelled: threading.Event = field(default_factory=threading.Event)  # el usuario pulsó detener
     request: str = ""         # lo que pidió el usuario, sin adjuntos

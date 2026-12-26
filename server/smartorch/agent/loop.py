@@ -35,7 +35,7 @@ from smartorch.agent.prompts import (
     SYSTEM, CASUAL_SYSTEM, PLAN_RULES, PLAN_FIRST_RULES, ACTION_RULES,
     TASK_STRUCTURE, WEB_RULES, EXPLORER_SYSTEM, without_tools,
 )
-from smartorch.agent.chat import _chat, _chat_json, _forced_calls
+from smartorch.agent.chat import _chat, _chat_json, _forced_calls, cloud_kw
 from smartorch.agent.parsing import _extract_calls, _clean_args, _describe, _prose, MAX_CALLS_PER_STEP
 from smartorch.agent.agent_context import (
     compact, _memory_text, _preload, _failure_context, _targeted_test_files,
@@ -43,7 +43,7 @@ from smartorch.agent.agent_context import (
     _plain, _mentioned_files,
 )
 from smartorch.agent.repair import new_function_call, repair_args
-from smartorch.agent.execute import _execute, _act_nudge, _preflight_symbol
+from smartorch.agent.execute import _execute, _act_nudge, _preflight_symbol, mcp_tools
 from smartorch.agent.snapshot import _take_snapshot, _rollback, _wants_retry, _retry_hint
 from smartorch.core import providers
 from smartorch.core import budget as budget_mod
@@ -179,7 +179,8 @@ def _chat_with_progress(st: RunState, convo: list[dict], specs: list[dict], tag)
 
     def run():
         try:
-            box["message"] = ctx.run(_chat, st.model, convo, specs, st.eff, session_id=st.session_id, role=st.role)
+            box["message"] = ctx.run(_chat, st.model, convo, specs, st.eff, session_id=st.session_id, role=st.role,
+                                     **cloud_kw(st))
         except BaseException as e:  # se relanza en el hilo del agente
             box["error"] = e
         finally:
@@ -245,7 +246,7 @@ def _answer_now(st: RunState, question: str, evidence: dict[str, str]) -> str:
          "Cita archivos y nombres exactos. Si los resultados no bastan, di qué falta; no inventes. Responde en el idioma de la pregunta."},
         {"role": "user", "content": f"Resultados obtenidos del proyecto:\n\n{found}\n\nPregunta: {question[:1500]}"}]
     try:
-        message = _chat(st.model, messages, [], st.eff, session_id=st.session_id, role=st.role)
+        message = _chat(st.model, messages, [], st.eff, session_id=st.session_id, role=st.role, **cloud_kw(st))
     except ConnectionError:
         return ""
     usage = message.get("_usage") or {}
@@ -266,7 +267,7 @@ def _loop(convo: list[dict], st: RunState, specs: list[dict], user_text: str, li
     seen: dict[str, int] = {}
     evidence: dict[str, str] = {}  # hallazgos de lectura, sin repetir
     idle, unstuck, idle_from = 0, False, None  # pasos seguidos sin avance; si ya se reorientó; dónde empezaron
-    budget = int((providers.active_context_window() or st.eff.num_ctx) * 3.2 * 0.7)
+    budget = int((providers.active_context_window(**({"force": True} if st.force_cloud else {})) or st.eff.num_ctx) * 3.2 * 0.7)
     action = wants_edits(user_text)
     asking = not st.plan and not action and not any(s["function"]["name"] in _ONCE_PER_EDIT for s in specs)
     if st.budget is None:
@@ -637,6 +638,11 @@ def _run(root: Path, messages: list[dict], model: Optional[str] = None, approval
     yield {"type": "start", "workspace": str(root), "model": model, "approval": approval,
            "effort": eff.name, "plan": plan, "web": web_on}
 
+    mcp_specs: list[dict] = []
+    if not plan and not casual and approval != "readonly":
+        mcp_specs = yield from mcp_tools(st, "" if strong_cloud else recent)
+        specs += mcp_specs
+
     limit = max_steps or (AGENT_MAX_STEPS or eff.max_steps)
     focus = yield from _failure_context(st, specs)
     if focus and convo[-1]["role"] == "user":
@@ -843,6 +849,7 @@ def _run(root: Path, messages: list[dict], model: Optional[str] = None, approval
         if not strong_cloud:
             offered = {s["function"]["name"] for s in specs}  # mismas herramientas: conserva la caché del prompt
             specs_max, st.stashed = T.slim_specs(specs_max, recent, keep=tuple(offered))
+        specs_max += mcp_specs
         limit_max = eff_max.max_steps
         ens_ctx = "" if strong_cloud else _safe(CR.ensemble_vote, user_text, st.last_failure or "", 3)
         escalate_convo = list(base_convo)
@@ -859,6 +866,30 @@ def _run(root: Path, messages: list[dict], model: Optional[str] = None, approval
             _rollback(st)
         final, more = yield from _loop(escalate_convo, st, specs_max, user_text, limit_max, tag=None, depth=0)
         steps += more
+
+    # ── Nube como último recurso (SMARTORCH_CLOUD_ON_FAIL=1, apagado por defecto) ─
+    # El modo híbrido solo mira la carga del equipo. Esto cubre el otro caso: el modelo local agotó sus
+    # intentos (o se atascó) y los tests siguen en rojo. Envía código a la API: por eso hay que activarlo.
+    still_red = st.last_tests_ok is False or (bool(st.first_failure) and st.last_tests_ok is not True)
+    if (not plan and not casual and action and still_red and not st.errored and not st.cancelled.is_set()
+            and st.approval != "readonly" and st.provider == "ollama" and providers.cloud_on_fail()):
+        yield {"type": "text", "content": "☁ El modelo local agotó sus intentos y los tests siguen fallando: lo intento con la nube…"}
+        cloud_specs = T.specs_for(plan=False, web=web_on, pentest=pentest, edits=True,
+                                  security=(sec_profile.name != "general")) + mcp_specs
+        cloud_convo = list(base_convo)
+        cloud_convo[-1] = {**cloud_convo[-1], "content": cloud_convo[-1]["content"] + (
+            "\n\nUn intento anterior falló y sus cambios se deshicieron. Los tests siguen fallando:\n"
+            + (st.last_failure or st.first_failure)[:3000])}
+        _rollback(st)  # sin snapshot no hace nada
+        st.force_cloud, st.stuck, st.stashed, st.repairs = True, False, {}, 0
+        before = final
+        final, more = yield from _loop(cloud_convo, st, cloud_specs, user_text, max_steps or (AGENT_MAX_STEPS or st.eff.max_steps),
+                                       tag=None, depth=0)
+        steps += more
+        if st.errored and st.last_tests_ok is not True:
+            final = "⚠ La nube no pudo completarlo; el proyecto quedó como estaba antes de los intentos.\n\n" + (final or before)
+            _rollback(st)
+            yield {"type": "final", "content": final}
 
     # ── Registro en learning.py ─────────────────────────────────────────────────
     if not plan and not casual and st.edited and final:

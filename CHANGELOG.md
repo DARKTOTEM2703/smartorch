@@ -13,12 +13,21 @@ All notable changes to SmartOrch are documented here.
 - El agente detecta cuando el modelo repite pasos sin avanzar: tras 3 pasos lo reorienta con el error y el archivo real, y si sigue igual 2 más, se detiene y lo dice. Si los tests que fallaban ya pasan, termina
 - Al agotar los pasos se comprueban los tests antes de escalar: el escalado ya no deshace un arreglo correcto
 - Repetir `run_tests` o una lectura después de editar ya no se bloquea como llamada repetida
+- `edit_file` y `multi_replace` corrigen la sangría del reemplazo cuando el modelo la escribe mal en archivos Python
+- `add_test` encuentra el módulo que define la función cuando el modelo indica uno equivocado
 
 ### Added
 - **Aprovecha lo que el modelo ya acertó** (`agent/repair.py`): corrige rutas inexactas, módulos sin `.py` y comprobaciones mal citadas cuando solo hay un candidato posible; «editar» una función nueva que el usuario pidió la crea
 - En preguntas, si el modelo repite búsquedas, se queda en blanco o agota los pasos, responde con lo que ya encontró
 - Tras editar con tests en rojo, los tests se ejecutan de inmediato
+- **Escalado a la nube por tests en rojo** (`SMARTORCH_CLOUD_ON_FAIL=1`, apagado): en modo híbrido, solo si el agente local agota sus intentos. Avisa antes de enviar código y nunca actúa en modo `local`
+- **Herramientas MCP en el agente**: estaban configurables pero el bucle no se las daba al modelo. Cada llamada pide aprobación
 - `evals/run.py`: 4 tareas de contraste (`HELD_OUT`) para comprobar si una mejora generaliza
+
+### Security
+- El servidor no arranca fuera de localhost con la API key por defecto o vacía. `docker compose` publica el puerto solo en este equipo (`SMARTORCH_BIND` para cambiarlo)
+- Un `mcp.json` incluido en un proyecto ya no ejecuta su comando sin aprobación (antes bastaba con listar los servidores)
+- El cliente MCP tiene tiempo máximo (`SMARTORCH_MCP_TIMEOUT`): un servidor mudo ya no cuelga el agente
 
 ### Changed
 - Las llamadas que el modelo escribe como JSON en el texto se guardan como llamadas y no se muestran al usuario

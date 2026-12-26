@@ -26,7 +26,7 @@ from pydantic import BaseModel
 from typing import Optional
 import asyncio
 
-from smartorch.config import HOST, PORT, API_KEY, MODELS, AGENT_WORK_DIR, model_context_window
+from smartorch.config import HOST, PORT, API_KEY, MODELS, AGENT_WORK_DIR, exposure_error, model_context_window
 from smartorch import __version__
 from smartorch.core import ollama_client as ollama, indexer
 from smartorch.agent import loop as agent_loop
@@ -1299,6 +1299,9 @@ setInterval(loadMetrics, 10000);
 
 def start():
     import uvicorn
+    problem = exposure_error()
+    if problem:
+        raise SystemExit(f"[!] {problem}")
     _print_banner()
     uvicorn.run(app, host=HOST, port=PORT, log_level="warning")
 

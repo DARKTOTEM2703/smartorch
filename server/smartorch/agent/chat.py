@@ -14,16 +14,18 @@ logger = logging.getLogger(__name__)
 
 
 def _chat(model: str, messages: list[dict], specs: list[dict], eff: "effort_mod.Effort",
-          session_id: Optional[str] = None, role: Optional[str] = None) -> dict:
+          session_id: Optional[str] = None, role: Optional[str] = None, force_cloud: bool = False) -> dict:
     """Un turno del modelo. El mensaje trae `_provider`/`_model` para que el bucle avise si salio de la maquina."""
     token = model_roles.set_role(role) if role else None
     try:
-        target = providers.cloud_target(effort=eff.name)
+        target = providers.cloud_target(effort=eff.name, force=force_cloud)
         if target:
             try:
                 return providers.cloud_agent_chat(target, messages, specs, eff.num_predict, session_id=session_id,
                                                   effort=eff.name)
             except ConnectionError as e:
+                if force_cloud:
+                    raise  # el modelo local ya agotó sus intentos: repetirlos no aporta
                 logger.warning(f"[AGENT] {target[0]} fallo ({e}); sigo en local")
     finally:
         if token is not None:
@@ -50,16 +52,18 @@ def _chat(model: str, messages: list[dict], specs: list[dict], eff: "effort_mod.
 
 
 def _chat_json(model: str, messages: list[dict], schema: dict, eff: "effort_mod.Effort",
-               session_id: Optional[str] = None, role: Optional[str] = None) -> str:
+               session_id: Optional[str] = None, role: Optional[str] = None, force_cloud: bool = False) -> str:
     """Respuesta restringida por un esquema JSON (Ollama la fuerza al decodificar; la nube solo garantiza JSON valido)."""
     token = model_roles.set_role(role) if role else None
     try:
-        target = providers.cloud_target(effort=eff.name)
+        target = providers.cloud_target(effort=eff.name, force=force_cloud)
         if target:
             try:
                 return providers.cloud_agent_json(target, messages, eff.num_predict, session_id=session_id,
                                                   effort=eff.name)
             except ConnectionError as e:
+                if force_cloud:
+                    raise  # el modelo local ya agotó sus intentos: repetirlos no aporta
                 logger.warning(f"[AGENT] {target[0]} fallo ({e}); sigo en local")
     finally:
         if token is not None:
@@ -74,6 +78,10 @@ def _chat_json(model: str, messages: list[dict], schema: dict, eff: "effort_mod.
             return json.loads(resp.read().decode())["message"].get("content", "")
     except OSError as e:  # URLError, TimeoutError y conexión cortada
         raise ollama_client.connection_error(e, model) from e
+
+
+def cloud_kw(st: RunState) -> dict:
+    return {"force_cloud": True} if st.force_cloud else {}
 
 
 def _forced_calls(st: RunState, convo: list[dict], specs: list[dict], narration: str,
@@ -108,7 +116,8 @@ def _forced_calls(st: RunState, convo: list[dict], specs: list[dict], narration:
         messages = [m for m in convo if m.get("role") != "system" or m is convo[0]]
         messages += [{"role": "assistant", "content": narration or "Terminé."}, {"role": "user", "content": ask}]
     try:
-        data = json.loads(_chat_json(st.model, messages, schema, st.eff, session_id=st.session_id, role=st.role))
+        data = json.loads(_chat_json(st.model, messages, schema, st.eff, session_id=st.session_id, role=st.role,
+                                     **cloud_kw(st)))
     except (ValueError, ConnectionError):
         return []
     if completion_of is not None and data.get("complete", True):

@@ -997,7 +997,7 @@ def _cmd_mcp(value: str | None = None):
         print()
         return
     for s in servers:
-        state = "activo" if s["running"] else "no arranco"
+        state = "activo" if s["running"] else "no arrancó" if s["trusted"] else "sin aprobar (el agente te preguntará)"
         color = C.GREEN if s["running"] else C.YELLOW
         tools = ", ".join(s["tools"][:4]) or "sin herramientas"
         print(f"  {_c(C.CYAN, s['name'])}  {_c(color, state)}  {s['command']} {' '.join(s['args'])}")

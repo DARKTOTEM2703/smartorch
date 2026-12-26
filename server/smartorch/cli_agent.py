@@ -127,7 +127,8 @@ def run_agent(task: str, *, plan: bool = False, effort: str = "normal", approval
             call = calls.get(ev["id"], {})
             _print_preview(call.get("name", ""), call.get("preview", ""))
             what = {"run_command": "Ejecutar este comando", "run_tests": "Ejecutar los tests",
-                    "web_search": "Buscar en internet", "web_fetch": "Leer esa página"}.get(call.get("name", ""), "Aplicar este cambio")
+                    "web_search": "Buscar en internet", "web_fetch": "Leer esa página",
+                    "mcp_start": "Arrancar este servidor MCP"}.get(call.get("name", ""), "Aplicar este cambio")
             answer = _ask_line(_c(C.YELLOW + C.BOLD, f"  ¿{what}? [s/N] ")).lower()
             _send("/smartorch/agent/approve", {"call_id": ev["id"], "approve": answer in ("s", "si", "sí", "y", "yes")})
         elif kind == "ask":

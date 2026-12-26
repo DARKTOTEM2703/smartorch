@@ -39,14 +39,18 @@ def _sources(st: RunState, suffix: str = ""):
             continue
 
 
+def _defined_in(st: RunState, func: str) -> Optional[str]:
+    """El único .py del proyecto (sin contar tests) que define esa función."""
+    if not re.fullmatch(r"\w+", func):
+        return None
+    rx = re.compile(rf"^\s*(?:async\s+)?def\s+{func}\b", re.MULTILINE)
+    return _only([rel for rel, text in _sources(st, ".py") if rx.search(text)])
+
+
 def _find_file(st: RunState, name: str, args: dict) -> Optional[str]:
     """Archivo al que se refería la llamada, si solo puede ser uno."""
     if name == "edit_function":
-        func = str(args.get("name") or "").split(".")[-1]
-        if re.fullmatch(r"\w+", func):
-            rx = re.compile(rf"^\s*(?:async\s+)?def\s+{func}\b", re.MULTILINE)
-            return _only([rel for rel, text in _sources(st, ".py") if rx.search(text)])
-        return None
+        return _defined_in(st, str(args.get("name") or "").split(".")[-1])
     if name == "edit_file":
         old = str(args.get("old_text") or "").strip()
         if len(old) >= MIN_UNIQUE_TEXT:
@@ -115,7 +119,13 @@ def repair_args(st: RunState, name: str, args: dict) -> str:
     if name == "add_test":
         if isinstance(args.get("assertions"), list):
             args["assertions"] = [_unquote(a) for a in args["assertions"]]
-        found = _module_path(st, args.get("module", ""))
+        given = str(args.get("module") or "").replace("\\", "/")
+        found = _module_path(st, given)
+        if found and _is_test(found):
+            found = None
+        if not found and (given not in _project_files(st) or _is_test(given)):
+            # Dio el archivo de tests, o uno que no existe: el módulo es el que define la función.
+            found = _defined_in(st, str(args.get("function") or ""))
         if found:
             old, args["module"] = args["module"], found
             return f"(Módulo corregido: {old} → {found})"

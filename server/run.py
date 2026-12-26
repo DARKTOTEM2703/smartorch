@@ -39,6 +39,11 @@ def main():
                 print(f"[!] No pude registrar {root} en el servidor existente: {e}")
         return
 
+    from smartorch.config import exposure_error
+    problem = exposure_error()
+    if problem:  # antes de indexar: no tiene sentido hacer esperar para luego negarse
+        sys.exit(f"[!] {problem}")
+
     # ── Auto-detectar workspace ───────────────────────────────────────────────
     from smartorch.core.watcher import detect_vscode_workspace
     from smartorch.core.indexer import get_index, reindex, INDEX_FILE

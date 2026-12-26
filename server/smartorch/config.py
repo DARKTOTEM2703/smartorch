@@ -97,7 +97,26 @@ KEEP_ALIVE = int(os.environ.get("OLLAMA_KEEP_ALIVE", "300"))  # 5 minutos por de
 # ── Servidor ──────────────────────────────────────────
 HOST       = os.environ.get("SMARTORCH_HOST", "127.0.0.1")  # solo local; Docker/remoto lo cambian con SMARTORCH_HOST
 PORT       = int(os.environ.get("SMARTORCH_PORT", "8080"))
-API_KEY    = os.environ.get("SMARTORCH_API_KEY", "smartorch-local-key")
+DEFAULT_API_KEY = "smartorch-local-key"  # está en el código: solo vale si nadie más llega al puerto
+API_KEY    = os.environ.get("SMARTORCH_API_KEY", DEFAULT_API_KEY)
+# En Docker se escucha en 0.0.0.0 dentro del contenedor; lo que cuenta es dónde se publica el puerto.
+PUBLISHED_HOST = os.environ.get("SMARTORCH_PUBLISHED_HOST", "").strip() or HOST
+
+
+def exposure_error(host: str | None = None, key: str | None = None) -> str:
+    """Motivo para no arrancar si el servidor queda accesible en red con la clave pública o sin clave ('' = bien)."""
+    host = (PUBLISHED_HOST if host is None else host).strip().strip("[]").lower()
+    key = (API_KEY if key is None else key).strip()
+    if host in ("localhost", "::1") or host.startswith("127."):
+        return ""
+    if key and key != DEFAULT_API_KEY:
+        return ""
+    problem = "la API key por defecto, que es pública" if key else "ninguna API key"
+    return (f"No arranco: el servidor quedaría accesible en la red ({host or 'todas las interfaces'}) con {problem}. "
+            "Quien llegue al puerto podría leer y modificar tus proyectos.\n"
+            "Genera una clave:  python -c \"import secrets; print(secrets.token_urlsafe(32))\"\n"
+            "y ponla en SMARTORCH_API_KEY (y en el ajuste smartorch.apiKey de VS Code), o usa SMARTORCH_HOST=127.0.0.1.")
+
 DEBUG      = os.environ.get("SMARTORCH_DEBUG", "false").lower() == "true"
 
 # ── Límites de contexto ───────────────────────────────

@@ -313,7 +313,31 @@ def _closest_hint(current: str, old_text: str) -> str:
     return f"\nTexto parecido en el archivo (copia exactamente, sin los números de línea):\n{shown}"
 
 
-def _replace_unique(current: str, old_text: str, new_text: str) -> str:
+def _compiles(code: str) -> bool:
+    import warnings
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            compile(code, "<edit>", "exec")
+        return True
+    except (SyntaxError, ValueError):
+        return False
+
+
+def _swap(current: str, old: str, new: str, python: bool) -> str:
+    """Reemplaza `old` (único). Si se copió sin su sangría, solo la primera línea nueva la conserva:
+    en Python, cuando eso rompe el archivo y sangrar el resto lo arregla, se sangra."""
+    raw = current.replace(old, new, 1)
+    at = current.index(old)
+    lead = current[current.rfind("\n", 0, at) + 1: at]
+    if not python or not lead or lead.strip() or "\n" not in new or _compiles(raw):
+        return raw
+    first, *rest = new.split("\n")
+    shifted = current.replace(old, "\n".join([first] + [lead + l if l.strip() else l for l in rest]), 1)
+    return shifted if _compiles(shifted) else raw
+
+
+def _replace_unique(current: str, old_text: str, new_text: str, python: bool = False) -> str:
     if not old_text or not old_text.strip():
         raise SandboxError("old_text no puede estar vacío")
 
@@ -322,7 +346,7 @@ def _replace_unique(current: str, old_text: str, new_text: str) -> str:
         count = current.count(candidate)
         if count == 1:
             replacement = new_text if candidate == old_text else _strip_line_numbers(new_text)
-            return current.replace(candidate, replacement, 1)
+            return _swap(current, candidate, replacement, python)
         if count > 1:
             raise SandboxError(f"old_text aparece {count} veces; incluye más contexto para que sea único")
 
@@ -355,7 +379,7 @@ def _edited(sb: Sandbox, path: str, old_text: str, new_text: str) -> tuple[Path,
     if not p.is_file():
         raise SandboxError(f"'{path}' no existe")
     current = p.read_text(encoding="utf-8", errors="replace")
-    return p, current, _replace_unique(current, old_text, new_text)
+    return p, current, _replace_unique(current, old_text, new_text, p.suffix == ".py")
 
 
 def preview_edit(sb: Sandbox, path: str, old_text: str, new_text: str) -> str:
@@ -383,7 +407,7 @@ def _multi_edited(sb: Sandbox, path: str, replacements: list[dict]) -> tuple[Pat
     for item in replacements:
         old_text = item.get("old_text", "")
         new_text = item.get("new_text", "")
-        updated = _replace_unique(updated, old_text, new_text)
+        updated = _replace_unique(updated, old_text, new_text, p.suffix == ".py")
     return p, current, updated
 
 
@@ -1232,9 +1256,9 @@ EDIT_TOOLS = ["write_file", "edit_file", "multi_replace", "edit_function", "appe
 
 
 def specs_for(plan: bool = False, explore: bool = False, web: bool = False, edits: bool = True,
-              pentest: bool = False, root: str = "", agents: bool = False,
+              pentest: bool = False, agents: bool = False,
               security: bool = False) -> list[dict]:
-    """Herramientas ofrecidas al modelo segun el modo (plan = solo investigar), esfuerzo, si hay web y MCPs."""
+    """Herramientas ofrecidas al modelo segun el modo (plan = solo investigar), esfuerzo y si hay web. Las MCP las añade execute.mcp_tools."""
     by_name = {s["function"]["name"]: s for s in TOOL_SPECS}
     by_name.update(EXTRA_SPECS)
     # ask_user solo en modo plan: en modo agente un modelo chico lo usa para esquivar el trabajo
@@ -1251,14 +1275,7 @@ def specs_for(plan: bool = False, explore: bool = False, web: bool = False, edit
         names += list(SECURITY_ANALYSIS_TOOLS)
     if pentest:
         names += list(PENTEST_TOOLS)
-    tools_list = [by_name[n] for n in names]
-    if root:
-        try:
-            from smartorch.agent.mcp_client import MCPManager
-            tools_list.extend(MCPManager.for_root(root).get_tool_specs())
-        except Exception:
-            pass
-    return tools_list
+    return [by_name[n] for n in names]
 
 
 # Herramientas que solo se ofrecen si la petición da pie a ellas. Cada definición cuesta ~100 tokens en

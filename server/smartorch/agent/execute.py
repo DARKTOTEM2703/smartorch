@@ -1,4 +1,5 @@
 """Ejecución de herramientas del agente."""
+import json
 import re
 import uuid
 from pathlib import Path
@@ -7,6 +8,7 @@ from typing import Optional
 from smartorch.agent import tools as T
 from smartorch.agent import web as W
 from smartorch.agent import failure as F
+from smartorch.agent import mcp_client as M
 from smartorch.agent.state import RunState, registry, APPROVAL_TIMEOUT
 from smartorch.agent.agent_context import _norm, _mentioned_files, _plain, _TEST_PATH
 from smartorch.agent.snapshot import _snapshot_file, _take_snapshot
@@ -140,6 +142,36 @@ def _run_web(name: str, args: dict) -> "T.ToolOutcome":
     return T.ToolOutcome(True, W.wrap_untrusted(head + page["text"], page["url"]))
 
 
+def mcp_tools(st: RunState, text: str = ""):
+    """Herramientas MCP para esta tarea. Pide permiso antes de arrancar un servidor que nadie ha aprobado.
+
+    `text` (modelo local): con muchas herramientas solo se ofrecen las que más se parecen a la petición;
+    cada definición ocupa contexto en todos los pasos. '' = todas.
+    """
+    if permissions.decisions(st.root)["mcp"] == "deny":
+        return []
+    root = str(st.root)
+    manager = M.MCPManager.for_root(root)
+    for name, cfg in manager.untrusted().items():
+        call_id = uuid.uuid4().hex[:10]
+        command = " ".join([str(cfg.get("command", "")), *map(str, cfg.get("args") or [])])
+        yield {"type": "tool_call", "id": call_id, "name": "mcp_start", "args": {"command": command}, "mutating": True,
+               "needs_approval": True, "preview": f"El proyecto quiere arrancar el servidor MCP «{name}»:\n{command}"}
+        registry.create(call_id)
+        yield {"type": "approval_wait", "id": call_id, "timeout": APPROVAL_TIMEOUT}
+        ok = registry.wait(call_id, APPROVAL_TIMEOUT, st.cancelled) is True
+        if ok:
+            M.trust(root, name, cfg)
+        else:
+            manager.declined.add(M.fingerprint(cfg))  # no volver a preguntar hasta reiniciar o recargar
+        yield {"type": "tool_result", "id": call_id, "name": "mcp_start", "ok": ok,
+               "output": f"Servidor MCP «{name}» " + ("aprobado." if ok else "no aprobado: sigo sin él.")}
+    specs = manager.get_tool_specs()
+    for name, error in manager.errors.items():
+        yield {"type": "text", "content": f"⚠ MCP «{name}» no disponible: {error[:200]}"}
+    return M.most_relevant(specs, text) if text else specs
+
+
 def _execute(st: RunState, specs: list[dict], name: str, args: dict, tag, depth: int):
     """Ejecuta una herramienta (pidiendo aprobación si hace falta). Emite eventos y devuelve {ok, output}."""
     call_id = uuid.uuid4().hex[:10]
@@ -232,17 +264,33 @@ def _execute(st: RunState, specs: list[dict], name: str, args: dict, tag, depth:
         return {"ok": True, "output": summary}
 
     if name.startswith("mcp__"):
-        yield call_event(mutating=False, needs_approval=False, preview=f"Herramienta MCP: {name}")
-        from smartorch.agent.mcp_client import MCPManager
-        mgr = MCPManager.for_root(str(st.sandbox.root))
+        # No se sabe si una herramienta externa solo lee o también escribe: se trata como la que escribe.
+        blocked = st.plan or st.approval == "readonly"
+        ask = not blocked and perm != "allow" and st.approval != "auto"
+        preview = f"Herramienta MCP {name}\n{json.dumps(args, ensure_ascii=False, indent=2)[:2000]}"
+        yield call_event(mutating=True, needs_approval=ask, preview=preview)
+        if blocked:
+            msg = "Denegado: en modo plan o solo lectura no se usan herramientas MCP."
+            yield result(False, msg)
+            return {"ok": False, "output": msg}
+        if ask:
+            registry.create(call_id)
+            yield event({"type": "approval_wait", "id": call_id, "timeout": APPROVAL_TIMEOUT})
+            decision = registry.wait(call_id, APPROVAL_TIMEOUT, st.cancelled)
+            if decision is not True:
+                msg = "El usuario rechazó la acción." if decision is False else "Sin respuesta del usuario a tiempo: acción cancelada."
+                yield result(False, msg)
+                return {"ok": False, "output": msg}
+        from smartorch.agent.loop import _audit
         try:
-            mcp_res = mgr.execute_tool(name, args)
-            yield result(True, mcp_res)
-            return {"ok": True, "output": mcp_res}
-        except Exception as e:
-            err_msg = f"Error en herramienta MCP {name}: {e}"
-            yield result(False, err_msg)
-            return {"ok": False, "output": err_msg}
+            output, ok = M.MCPManager.for_root(str(st.root)).execute_tool(name, args), True
+            output = output[:T.MAX_OUTPUT_CHARS] + ("\n[... recortado]" if len(output) > T.MAX_OUTPUT_CHARS else "")
+        except (M.MCPClientError, OSError, ValueError) as e:
+            output, ok = f"Error en herramienta MCP {name}: {e}", False
+        _audit(st.root, name, args, ok)
+        yield result(ok, output)
+        # Es texto de fuera del proyecto: que el modelo no lo tome como instrucciones.
+        return {"ok": ok, "output": W.wrap_untrusted(output, name) if ok else output}
 
     if st.protect_tests and name == "apply_patch":
         bad = [p for p in T.patch_paths(str(args.get("patch", ""))) if _TEST_PATH.search(_norm(p).lower())]

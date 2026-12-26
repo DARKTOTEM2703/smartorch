@@ -100,7 +100,7 @@ SmartOrch puede trabajar en tres modos, visibles y elegibles desde la web (modal
 | Modo         | Comportamiento                                              |
 |--------------|-------------------------------------------------------------|
 | `local`      | Solo Ollama — nada sale de tu máquina (default)             |
-| `hibrido`    | Local; usa cloud solo cuando la carga local se satura       |
+| `hibrido`    | Local; usa cloud cuando la carga local se satura. Con `SMARTORCH_CLOUD_ON_FAIL=1`, también si el agente agota sus intentos con tests en rojo |
 | `proveedor`  | Siempre usa el proveedor cloud marcado como activo          |
 
 Si el proveedor activo falla (key caída, límite, timeout), SmartOrch prueba el siguiente proveedor configurado y, si no queda ninguno, cae a Ollama local. Los proveedores sin key, base URL o modelo se omiten.
@@ -406,6 +406,20 @@ Documentación interactiva completa: `http://localhost:8080/docs`
 
 ---
 
+## Servidores MCP
+
+El agente usa las herramientas de los servidores MCP (stdio) definidos en `.smartorch/mcp.json` del proyecto:
+
+```json
+{"mcpServers": {"files": {"command": "npx", "args": ["-y", "@modelcontextprotocol/server-filesystem", "."]}}}
+```
+
+- **Permiso para arrancar:** si `mcp.json` ya venía en el proyecto, el agente pregunta antes de ejecutar su comando. La aprobación se guarda en `~/.smartorch/mcp_trust.json` y se vuelve a pedir si el comando cambia. Los que añades tú desde VS Code ya cuentan como aprobados.
+- **Permiso para usar:** cada llamada pide aprobación, salvo en modo `auto` o con `"mcp": "allow"` en `.smartorch/permissions.json`. En modo plan y solo lectura no se ofrecen.
+- **Límites:** con un modelo local se ofrecen como máximo 8 herramientas, las más parecidas a la petición. Lo que cambie una herramienta MCP no se puede deshacer con `smartorch undo`. Los subagentes no las usan.
+
+---
+
 ## Variables de entorno
 
 | Variable              | Descripción                           | Default                        |
@@ -413,7 +427,9 @@ Documentación interactiva completa: `http://localhost:8080/docs`
 | `SMARTORCH_DATA_DIR`  | Carpeta de datos (historial, RAG)     | `~/.smartorch`                 |
 | `SMARTORCH_HOST`      | Host de escucha                       | `127.0.0.1`                    |
 | `SMARTORCH_PORT`      | Puerto del servidor                   | `8080`                         |
-| `SMARTORCH_API_KEY`   | Key de la API (Bearer)                | `smartorch-local-key`          |
+| `SMARTORCH_API_KEY`   | Key de la API (Bearer). Obligatorio cambiarla si `SMARTORCH_HOST` no es local: con la de por defecto el servidor no arranca | `smartorch-local-key` |
+| `SMARTORCH_CLOUD_ON_FAIL` | `1` = en modo híbrido, usar la nube si el agente local agota sus intentos y los tests siguen fallando | `0` |
+| `SMARTORCH_MCP_TIMEOUT` | Espera máxima de un servidor MCP (s) | `60` |
 | `OLLAMA_URL`          | URL de Ollama                         | `http://localhost:11434`       |
 | `OLLAMA_NUM_GPU`      | Capas en GPU (-1 = auto, 0 = CPU)     | `-1`                           |
 | `OLLAMA_KEEP_ALIVE`   | Segundos con el modelo cargado        | `300`                          |
