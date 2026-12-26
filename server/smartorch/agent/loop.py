@@ -33,7 +33,7 @@ from smartorch.agent.state import (
 )
 from smartorch.agent.prompts import (
     SYSTEM, CASUAL_SYSTEM, PLAN_RULES, PLAN_FIRST_RULES, ACTION_RULES,
-    TASK_STRUCTURE, WEB_RULES, EXPLORER_SYSTEM,
+    TASK_STRUCTURE, WEB_RULES, EXPLORER_SYSTEM, without_tools,
 )
 from smartorch.agent.chat import _chat, _chat_json, _forced_calls
 from smartorch.agent.parsing import _extract_calls, _clean_args, _describe, MAX_CALLS_PER_STEP
@@ -318,6 +318,8 @@ def _loop(convo: list[dict], st: RunState, specs: list[dict], user_text: str, li
 
         for call in calls:
             name = call["name"] or ""
+            if depth == 0 and name in st.stashed:  # permitida pero no ofrecida: se la damos
+                specs.append(st.stashed.pop(name))
             args = _clean_args(name, call["args"], specs)
             key = name + json.dumps(args, sort_keys=True, ensure_ascii=False)
             seen[key] = seen.get(key, 0) + 1
@@ -451,7 +453,17 @@ def _run(root: Path, messages: list[dict], model: Optional[str] = None, approval
     from smartorch.core import security_profile
     sec_profile = security_profile.detect(user_text)
     sec_rules = security_profile.guidance_for(user_text)
-    system = (CASUAL_SYSTEM if casual else SYSTEM.format(
+    big = len(_project_files_cached(st)) >= EXPLORE_MIN_FILES
+    specs = T.specs_for(plan=plan, explore=eff.explore and big and not casual, web=web_on, pentest=pentest, edits=action,
+                        agents=(not casual and eff.name != "rapido"),
+                        security=(not casual and sec_profile.name != "general"))
+    # Los últimos turnos cuentan: «ahora hazlo» depende de lo que se pidió antes.
+    recent = " ".join(m["content"] for m in [m for m in messages if m.get("role") == "user"][-3:])
+    slim_keep = ("todo_write",) if (eff.plan_first or plan) else ()
+    if not strong_cloud:
+        specs, st.stashed = T.slim_specs(specs, _ATTACH_PREFIX.sub("", recent), keep=slim_keep)
+        needs = ", ".join(n for n in needs.split(", ") if n and n not in st.stashed)
+    system = (CASUAL_SYSTEM if casual else without_tools(SYSTEM, st.stashed).format(
         ask_rule=ask_rule, name=root.name, extra_auto=extra_auto, needs_approval=needs or "ninguna",
         mode_rules=(PLAN_RULES if plan else "") + (PLAN_FIRST_RULES if (eff.plan_first and not plan) else "")
         + (ACTION_RULES if (action and not plan) else "") + struct_rules + sec_rules,
@@ -479,10 +491,6 @@ def _run(root: Path, messages: list[dict], model: Optional[str] = None, approval
     yield {"type": "start", "workspace": str(root), "model": model, "approval": approval,
            "effort": eff.name, "plan": plan, "web": web_on}
 
-    big = len(_project_files_cached(st)) >= EXPLORE_MIN_FILES
-    specs = T.specs_for(plan=plan, explore=eff.explore and big and not casual, web=web_on, pentest=pentest, edits=action,
-                        agents=(not casual and eff.name != "rapido"),
-                        security=(not casual and sec_profile.name != "general"))
     limit = max_steps or (AGENT_MAX_STEPS or eff.max_steps)
     focus = yield from _failure_context(st, specs)
     if focus and convo[-1]["role"] == "user":
@@ -519,6 +527,7 @@ def _run(root: Path, messages: list[dict], model: Optional[str] = None, approval
     tdd_test_written = False
     if (not plan and not casual and task_type == "bugfix" and (not strong_cloud or eff.name == "maximo")
             and eff.name in ("normal", "maximo") and action
+            and not st.first_failure  # ya hay un test que reproduce el bug: escribir otro solo gasta
             and T.detect_test_command(st.root) is not None):
         tdd_specs = [s for s in specs if s["function"]["name"] in
                      ("read_file", "glob", "symbol_context", "search_text", "add_test", "run_tests")]
@@ -543,8 +552,13 @@ def _run(root: Path, messages: list[dict], model: Optional[str] = None, approval
             else:
                 yield {"type": "text", "content": "⚠ No se pudo escribir el test TDD, continuando sin él."}
 
+    # Pasadas previas a ciegas (scratchpad, ensemble, borrador): opinan sin haber leído el código, cuestan
+    # hasta 6 llamadas y rompen la caché de prompt. Los evals no muestran que suban el acierto, así que
+    # son opcionales. Tras un fallo real, el escalado sigue usando el ensemble.
+    extra_passes = os.environ.get("SMARTORCH_EXTRA_PASSES", "0") == "1"
+
     # ── Scratchpad pass ─────────────────────────────────────────────────────────
-    if (not plan and not casual and action and not strong_cloud
+    if (extra_passes and not plan and not casual and action and not strong_cloud
             and eff.name in ("normal", "maximo") and task_type in ("bugfix", "feature", "refactor")):
         scratch_system = (
             "Eres un ingeniero de software experto. Antes de tocar cualquier archivo, "
@@ -572,7 +586,7 @@ def _run(root: Path, messages: list[dict], model: Optional[str] = None, approval
             pass
 
     # ── Ensemble voting ─────────────────────────────────────────────────────────
-    if (not plan and not casual and eff.name == "maximo" and not strong_cloud
+    if (extra_passes and not plan and not casual and eff.name == "maximo" and not strong_cloud
             and task_type == "bugfix" and action):
         ensemble_ctx = _safe(CR.ensemble_vote, user_text, st.first_failure or "", 3)
         if ensemble_ctx:
@@ -582,7 +596,7 @@ def _run(root: Path, messages: list[dict], model: Optional[str] = None, approval
                              "content": convo[-1]["content"] + f"\n\n{ensemble_ctx}"}
 
     # ── Borrador especulativo ───────────────────────────────────────────────────
-    if (not plan and not casual and eff.name == "maximo" and not strong_cloud
+    if (extra_passes and not plan and not casual and eff.name == "maximo" and not strong_cloud
             and task_type in ("bugfix", "feature") and action):
         try:
             draft_prompt = (
@@ -647,11 +661,13 @@ def _run(root: Path, messages: list[dict], model: Optional[str] = None, approval
     # ── Self-critique ───────────────────────────────────────────────────────────
     critique_result = None
     conf_score, conf_reason = 10, ""
-    if not plan and not casual and not st.errored and st.edited and final and (not strong_cloud or keep_critique) and task_type in ("bugfix", "feature", "test"):
+    # Tests en verde pesan más que la opinión de un modelo chico: no se le pregunta.
+    unproven = strong_cloud or not (st.tests_fresh and st.last_tests_ok is True)
+    if unproven and not plan and not casual and not st.errored and st.edited and final and (not strong_cloud or keep_critique) and task_type in ("bugfix", "feature", "test"):
         conf_score, conf_reason = _safe(CR.confidence_score, user_text, final) or (7, "")
         if conf_score < 6:
             yield {"type": "text", "content": f"⚠ Confianza baja ({conf_score}/10): {conf_reason} — activando revisión..."}
-    if (not plan and not casual and not st.errored and st.edited and (not strong_cloud or keep_critique)
+    if (unproven and not plan and not casual and not st.errored and st.edited and (not strong_cloud or keep_critique)
             and (eff.name in ("normal", "maximo") or conf_score < 6)
             and task_type in ("bugfix", "feature", "test")):
         issues = _safe(CR.critique, user_text, final or "", task_type)
@@ -676,6 +692,9 @@ def _run(root: Path, messages: list[dict], model: Optional[str] = None, approval
         specs_max = T.specs_for(plan=False, explore=eff_max.explore and big and not casual,
                                 web=web_on, pentest=pentest, edits=True, agents=not casual,
                                 security=(not casual and sec_profile.name != "general"))
+        if not strong_cloud:
+            offered = {s["function"]["name"] for s in specs}  # mismas herramientas: conserva la caché del prompt
+            specs_max, st.stashed = T.slim_specs(specs_max, recent, keep=tuple(offered))
         limit_max = eff_max.max_steps
         ens_ctx = "" if strong_cloud else _safe(CR.ensemble_vote, user_text, st.last_failure or "", 3)
         escalate_convo = list(base_convo)

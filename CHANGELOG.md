@@ -2,6 +2,20 @@
 
 All notable changes to SmartOrch are documented here.
 
+## [Sin publicar]
+
+### Fixed
+- El servidor usa el modelo que eligió `install.py` (antes pedía siempre el 14B) y, sin instalador, uno que cabe en la RAM
+- Mismo `num_ctx` en chat, agente y crítico: Ollama ya no recarga el modelo entre ellos ni recorta el chat a su contexto por defecto
+- La caché de respuestas distingue proyecto, esfuerzo e historial, y caduca (`CACHE_TTL`)
+- El timeout de lectura del agente se maneja como error, con mensaje claro; también el modelo no instalado (`OLLAMA_TIMEOUT`)
+
+### Changed
+- El agente local ofrece solo las herramientas que la petición necesita (12 en vez de 27 para un bugfix simple)
+- Scratchpad, ensemble y borrador previos pasan a ser opcionales (`SMARTORCH_EXTRA_PASSES=1`); no se escribe un test TDD si ya hay uno que falla, ni se pide autocrítica con los tests en verde
+- El borrador + reescritura del chat (`SPECULATIVE`) viene apagado: no era speculative decoding y costaba más
+- `install.py` recomienda modelos más conservadores según la RAM
+
 ## [3.0.2] — 2026-11-03
 
 ### Added

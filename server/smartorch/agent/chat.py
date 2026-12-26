@@ -2,12 +2,11 @@
 import json
 import logging
 import time
-import urllib.error
 import urllib.request
 from typing import Optional
 
-from smartorch.config import OLLAMA_URL
-from smartorch.core import effort as effort_mod, model_roles, providers
+from smartorch.config import KEEP_ALIVE, OLLAMA_TIMEOUT, OLLAMA_URL
+from smartorch.core import effort as effort_mod, model_roles, ollama_client, providers
 from smartorch.agent.state import RunState
 
 
@@ -31,16 +30,16 @@ def _chat(model: str, messages: list[dict], specs: list[dict], eff: "effort_mod.
             model_roles.reset_role(token)
     t0 = time.time()
     payload = json.dumps({
-        "model": model, "messages": messages, "tools": specs, "stream": False,
-        "options": {"temperature": 0.2, "num_ctx": eff.num_ctx, "num_predict": eff.num_predict},
+        "model": model, "messages": messages, "tools": specs, "stream": False, "keep_alive": KEEP_ALIVE,
+        "options": ollama_client.base_options(temperature=0.2, num_predict=eff.num_predict),
     }).encode()
     req = urllib.request.Request(f"{OLLAMA_URL}/api/chat", data=payload, headers={"Content-Type": "application/json"})
     try:
-        with urllib.request.urlopen(req, timeout=300) as resp:
+        with urllib.request.urlopen(req, timeout=OLLAMA_TIMEOUT) as resp:
             data = json.loads(resp.read().decode())
-    except urllib.error.URLError as e:
+    except OSError as e:  # URLError, TimeoutError y conexión cortada
         providers.record_call("ollama", model, error=str(e))
-        raise ConnectionError(f"Ollama no disponible en {OLLAMA_URL}. ¿Está corriendo?") from e
+        raise ollama_client.connection_error(e, model) from e
     providers.record_call("ollama", model, {"total_duration_ms": round((time.time() - t0) * 1000),
                                             "prompt_tokens": data.get("prompt_eval_count", 0),
                                             "completion_tokens": data.get("eval_count", 0)})
@@ -66,15 +65,15 @@ def _chat_json(model: str, messages: list[dict], schema: dict, eff: "effort_mod.
         if token is not None:
             model_roles.reset_role(token)
     payload = json.dumps({
-        "model": model, "messages": messages, "stream": False, "format": schema,
-        "options": {"temperature": 0.1, "num_ctx": eff.num_ctx, "num_predict": eff.num_predict},
+        "model": model, "messages": messages, "stream": False, "format": schema, "keep_alive": KEEP_ALIVE,
+        "options": ollama_client.base_options(temperature=0.1, num_predict=eff.num_predict),
     }).encode()
     req = urllib.request.Request(f"{OLLAMA_URL}/api/chat", data=payload, headers={"Content-Type": "application/json"})
     try:
-        with urllib.request.urlopen(req, timeout=300) as resp:
+        with urllib.request.urlopen(req, timeout=OLLAMA_TIMEOUT) as resp:
             return json.loads(resp.read().decode())["message"].get("content", "")
-    except urllib.error.URLError as e:
-        raise ConnectionError(f"Ollama no disponible en {OLLAMA_URL}. ¿Está corriendo?") from e
+    except OSError as e:  # URLError, TimeoutError y conexión cortada
+        raise ollama_client.connection_error(e, model) from e
 
 
 def _forced_calls(st: RunState, convo: list[dict], specs: list[dict], narration: str,

@@ -1,5 +1,8 @@
 """SmartOrch — Configuración central"""
+import json
 import os
+
+from smartorch.core import datadir, hardware
 
 # ── Ollama ────────────────────────────────────────────
 OLLAMA_URL = os.environ.get("OLLAMA_URL", "http://localhost:11434")
@@ -20,17 +23,35 @@ def _find_ollama_exe() -> str:
 
 OLLAMA_EXE = os.environ.get("OLLAMA_EXE", _find_ollama_exe())
 
+MODEL_FILE = os.path.join(datadir.DATA_DIR, "models.json")  # lo escribe install.py
+
+
+def _installed_model() -> str:
+    """Modelo que eligió el instalador ('' si no hay). MODEL_* en el entorno siempre manda."""
+    try:
+        with open(MODEL_FILE, encoding="utf-8") as f:
+            return str(json.load(f).get("main") or "")
+    except (OSError, ValueError, AttributeError):
+        return ""
+
+
+_RAM_MB = hardware.ram_total_mb()
+_INSTALLED = _installed_model()
+# Sin instalador ni MODEL_*: el mayor modelo que cabe en este equipo, con 14B como tope.
+_MAIN = _INSTALLED or hardware.recommended_model(_RAM_MB, cap="qwen2.5-coder:14b")
+# El instalador descarga UN modelo: usarlo en todos los roles evita pedir modelos ausentes
+# y tener dos cargados a la vez.
+_COMPRESS = _INSTALLED or ("qwen2.5-coder:7b" if _MAIN.endswith(":14b") else _MAIN)
+_SMALL = _INSTALLED or "qwen2.5-coder:1.5b"
+
 MODELS = {
-    # Defaults ajustados para RTX 2070 (8GB VRAM) + 32GB RAM
-    # Para PCs sin GPU (CPU-only):  MODEL_AGENT=qwen2.5-coder:7b  MODEL_CODE=qwen2.5-coder:7b
-    # Para PCs muy limitados (<8GB RAM): MODEL_AGENT=llama3.2:3b
-    "code":      os.environ.get("MODEL_CODE",      "qwen2.5-coder:14b"),
+    "code":      os.environ.get("MODEL_CODE",      _MAIN),
     "complete":  os.environ.get("MODEL_COMPLETE",  "qwen2.5-coder:1.5b"),  # autocompletado: rapido y ligero
-    "agent":     os.environ.get("MODEL_AGENT",     "qwen2.5-coder:14b"),
-    "security":  os.environ.get("MODEL_SECURITY",  "qwen2.5-coder:14b"),
-    "chat":      os.environ.get("MODEL_CHAT",      "qwen2.5-coder:14b"),
-    "compress":  os.environ.get("MODEL_COMPRESS",  "qwen2.5-coder:7b"),    # compresion: 7b es suficiente
-    "draft":     os.environ.get("MODEL_DRAFT",     "qwen2.5-coder:1.5b"),
+    "agent":     os.environ.get("MODEL_AGENT",     _MAIN),
+    "security":  os.environ.get("MODEL_SECURITY",  _MAIN),
+    "chat":      os.environ.get("MODEL_CHAT",      _MAIN),
+    "compress":  os.environ.get("MODEL_COMPRESS",  _COMPRESS),    # compresion: 7b es suficiente
+    "draft":     os.environ.get("MODEL_DRAFT",     _SMALL),
 }
 
 # Context windows de modelos soportados
@@ -47,8 +68,9 @@ CONTEXT_WINDOWS_BY_MODEL: dict[str, int] = {
     "nomic-embed-text":     8192,
 }
 
-# Speculative decoding: usar modelo draft si está disponible
-SPECULATIVE_ENABLED  = os.environ.get("SPECULATIVE", "true").lower() == "true"
+# Borrador + reescritura completa con el modelo grande. NO es speculative decoding: suma una
+# generación entera en vez de ahorrarla, así que viene apagado. SPECULATIVE=true lo activa.
+SPECULATIVE_ENABLED  = os.environ.get("SPECULATIVE", "false").lower() == "true"
 SPECULATIVE_MIN_TOKENS = int(os.environ.get("SPECULATIVE_MIN_TOKENS", "300"))
 
 # ── Offloading GPU + RAM ──────────────────────────────
@@ -60,6 +82,13 @@ SPECULATIVE_MIN_TOKENS = int(os.environ.get("SPECULATIVE_MIN_TOKENS", "300"))
 #   8GB VRAM + 7B model   → NUM_GPU=-1  (entra completo)
 #   sin GPU               → NUM_GPU=0
 NUM_GPU = int(os.environ.get("OLLAMA_NUM_GPU", "-1"))
+
+# Ventana de contexto local, la MISMA en chat, agente y crítico: Ollama recarga el modelo
+# entero cada vez que cambia num_ctx, y sin enviarlo usa 4k en equipos con <24 GB de VRAM.
+NUM_CTX = int(os.environ.get("OLLAMA_NUM_CTX", "0")) or hardware.recommended_num_ctx(_RAM_MB)
+
+# Espera máxima de una respuesta local (segundos). En CPU un prompt largo tarda minutos.
+OLLAMA_TIMEOUT = int(os.environ.get("OLLAMA_TIMEOUT", "600"))
 
 # Tiempo que Ollama mantiene el modelo cargado en memoria (segundos, -1 = siempre)
 # Útil cuando tienes varios modelos: aumenta latencia del primero, elimina recargas
@@ -130,4 +159,5 @@ OFFLOAD_RAM_PCT  = int(os.environ.get("OFFLOAD_RAM_PCT", "90"))
 
 def model_context_window(model_name: str) -> int:
     base = (model_name.split(":")[0] + ":" + model_name.split(":")[1]) if ":" in model_name else model_name
-    return CONTEXT_WINDOWS_BY_MODEL.get(base, CONTEXT_WINDOW_DEFAULT)
+    # La ventana útil es la que se le pide a Ollama, no la máxima del modelo.
+    return min(CONTEXT_WINDOWS_BY_MODEL.get(base, NUM_CTX), NUM_CTX)

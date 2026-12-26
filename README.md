@@ -46,7 +46,11 @@ python install.py --no-server                 # instalar todo sin arrancar el se
 | 16+ GB   | `qwen2.5-coder:32b`        | Máxima calidad                 |
 | CPU only | `qwen2.5-coder:1.5b`       | Lento pero funciona            |
 
-El sistema usa automáticamente un modelo draft (1.5b) para self-critique y PRM, independiente del modelo principal.
+`install.py` elige por RAM total (≥46 GB → 32B · ≥15 → 14B · ≥10 → 7B · menos → 1.5B) y guarda la elección en `~/.smartorch/models.json`, que el servidor lee al arrancar. Las variables `MODEL_*` tienen prioridad.
+
+El modelo instalado se usa en todos los roles (incluida la autocrítica): así solo hay uno en memoria.
+
+Para gastar menos memoria con contextos largos, arranca Ollama con `OLLAMA_FLASH_ATTENTION=1` y `OLLAMA_KV_CACHE_TYPE=q8_0`. Comprueba la calidad con tu modelo: Ollama advierte que la familia Qwen2 puede ser más sensible.
 
 ---
 
@@ -237,7 +241,9 @@ smartorch-project/
 
 | Técnica                  | Descripción                                              |
 |--------------------------|----------------------------------------------------------|
-| **Self-critique**        | El modelo 1.5b evalúa la solución con rúbricas por tipo de tarea |
+| **Self-critique**        | Evalúa la solución con rúbricas por tipo de tarea, solo si los tests no la han demostrado ya |
+| **Herramientas bajo demanda** | El agente local recibe solo las herramientas que la petición necesita; si pide otra permitida, se le entrega |
+| **Contexto único**       | Todas las llamadas locales usan el mismo `num_ctx`: Ollama no recarga el modelo |
 | **PRM**                  | En bugfixes difíciles compara candidatos y elige el mejor |
 | **Structured reasoning** | Prompts estructurados fuerzan causa-raíz → cambio mínimo |
 | **Few-shot dinámico**    | Inyecta ejemplos similares exitosos del historial         |
@@ -411,6 +417,11 @@ Documentación interactiva completa: `http://localhost:8080/docs`
 | `OLLAMA_URL`          | URL de Ollama                         | `http://localhost:11434`       |
 | `OLLAMA_NUM_GPU`      | Capas en GPU (-1 = auto, 0 = CPU)     | `-1`                           |
 | `OLLAMA_KEEP_ALIVE`   | Segundos con el modelo cargado        | `300`                          |
+| `OLLAMA_NUM_CTX`      | Contexto de todas las llamadas locales | `8192` con <12 GB de RAM, si no `12288` |
+| `OLLAMA_TIMEOUT`      | Espera máxima de una respuesta local (s) | `600`                       |
+| `CACHE_TTL`           | Validez de la caché de respuestas (s) | `900`                          |
+| `SMARTORCH_EXTRA_PASSES` | `1` = pasadas previas (scratchpad, ensemble, borrador) | `0`        |
+| `SPECULATIVE`         | `true` = borrador + reescritura en el chat | `false`                   |
 | `CLOUD_PROVIDER`      | `auto` \| `ollama` \| `<provider_id>` | `auto`                         |
 | `CLOUD_CONTEXT_TOKENS` | Contexto asumido para proveedores cloud sin `context_window` | `65536`        |
 | `AGENT_MAX_STEPS`     | Tope de pasos del agente (`0` = el del esfuerzo) | `0`                 |
@@ -418,8 +429,8 @@ Documentación interactiva completa: `http://localhost:8080/docs`
 | `SMARTORCH_MAX_TOKENS_PER_TASK` | Tope de tokens por ejecución del agente (`0` = sin límite) | `2000000` |
 | `SMARTORCH_MAX_TOKENS_PER_DAY`  | Tope de tokens cloud por día (`0` = sin límite) | `0`       |
 | `SMARTORCH_BUDGET_WARN_PCT`     | Aviso al alcanzar este % del presupuesto de tarea | `80`  |
-| `MODEL_CODE` / `MODEL_AGENT` / `MODEL_CHAT` | Modelos por rol | `qwen2.5-coder:14b` |
-| `MODEL_COMPRESS` / `MODEL_DRAFT`            | Compresión / draft             | `qwen2.5-coder:7b` / `1.5b` |
+| `MODEL_CODE` / `MODEL_AGENT` / `MODEL_CHAT` | Modelos por rol | el de `models.json`, o según la RAM (máx. 14B) |
+| `MODEL_COMPRESS` / `MODEL_DRAFT`            | Compresión / draft             | el de `models.json`, o `7b` / `1.5b` |
 
 ---
 

@@ -106,6 +106,47 @@ def _ram_total_mb() -> int:
     return 4096  # fallback: asumir 4GB
 
 
+def ram_total_mb() -> int:
+    """RAM instalada (no la libre). 0 si no se puede saber. No lanza procesos: se usa al importar config."""
+    try:
+        return os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE") // (1024 * 1024)
+    except (AttributeError, ValueError, OSError):
+        pass
+    try:  # Windows
+        import ctypes
+
+        class _Mem(ctypes.Structure):
+            _fields_ = [("dwLength", ctypes.c_ulong), ("dwMemoryLoad", ctypes.c_ulong)] + [
+                (n, ctypes.c_ulonglong) for n in ("ullTotalPhys", "ullAvailPhys", "ullTotalPageFile",
+                                                  "ullAvailPageFile", "ullTotalVirtual", "ullAvailVirtual",
+                                                  "ullAvailExtendedVirtual")]
+        mem = _Mem()
+        mem.dwLength = ctypes.sizeof(mem)
+        if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(mem)):
+            return int(mem.ullTotalPhys // (1024 * 1024))
+    except Exception:
+        pass
+    return 0
+
+
+# (RAM mínima en GB, modelo). Deja sitio para el sistema, el editor y la caché KV.
+MODEL_TIERS = ((46, "qwen2.5-coder:32b"), (15, "qwen2.5-coder:14b"), (10, "qwen2.5-coder:7b"), (0, "qwen2.5-coder:1.5b"))
+
+
+def recommended_model(ram_mb: int, cap: str = "") -> str:
+    """Mayor modelo que cabe con holgura. `cap` limita el máximo. RAM desconocida: el 7B."""
+    if ram_mb <= 0:
+        return "qwen2.5-coder:7b"
+    names = [name for _, name in MODEL_TIERS]
+    first = names.index(cap) if cap in names else 0
+    return next(name for i, (gb, name) in enumerate(MODEL_TIERS) if i >= first and ram_mb >= gb * 1024)
+
+
+def recommended_num_ctx(ram_mb: int) -> int:
+    """Contexto único para todas las llamadas locales."""
+    return 8192 if 0 < ram_mb < 12 * 1024 else 12288
+
+
 def detect() -> HardwareProfile:
     """Detecta hardware disponible y devuelve un perfil."""
     vram_mb, gpu_name = _vram_nvidia()

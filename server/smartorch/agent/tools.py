@@ -1261,6 +1261,45 @@ def specs_for(plan: bool = False, explore: bool = False, web: bool = False, edit
     return tools_list
 
 
+# Herramientas que solo se ofrecen si la petición da pie a ellas. Cada definición cuesta ~100 tokens en
+# CADA paso y un modelo chico elige peor entre 27 opciones que entre 11. Lo que no está aquí va siempre.
+_ON_DEMAND: dict[str, str] = {
+    "add_to_class": r"clase|class\b|metodo|method",
+    "replace_in_files": r"renombr|rename|reemplaz|replace|todo el (proyecto|codigo|repo)|todos los|en todas",
+    "apply_patch": r"patch|parche|diff\b",
+    "multi_replace": r"varios (cambios|bloques)|multi",
+    "todo_write": r"\bplan|pasos|luego|despues|primero|ademas|tareas",
+    "process_status": r"servidor|server|watch|background|segundo plano|proceso|build|compil|arranc|levant",
+    "process_stop": r"servidor|server|watch|background|segundo plano|proceso|build|compil|arranc|levant",
+    "diagnostics": r"diagnost|sintaxis|syntax|tipos|types?\b|lint|mypy|tsc|compil",
+    "spawn_agents": r"subagent|agentes|paralelo|parallel|audit|a fondo",
+    "web_inspect": r"https?://|\bweb\b|pagina|sitio|\burl|cabecera|header",
+    "ioc_extract": r"\bioc|indicador|malware|amenaza|threat|forens|phish",
+    "log_triage": r"\blogs?\b|bitacora|registros|incidente|siem|eventos",
+    "security_report": r"segurid|security|vulnerab|pentest|audit|informe|hallazgo",
+    "platform_audit": r"segurid|security|audit|plataforma|https?://|\btls|certificado|\bdns|cabecera|header",
+    "trivy_scan": r"trivy|segurid|security|vulnerab|contenedor|container|docker|imagen|terraform|\biac|dependenc|\bcve",
+}
+
+
+def slim_specs(specs: list[dict], text: str, keep: tuple[str, ...] = ()) -> tuple[list[dict], dict[str, dict]]:
+    """Separa las herramientas que la petición necesita de las que se guardan. Devuelve (ofrecidas, guardadas).
+
+    No es un permiso: si el modelo pide una guardada, el bucle se la entrega. El permiso lo da specs_for.
+    """
+    import unicodedata
+    plain = "".join(c for c in unicodedata.normalize("NFD", (text or "").lower()) if unicodedata.category(c) != "Mn")
+    offered, stashed = [], {}
+    for spec in specs:
+        name = spec["function"]["name"]
+        pattern = _ON_DEMAND.get(name)
+        if pattern is None or name in keep or re.search(pattern, plain):
+            offered.append(spec)
+        else:
+            stashed[name] = spec
+    return offered, stashed
+
+
 _graph_built: dict[str, float] = {}
 GRAPH_REFRESH_SECONDS = 20
 

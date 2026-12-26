@@ -10,6 +10,8 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Optional
 
+from smartorch.config import NUM_CTX
+
 
 @dataclass(frozen=True)
 class ChatKnobs:
@@ -46,20 +48,20 @@ class Effort:
 EFFORTS: dict[str, Effort] = {
     "rapido": Effort(
         name="rapido", label="Rápido", description="Un solo paso, sin verificación extra. Respuestas en segundos.",
-        max_steps=4, num_ctx=8192, num_predict=512, syntax_check=False, run_tests=False, repair_attempts=0,
+        max_steps=4, num_ctx=NUM_CTX, num_predict=512, syntax_check=False, run_tests=False, repair_attempts=0,
         explore=False, plan_first=False,
         chat=ChatKnobs(thinking=False, ensemble=False, speculative=False, decompose=False,
                        rag_top_k=3, rag_chars=1500, max_tokens=768, full_cot=False, verify=False),
     ),
     "normal": Effort(
         name="normal", label="Normal", description="Equilibrio: verifica con los tests y repara dos veces si fallan.",
-        max_steps=12, num_ctx=12288, num_predict=1024, syntax_check=True, run_tests=True, repair_attempts=2,
+        max_steps=12, num_ctx=NUM_CTX, num_predict=1024, syntax_check=True, run_tests=True, repair_attempts=2,
         explore=True, plan_first=False,
         chat=ChatKnobs(),
     ),
     "maximo": Effort(
         name="maximo", label="Máximo", description="Planifica, investiga, verifica con tests y reintenta. Más lento, más fiable.",
-        max_steps=18, num_ctx=14336, num_predict=1536, syntax_check=True, run_tests=True, repair_attempts=3,
+        max_steps=18, num_ctx=NUM_CTX, num_predict=1536, syntax_check=True, run_tests=True, repair_attempts=3,
         explore=True, plan_first=True, candidates=3,
         chat=ChatKnobs(thinking=True, ensemble=True, speculative=False, decompose=True,
                        rag_top_k=8, rag_chars=6000, max_tokens=3072, refine=True),

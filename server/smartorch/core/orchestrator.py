@@ -80,7 +80,7 @@ def _check_draft_model() -> bool:
         draft_name = MODELS["draft"].split(":")[0]
         _draft_model_available = any(draft_name in m for m in available)
         if _draft_model_available:
-            logger.info(f"[ORCH] Speculative decoding habilitado: {MODELS['draft']}")
+            logger.info(f"[ORCH] Borrador + refinado habilitado: {MODELS['draft']}")
     except Exception:
         _draft_model_available = False
     return _draft_model_available
@@ -91,7 +91,7 @@ def _speculative_generate(fitted: list[dict], full_model: str, max_tokens: int, 
     Draft + Refine:
     1. qwen:1.5b genera un borrador rápido
     2. qwen:7b revisa y mejora el borrador
-    Mejora calidad ~20% y reduce tokens de generación del modelo grande.
+    Apagado por defecto (SPECULATIVE=true): el modelo grande vuelve a generar todo, así que cuesta más.
     """
     draft_model = MODELS["draft"]
     try:
@@ -416,7 +416,7 @@ def run(messages: list[dict], temperature: float = 0.3, max_tokens: int = MAX_TO
 
     try:
         if use_speculative:
-            logger.info("[ORCH] Usando speculative decoding (draft + refine)")
+            logger.info("[ORCH] Usando borrador + refinado")
             response_text = _speculative_generate(fitted, model, max_tokens, temperature)
             prompt_tokens = sum(len(m.get("content","")) for m in fitted) // 4
             compl_tokens  = len(response_text) // 4

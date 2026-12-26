@@ -98,4 +98,5 @@ class RunState:
     session_id: Optional[str] = None  # x-opencode-session estable por conversación (OpenCode Go)
     role: Optional[str] = None        # "deep" (arquitecto/crítico) o "fast" (editor)
     cancelled: threading.Event = field(default_factory=threading.Event)  # el usuario pulsó detener
+    stashed: dict = field(default_factory=dict)  # herramientas permitidas pero no ofrecidas (T.slim_specs)
     budget: Optional[object] = None  # core.budget.TaskBudget compartido con subagentes

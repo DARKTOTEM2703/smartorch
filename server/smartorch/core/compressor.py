@@ -11,7 +11,7 @@ El compressor usa chat_text() (no generate()) para que el system prompt
 del resumen se aplique correctamente al LLM.
 """
 import logging
-from smartorch.config import COMPRESS_THRESHOLD, MAX_CONTEXT_CHARS, MODEL_CONTEXT_CHARS, MODELS
+from smartorch.config import COMPRESS_THRESHOLD, MAX_CONTEXT_CHARS, MAX_TOKENS_OUT, MODEL_CONTEXT_CHARS, MODELS, NUM_CTX
 
 logger = logging.getLogger(__name__)
 
@@ -133,21 +133,26 @@ def fit_context(messages: list[dict], max_chars: int | None = None, model: str |
     (qwen2.5-coder:7b tiene 32k → 20k chars; hermes3:8b → 6k chars).
     """
     cloud_tokens = 0
+    threshold = None
     if max_chars is None:
         # Cloud: presupuesto del proveedor activo (64k–128k tokens), no el num_ctx local.
         from smartorch.core import providers
         cloud_tokens = providers.active_context_window() or 0
         if cloud_tokens:
-            max_chars = int(cloud_tokens * 3.2 * 0.7)
+            max_chars = threshold = int(cloud_tokens * 3.2 * 0.7)
         elif model:
             # Buscar por prefijo del modelo
             base = model.split(":")[0] + ":" + model.split(":")[1] if ":" in model else model
             max_chars = MODEL_CONTEXT_CHARS.get(base, MAX_CONTEXT_CHARS)
         else:
             max_chars = MAX_CONTEXT_CHARS
+        if not cloud_tokens:
+            # Lo que exceda num_ctx lo descarta Ollama en silencio: recortar aquí, dejando sitio a la respuesta.
+            max_chars = min(max_chars, int((NUM_CTX - MAX_TOKENS_OUT) * 3.2))
+            threshold = min(COMPRESS_THRESHOLD, max_chars)
 
     # Paso 1: compresión por resumen LLM si supera el umbral
-    messages = compress_history(messages, threshold=max_chars if cloud_tokens else None)
+    messages = compress_history(messages, threshold=threshold)
 
     # Paso 2: si sigue siendo largo, truncar contenido de mensajes viejos
     if total_chars(messages) > max_chars:
