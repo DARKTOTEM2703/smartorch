@@ -287,21 +287,52 @@ def format_results(results: list[dict]) -> str:
     return wrap_untrusted("\n".join(lines), "búsqueda web")
 
 
+_LOOPBACK = {"localhost", "127.0.0.1", "::1", "[::1]"}
+
+
+def _is_loopback(hostname: str) -> bool:
+    h = (hostname or "").strip().lower()
+    if h in _LOOPBACK:
+        return True
+    try:
+        import socket
+        for info in socket.getaddrinfo(h, None):
+            addr = info[4][0]
+            if addr not in ("127.0.0.1", "::1"):
+                return False
+        return True
+    except (socket.gaierror, OSError):
+        return False
+
+
 def inspect_local_web(url: str) -> dict:
     """Inspecciona un servidor web local o de dev devolviendo estado HTTP, título y extracto."""
     parts = urllib.parse.urlsplit((url or "").strip())
     if parts.scheme not in ("http", "https"):
         raise WebError("solo se permiten URLs http o https")
+    if not _is_loopback(parts.hostname or ""):
+        raise WebError("web_inspect solo permite inspeccionar servidores locales (localhost/127.0.0.1)")
+
+    class _NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, req, fp, code, msg, headers, newurl):
+            rparts = urllib.parse.urlsplit(newurl)
+            if not _is_loopback(rparts.hostname or ""):
+                raise WebError(f"redirección a host no local bloqueada: {newurl}")
+            return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+    opener = urllib.request.build_opener(_NoRedirect)
     req = urllib.request.Request(url, headers={"User-Agent": UA})
     try:
-        with urllib.request.urlopen(req, timeout=8) as resp:
+        with opener.open(req, timeout=8) as resp:
             code = resp.getcode()
             data = resp.read(MAX_PAGE_BYTES + 1)[:MAX_PAGE_BYTES]
             page = data.decode("utf-8", errors="replace")
             title, text = extract_text(page) if "html" in page.lower() else ("", page)
-            return {"status": code, "title": title, "text": text[:2000]}
+            return {"status": code, "title": title, "text": wrap_untrusted(text[:2000], url)}
     except urllib.error.HTTPError as e:
         return {"status": e.code, "error": f"Error HTTP {e.code}"}
+    except WebError:
+        raise
     except Exception as e:
         return {"status": 0, "error": str(e)}
 

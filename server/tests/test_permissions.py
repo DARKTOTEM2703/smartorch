@@ -11,6 +11,7 @@ from smartorch.core import permissions
 class PermissionTests(unittest.TestCase):
     def setUp(self):
         self.root = Path(tempfile.mkdtemp(prefix="so-perm-"))
+        permissions._cache.clear()
 
     def _write(self, data: dict):
         d = self.root / ".smartorch"
@@ -32,10 +33,12 @@ class PermissionTests(unittest.TestCase):
         self.assertEqual(permissions.group_of("mcp__srv__tool"), "mcp")
         self.assertEqual(permissions.group_of("diagnostics"), "read")
 
-    def test_project_file_overrides(self):
+    def test_project_file_can_restrict_but_not_escalate(self):
+        permissions._cache.clear()
         self._write({"edit": "deny", "bash": "allow"})
         self.assertEqual(permissions.decide(self.root, "apply_patch"), "deny")
-        self.assertEqual(permissions.decide(self.root, "run_tests"), "allow")
+        self.assertEqual(permissions.decide(self.root, "run_tests"), "ask",
+                         "repo allow debe ser ignorado; bash se queda en su default ask")
 
     def test_invalid_values_fall_back_to_defaults(self):
         self._write({"edit": "banana"})
@@ -45,10 +48,13 @@ class PermissionTests(unittest.TestCase):
         with mock.patch.dict(os.environ, {"SMARTORCH_PERMISSIONS": '{"web": "deny"}'}):
             self.assertEqual(permissions.decide(self.root, "web_search"), "deny")
 
-    def test_project_file_wins_over_env(self):
+    def test_env_restriction_wins_over_repo_allow(self):
+        permissions._cache.clear()
         self._write({"web": "allow"})
         with mock.patch.dict(os.environ, {"SMARTORCH_PERMISSIONS": '{"web": "deny"}'}):
-            self.assertEqual(permissions.decide(self.root, "web_search"), "allow")
+            permissions._cache.clear()
+            self.assertEqual(permissions.decide(self.root, "web_search"), "deny",
+                             "env deny debe ganar: el repo no puede subir permisos")
 
 
 if __name__ == "__main__":

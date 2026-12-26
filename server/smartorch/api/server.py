@@ -180,9 +180,17 @@ async def web_ui():
     return FileResponse(os.path.join(STATIC_DIR, "index.html"), headers={"Cache-Control": "no-cache"})
 
 
+_TRUSTED_HOSTS = {"localhost", "127.0.0.1", "[::1]", "::1"}
+_EXTRA_HOSTS = {h.strip().lower() for h in os.environ.get("SMARTORCH_TRUSTED_HOSTS", "").split(",") if h.strip()}
+_TRUSTED_HOSTS |= _EXTRA_HOSTS
+
+
 @app.get("/smartorch/ui-config", include_in_schema=False)
 async def ui_config(request: Request):
-    """Config de la web local. La key solo se entrega a clientes en la misma maquina."""
+    """Config de la web local. La key solo se entrega a clientes en la misma maquina con Host confiable."""
+    host_header = (request.headers.get("host") or "").split(":")[0].strip().lower()
+    if host_header not in _TRUSTED_HOSTS:
+        return {"api_key": "", "auth": bool(API_KEY), "workspace": "", "version": __version__}
     local = (request.client.host if request.client else "") in ("127.0.0.1", "::1", "localhost")
     return {
         "api_key":    API_KEY if local else "",
@@ -1181,74 +1189,96 @@ _DASHBOARD_HTML = """<!DOCTYPE html>
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>SmartOrch · Métricas</title>
 <style>
-:root{--bg:#0d1117;--s:#161b22;--s2:#1c2128;--b:#30363d;--t:#e6edf3;--dim:#8b949e;--mut:#484f58;--a:#58a6ff;--g:#3fb950;--r:#f85149;--y:#d29922;--p:#bc8cff}
+:root{color-scheme:dark;--bg:#111214;--s:#191a1d;--s2:#232529;--b:#2b2d32;--t:#ededef;--dim:#a2a5ad;--a:#35b8d6;--ok:#4cb782;--bad:#e5695e}
 *{box-sizing:border-box;margin:0;padding:0}
-body{background:var(--bg);color:var(--t);font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;font-size:14px;padding:24px 20px;max-width:900px;margin:0 auto}
-h1{font-size:20px;font-weight:700;color:var(--a);margin-bottom:4px}
-.sub{font-size:13px;color:var(--dim);margin-bottom:24px}
-.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:12px;margin-bottom:24px}
-.card{background:var(--s);border:1px solid var(--b);border-radius:8px;padding:16px}
-.card-label{font-size:11px;color:var(--dim);text-transform:uppercase;letter-spacing:.5px;margin-bottom:6px}
-.card-value{font-size:28px;font-weight:700;color:var(--t);font-variant-numeric:tabular-nums;line-height:1}
-.card-unit{font-size:12px;color:var(--mut);margin-top:4px}
-.card.green .card-value{color:var(--g)}
-.card.blue  .card-value{color:var(--a)}
-.card.yellow .card-value{color:var(--y)}
-.card.purple .card-value{color:var(--p)}
-h2{font-size:14px;font-weight:600;margin:16px 0 10px;color:var(--dim);text-transform:uppercase;letter-spacing:.5px}
-.model-table{background:var(--s);border:1px solid var(--b);border-radius:8px;overflow:hidden;margin-bottom:24px}
-.model-row{display:flex;justify-content:space-between;align-items:center;padding:10px 14px;border-bottom:1px solid var(--b)}
-.model-row:last-child{border-bottom:none}
-.model-type{font-size:11px;color:var(--dim);text-transform:uppercase}
-.model-name{font-size:13px;font-family:monospace;color:var(--a)}
-.bar-wrap{background:var(--s2);border:1px solid var(--b);border-radius:8px;padding:16px;margin-bottom:24px}
-.bar-label{font-size:12px;color:var(--dim);margin-bottom:6px;display:flex;justify-content:space-between}
-.bar{height:10px;border-radius:5px;background:var(--b);margin-bottom:12px}
-.bar-fill{height:100%;border-radius:5px;background:var(--g);transition:width 1s ease}
-.bar-fill.yellow{background:var(--y)}
-.bar-fill.red{background:var(--r)}
-.btn{background:var(--b);color:var(--dim);border:1px solid var(--b);border-radius:6px;padding:5px 12px;cursor:pointer;font-size:12px;transition:all .15s}
-.btn:hover{background:var(--s2);color:var(--t)}
-.btn.danger{color:var(--r)}
-.actions{display:flex;gap:8px;margin-bottom:24px;flex-wrap:wrap}
-.refresh-note{font-size:11px;color:var(--mut);margin-top:16px}
-.uptime{font-size:12px;color:var(--dim);margin-top:2px}
-a{color:var(--a);text-decoration:none}a:hover{text-decoration:underline}
+[hidden]{display:none!important}
+body{background:var(--bg);color:var(--t);font:15px/1.5 system-ui,-apple-system,'Segoe UI',sans-serif;font-variant-numeric:tabular-nums}
+.page{max-width:1040px;margin:0 auto;padding:28px 24px 48px}
+header{display:flex;flex-wrap:wrap;align-items:center;gap:12px 28px;padding-bottom:20px;border-bottom:1px solid var(--b)}
+h1{font-size:20px;font-weight:600;line-height:1.3}
+.live{display:flex;align-items:center;gap:8px;color:var(--dim);font-size:14px}
+.dot{flex:none;width:8px;height:8px;border-radius:50%;background:var(--dim)}
+.live[data-state=ok] .dot{background:var(--ok)}
+.live[data-state=bad] .dot{background:var(--bad)}
+.live[data-state=bad]{color:var(--t)}
+nav{display:flex;gap:20px;margin-left:auto}
+a{color:var(--dim);text-decoration:none;font-size:14px}
+a:hover{color:var(--t);text-decoration:underline;text-underline-offset:4px}
+.toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:20px 0}
+.note{color:var(--dim);font-size:13px;margin-right:auto}
+.btn{min-height:34px;padding:5px 14px;border:1px solid var(--b);border-radius:6px;background:var(--s2);color:var(--t);font:inherit;font-size:14px;cursor:pointer}
+.btn:hover{border-color:var(--dim)}
+.btn:active{opacity:.8}
+.btn:disabled{opacity:.5;cursor:default}
+.btn.danger{background:none;color:var(--dim)}
+.btn.danger:hover{color:var(--bad);border-color:var(--bad)}
+:focus-visible{outline:2px solid var(--a);outline-offset:2px}
+.grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.card,.panel{background:var(--s);border:1px solid var(--b);border-radius:8px}
+.card{padding:18px 20px}
+.card-label{font-size:14px;color:var(--dim)}
+.card-value{font-size:34px;font-weight:600;line-height:1.2;margin:6px 0 4px;letter-spacing:-.01em}
+.card-unit{font-size:13px;color:var(--dim)}
+.stale .card-value{color:var(--dim)}
+.columns{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:28px;align-items:start}
+h2{font-size:15px;font-weight:600;margin-bottom:10px}
+.item{padding:14px 20px;border-bottom:1px solid var(--b)}
+.item:last-child{border-bottom:0}
+.line{display:flex;flex-wrap:wrap;justify-content:space-between;gap:2px 16px}
+.name{font-family:ui-monospace,Consolas,monospace;font-size:14px;overflow-wrap:anywhere}
+.muted{color:var(--dim);font-size:13px}
+.bar{height:4px;border-radius:2px;background:var(--b);margin-top:10px;overflow:hidden}
+.bar-fill{height:100%;background:var(--a);transition:width .4s ease}
+.bar-fill.high{background:var(--bad)}
+@media (max-width:760px){
+  .grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .columns{grid-template-columns:minmax(0,1fr);gap:24px}
+}
+@media (max-width:480px){
+  .page{padding:20px 16px 40px}
+  nav{margin-left:0}
+  .note{flex-basis:100%}
+  .card{padding:14px}
+  .card-value{font-size:26px}
+}
+@media (prefers-reduced-motion:reduce){.bar-fill{transition:none}}
 </style>
 </head>
 <body>
-<h1>⚡ SmartOrch · Dashboard</h1>
-<p class="sub">Métricas en tiempo real · <span id="uptime-str">—</span> · <a href="/">Chat</a> · <a href="/docs">API Docs</a></p>
+<div class="page">
+<header>
+  <h1>Métricas de SmartOrch</h1>
+  <div class="live" id="live"><i class="dot"></i><span id="uptime-str">Conectando…</span></div>
+  <nav><a href="/">Chat</a><a href="/docs">API Docs</a></nav>
+</header>
 
-<div class="actions">
-  <button class="btn" onclick="loadMetrics()">↻ Refrescar</button>
-  <button class="btn danger" onclick="clearCache()">🗑 Limpiar Cache</button>
+<div class="toolbar">
+  <span class="note">Desde que arrancó el servidor. Se actualiza cada 10 segundos.</span>
+  <button class="btn" id="refresh" type="button">Refrescar</button>
+  <button class="btn danger" id="clear" type="button">Limpiar caché</button>
 </div>
 
 <div class="grid" id="cards">
-  <div class="card blue"><div class="card-label">Requests</div><div class="card-value" id="m-reqs">—</div><div class="card-unit">total sesión</div></div>
-  <div class="card green"><div class="card-label">Tokens entrada</div><div class="card-value" id="m-tin">—</div><div class="card-unit">prompt tokens reales</div></div>
-  <div class="card purple"><div class="card-label">Tokens salida</div><div class="card-value" id="m-tout">—</div><div class="card-unit">completion tokens</div></div>
-  <div class="card yellow"><div class="card-label">Cache Hit Rate</div><div class="card-value" id="m-hit">—</div><div class="card-unit">% requests desde cache</div></div>
-  <div class="card"><div class="card-label">Cache entries</div><div class="card-value" id="m-ce">—</div><div class="card-unit">respuestas guardadas</div></div>
-  <div class="card"><div class="card-label">RAG chunks</div><div class="card-value" id="m-rag">—</div><div class="card-unit">documentos indexados</div></div>
+  <div class="card"><div class="card-label">Peticiones</div><div class="card-value" id="m-reqs">—</div><div class="card-unit">respondidas en esta sesión</div></div>
+  <div class="card"><div class="card-label">Tokens de entrada</div><div class="card-value" id="m-tin">—</div><div class="card-unit">leídos por el modelo</div></div>
+  <div class="card"><div class="card-label">Tokens de salida</div><div class="card-value" id="m-tout">—</div><div class="card-unit">escritos por el modelo</div></div>
+  <div class="card"><div class="card-label">Aciertos de caché</div><div class="card-value" id="m-hit">—</div><div class="card-unit">peticiones sin usar el modelo</div></div>
+  <div class="card"><div class="card-label">Respuestas en caché</div><div class="card-value" id="m-ce">—</div><div class="card-unit">guardadas para reutilizar</div></div>
+  <div class="card"><div class="card-label">Fragmentos indexados</div><div class="card-value" id="m-rag">—</div><div class="card-unit">de tus proyectos (RAG)</div></div>
 </div>
 
-<h2>Uso del contexto por modelo</h2>
-<div class="bar-wrap" id="ctx-bars">
-  <div class="bar-label"><span>cargando...</span></div>
+<div class="columns">
+  <section><h2>Contexto por petición</h2><div class="panel" id="ctx-bars"><div class="item muted">Cargando…</div></div></section>
+  <section><h2>Modelos activos</h2><div class="panel" id="model-table"><div class="item muted">Cargando…</div></div></section>
 </div>
-
-<h2>Modelos activos</h2>
-<div class="model-table" id="model-table">
-  <div class="model-row"><span class="model-type">cargando...</span></div>
 </div>
-
-<p class="refresh-note">Auto-refresh cada 10s · Tokens reales de Ollama (prompt_eval_count/eval_count)</p>
 
 <script>
+const $=id=>document.getElementById(id);
 function fmtNum(n){if(n>=1e6)return(n/1e6).toFixed(1)+'M';if(n>=1e3)return(n/1e3).toFixed(1)+'k';return String(n)}
-function fmtUptime(s){const h=Math.floor(s/3600),m=Math.floor((s%3600)/60),ss=s%60;return `${h}h ${m}m ${ss}s`}
+function fmtUptime(s){const h=Math.floor(s/3600),m=Math.floor((s%3600)/60);return h?`${h} h ${m} min`:m?`${m} min ${s%60} s`:`${s} s`}
+function el(cls,text){const e=document.createElement('div');e.className=cls;if(text!=null)e.textContent=text;return e}
+function setLive(state,text){$('live').dataset.state=state;$('uptime-str').textContent=text;$('cards').classList.toggle('stale',state!=='ok')}
 
 // En este equipo el servidor entrega la clave; desde otro se usa la que ya se escribió en el chat.
 async function authHeaders(){
@@ -1258,49 +1288,52 @@ async function authHeaders(){
   return {Authorization:`Bearer ${key}`};
 }
 
+const ROLES={code:'código',complete:'autocompletado',agent:'agente',security:'seguridad',chat:'chat',compress:'compresión',draft:'borrador'};
+const CTX_MAX={'hermes3:8b':8192,'qwen2.5-coder:7b':32768,'qwen2.5-coder:14b':32768,'qwen2.5-coder:1.5b':32768,'llama3.2:3b':8192,'qwen3:4b':32768};
+
+function renderModels(d){
+  const models=new Map();
+  for(const [role,name] of Object.entries(d.models||{}))models.set(name,[...(models.get(name)||[]),ROLES[role]||role]);
+  const avg=d.avg_tokens_in||0,bars=[],rows=[];
+  for(const [name,roles] of models){
+    const row=el('item');row.append(el('name',name),el('muted',roles.join(', ')));rows.push(row);
+    const max=CTX_MAX[name],item=el('item'),line=el('line');
+    const pct=max?Math.min(Math.round(avg/max*100),100):0;
+    line.append(el('name',name),el('muted',max?`${fmtNum(avg)} de ${fmtNum(max)} tokens (${pct}%)`:`${fmtNum(avg)} tokens de media`));item.append(line);
+    if(max){const bar=el('bar'),fill=el('bar-fill'+(pct>=85?' high':''));fill.style.width=pct+'%';bar.append(fill);item.append(bar)}
+    bars.push(item);
+  }
+  $('ctx-bars').replaceChildren(...(d.requests&&bars.length?bars:[el('item muted','Aún no hay peticiones.')]));
+  $('model-table').replaceChildren(...(rows.length?rows:[el('item muted','No hay modelos configurados.')]));
+}
+
 async function loadMetrics(){
   try{
     const r=await fetch('/smartorch/metrics',{headers:await authHeaders()});
-    if(r.status===401){document.getElementById('uptime-str').textContent='falta la API key: escríbela en el Chat y vuelve';return}
+    if(r.status===401){setLive('bad','Falta la API key: escríbela en el Chat y vuelve');return}
+    if(!r.ok)throw new Error(r.status);
     const d=await r.json();
-    document.getElementById('m-reqs').textContent=fmtNum(d.requests);
-    document.getElementById('m-tin').textContent=fmtNum(d.tokens_in);
-    document.getElementById('m-tout').textContent=fmtNum(d.tokens_out);
-    document.getElementById('m-hit').textContent=d.cache_hit_pct+'%';
-    document.getElementById('m-ce').textContent=d.cache_entries;
-    document.getElementById('m-rag').textContent=fmtNum(d.rag_chunks||d.index_chunks);
-    document.getElementById('uptime-str').textContent='uptime '+fmtUptime(d.uptime_s);
-
-    // Context bars por modelo
-    const ctxMap={'hermes3:8b':8192,'qwen2.5-coder:7b':32768,'qwen2.5-coder:14b':32768,'qwen2.5-coder:1.5b':32768,'llama3.2:3b':8192,'qwen3:4b':32768};
-    const avgIn=d.avg_tokens_in||0;
-    let barsHtml='';
-    new Set(Object.values(d.models||{})).forEach(m=>{
-      const ctx=ctxMap[m]||8192;
-      const pct=Math.min(Math.round(avgIn/ctx*100),100);
-      const cls=pct>=85?'red':pct>=60?'yellow':'';
-      barsHtml+=`<div class="bar-label"><span>${m}</span><span>${avgIn} / ${ctx} tok (${pct}%)</span></div><div class="bar"><div class="bar-fill ${cls}" style="width:${pct}%"></div></div>`;
-    });
-    document.getElementById('ctx-bars').innerHTML=barsHtml||'<div class="bar-label"><span>Sin requests aún</span></div>';
-
-    // Model table
-    let tbl='';
-    const types=d.models||{};
-    Object.entries(types).forEach(([type,name])=>{
-      tbl+=`<div class="model-row"><span class="model-type">${type}</span><span class="model-name">${name}</span></div>`;
-    });
-    document.getElementById('model-table').innerHTML=tbl;
-  }catch(e){console.error(e)}
+    $('m-reqs').textContent=fmtNum(d.requests);
+    $('m-tin').textContent=fmtNum(d.tokens_in);
+    $('m-tout').textContent=fmtNum(d.tokens_out);
+    $('m-hit').textContent=d.cache_hit_pct+'%';
+    $('m-ce').textContent=fmtNum(d.cache_entries);
+    $('m-rag').textContent=fmtNum(d.rag_chunks||d.index_chunks);
+    setLive('ok','En línea desde hace '+fmtUptime(d.uptime_s));
+    renderModels(d);
+  }catch(e){setLive('bad','Sin conexión con el servidor')}
 }
 
-async function clearCache(){
-  if(!confirm('¿Limpiar el cache semántico?')) return;
-  await fetch('/smartorch/cache',{method:'DELETE',headers:await authHeaders()});
+$('refresh').onclick=async e=>{const b=e.currentTarget;b.disabled=true;await loadMetrics();b.disabled=false};
+$('clear').onclick=async()=>{
+  if(!confirm('¿Limpiar la caché de respuestas? Las próximas peticiones repetidas volverán a usar el modelo.'))return;
+  try{const r=await fetch('/smartorch/cache',{method:'DELETE',headers:await authHeaders()});if(!r.ok)throw new Error(r.status)}
+  catch(e){alert('No se pudo limpiar la caché.')}
   loadMetrics();
-}
+};
 
 loadMetrics();
-setInterval(loadMetrics, 10000);
+setInterval(loadMetrics,10000);
 </script>
 </body>
 </html>"""
