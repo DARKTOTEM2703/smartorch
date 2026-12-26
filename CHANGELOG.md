@@ -20,6 +20,13 @@ All notable changes to SmartOrch are documented here.
 - `smartorch status` muestra uptime, modelos, tokens y caché reales (leía campos que la API no devuelve) y sale con código 1 si el servidor no responde
 - CI: el VSIX no se empaquetaba porque `dist/` no existe en una copia limpia
 
+### Changed
+- **Chat rediseñado** (web y VS Code, mismo código): cabecera de una línea con conexión, modelo y tokens; pasos del agente en una línea que se despliega; lista de archivos cambiados con su diff; controles en una sola fila
+- En VS Code el chat usa los colores del tema activo (oscuro, claro y alto contraste); la web conserva su paleta
+- Si el servidor se apaga, el chat lo dice, ofrece iniciarlo y conserva la conversación
+- Las aprobaciones muestran cuánto tiempo queda y avisan si vencen; el diff ya no se abre solo
+- Panel de métricas rediseñado: seis tarjetas en 3×2, un solo color de acento y aviso cuando no hay conexión
+
 ### Added
 - **Aprovecha lo que el modelo ya acertó** (`agent/repair.py`): corrige rutas inexactas, módulos sin `.py` y comprobaciones mal citadas cuando solo hay un candidato posible; «editar» una función nueva que el usuario pidió la crea
 - En preguntas, si el modelo repite búsquedas, se queda en blanco o agota los pasos, responde con lo que ya encontró

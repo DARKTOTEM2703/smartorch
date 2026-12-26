@@ -8,220 +8,157 @@
 <link rel="stylesheet" href="/static/app.css">
 </head>
 <body>
-<div class="app" id="app">
-  <aside class="sidebar" id="sidebar" aria-label="Conversaciones">
-    <div class="side-head">
-      <div class="brand"><span class="bolt">⚡</span> SmartOrch</div>
-      <button class="btn primary" id="newChat" title="Nueva conversación (Ctrl+K)">+ Nueva</button>
-    </div>
-    <input class="search" id="search" type="search" placeholder="Buscar en el historial…" aria-label="Buscar conversaciones">
-    <div class="conv-list" id="convList" role="list"></div>
-    <div class="side-foot">
-      <span class="status" id="status"><i class="dot"></i><span id="statusText">Conectando…</span></span>
-      <button class="icon-btn" id="themeBtn" title="Cambiar tema" aria-label="Cambiar tema">◐</button>
-    </div>
-  </aside>
+<div class="app">
+<aside class="sidebar web-only" id="sidebar" aria-label="Conversaciones">
+  <div class="side-head"><span class="brand">SmartOrch</span><button class="btn" id="newChat" type="button" title="Nueva conversación (Ctrl+K)">Nueva</button></div>
+  <input class="search" id="search" type="search" placeholder="Buscar en el historial" aria-label="Buscar conversaciones">
+  <div class="conv-list" id="convList" role="list"></div>
+  <div class="side-foot">
+    <a href="/smartorch/dashboard">Métricas</a>
+    <a id="donate" target="_blank" rel="noopener" hidden>Apoyar el proyecto</a>
+    <button class="icon-btn" id="themeBtn" type="button" data-icon="theme" title="Cambiar tema" aria-label="Cambiar tema"></button>
+  </div>
+</aside>
 
-  <main class="main">
-    <header class="top">
-      <button class="icon-btn only-mobile" id="menuBtn" aria-label="Menú">☰</button>
-      <div class="top-title" id="topTitle">Nueva conversación</div>
-      <div class="top-actions">
-        <span class="chip" id="sourceChip" hidden></span>
-        <select class="model-picker" id="modelPicker" title="Modelo del proveedor activo" hidden></select>
-        <button class="chip provider-badge" id="providerBadge" title="Ver rendimiento y fallos" hidden>⬤ ollama</button>
-        <button class="icon-btn" id="cloudConfigBtn" title="Configurar proveedores de IA">⚙</button>
-        <button class="btn" id="vscodeBtn" title="Abrir esta conversación en VS Code" hidden>Abrir en VS Code</button>
-        <button class="btn" id="copyMdBtn" title="Copiar la conversación como Markdown" hidden>Copiar MD</button>
-      </div>
-    </header>
+<div class="main">
+  <header class="top">
+    <button class="icon-btn web-only" id="menuBtn" type="button" data-icon="menu" title="Conversaciones" aria-label="Conversaciones"></button>
+    <span class="conn" id="conn" data-state="wait"><i class="dot"></i><span id="connText">Conectando…</span></span>
+    <button class="top-model" id="modelBtn" type="button" title="Ver rendimiento" hidden></button>
+    <select class="ghost" id="modelPicker" aria-label="Modelo del proveedor" hidden></select>
+    <span class="gap"></span>
+    <button class="top-usage" id="usage" type="button" hidden></button>
+    <button class="icon-btn" id="copyMdBtn" type="button" data-icon="copy" title="Copiar la conversación como Markdown" aria-label="Copiar la conversación como Markdown" hidden></button>
+    <button class="icon-btn web-only" id="vscodeBtn" type="button" data-icon="external" title="Abrir esta conversación en VS Code" aria-label="Abrir esta conversación en VS Code" hidden></button>
+    <button class="icon-btn" id="settingsBtn" type="button" data-icon="gear" title="Proveedores de IA" aria-label="Proveedores de IA"></button>
+  </header>
 
-    <div class="offline" id="offlineBanner" role="alert" hidden>
-      <span id="offlineText">Ollama no está corriendo.</span>
-      <button class="btn" id="offlineStart" type="button" hidden>Iniciar Ollama</button>
-      <button class="btn" id="offlineRetry" type="button">Reintentar</button>
-    </div>
-
-    <div class="pipeline" id="pipeline" hidden>
-      <span data-step="router">Router</span><span data-step="rag">RAG</span><span data-step="cot">CoT</span>
-      <span data-step="thinking">Pensando</span><span data-step="llm">LLM</span>
-    </div>
-
-    <section class="messages" id="messages" aria-live="polite">
-      <div class="empty" id="empty">
-        <div class="empty-bolt">⚡</div>
-        <h1>¿En qué trabajamos hoy?</h1>
-        <p>IA local con RAG sobre tu proyecto. Tus conversaciones se comparten con la terminal y VS Code.</p>
-        <div class="starters" id="starters"></div>
-      </div>
-    </section>
-
-    <footer class="composer">
-      <div class="slash-menu" id="slashMenu" hidden></div>
-      <div class="toolbar" id="agentBar">
-        <div class="seg" id="modeSeg" role="group" aria-label="Modo">
-          <button type="button" data-mode="ask" title="Chat con el contexto de tu proyecto. No usa herramientas.">Preguntar</button>
-          <button type="button" data-mode="plan" title="Investiga tu proyecto y propone un plan. No modifica nada.">Plan</button>
-          <button type="button" data-mode="agent" title="Lee, edita y ejecuta, siempre con tu aprobación.">Agente</button>
-        </div>
-        <div class="seg" id="effortSeg" role="group" aria-label="Esfuerzo">
-          <button type="button" data-effort="rapido" title="Un paso, sin verificación extra. Respuestas en segundos.">Rápido</button>
-          <button type="button" data-effort="normal" title="Equilibrio entre velocidad y calidad.">Normal</button>
-          <button type="button" data-effort="maximo" title="Planifica, investiga, verifica con tests y reintenta. Más lento, más fiable.">Máximo</button>
-        </div>
-        <select id="approvalMode" title="Qué puede hacer sin preguntarte" hidden>
-          <option value="ask">Preguntar siempre</option>
-          <option value="auto_edits">Auto — edita archivos</option>
-          <option value="auto">Auto — todo sin preguntar</option>
-          <option value="readonly">Solo lectura</option>
-        </select>
-        <label class="webtoggle" id="webLabel" title="Permite buscar en internet. Cada consulta te la muestra y la apruebas tú." hidden><input type="checkbox" id="webToggle"> Web</label>
-        <span class="ws" id="wsChip" hidden></span>
-      </div>
-      <div class="attachments" id="attachments" hidden></div>
-      <div class="box">
-        <input type="file" id="fileInput" accept="image/*" multiple hidden>
-        <button class="icon-btn attach-btn" id="attachBtn" type="button" title="Adjuntar imagen o captura (o pega con Ctrl+V)" aria-label="Adjuntar imagen"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M21.2 11.4l-8.5 8.5a6 6 0 0 1-8.5-8.5l8.5-8.5a4 4 0 0 1 5.7 5.7l-8.6 8.5a1.7 1.7 0 0 1-2.4-2.4l8.5-8.4"/></svg></button>
-        <textarea id="input" rows="1" placeholder="Escribe un mensaje o pega una captura con Ctrl+V… (/ para comandos)" aria-label="Mensaje"></textarea>
-        <button class="btn primary send" id="sendBtn">Enviar</button>
-        <button class="btn danger send" id="stopBtn" hidden>Detener</button>
-      </div>
-      <div class="foot-note">
-        <label class="ctx" id="ctxLabel" hidden><input type="checkbox" id="ctxToggle" checked> Incluir archivo activo</label>
-        <span>Modelos locales · Privado · Sin límites</span>
-        <a id="donate" href="#" target="_blank" rel="noopener" hidden>♥ Apoyar el proyecto</a>
-      </div>
-
-  <!-- Modal configuración cloud -->
-  <div class="modal-overlay" id="cloudModal" hidden>
-    <div class="modal-box modal-wide">
-      <div class="modal-head">
-        <span>Proveedores de IA</span>
-        <button class="icon-btn" id="cloudModalClose">✕</button>
-      </div>
-      <div class="modal-body">
-        <label class="field-label">Modo</label>
-        <select id="cfgMode">
-          <option value="ollama">Solo Ollama local — nada sale de tu máquina</option>
-          <option value="auto">Híbrido — local; cloud solo si la máquina se satura</option>
-          <option value="cloud">Proveedor — siempre usa un proveedor cloud</option>
-        </select>
-        <p class="field-hint" id="cfgModeHint"></p>
-
-        <div class="field-sep">Tus proveedores</div>
-        <div id="providerList" class="provider-list"></div>
-
-        <div class="field-sep">Agregar proveedor</div>
-        <div class="add-provider-row">
-          <select id="cfgCatalog"><option value="">— elegir de la lista o "Personalizado" —</option></select>
-          <button class="btn" id="cfgAddProvider">+ Agregar</button>
-        </div>
-
-        <div class="field-sep" id="offloadSep">Umbrales de offload (%) — modo Híbrido</div>
-        <div class="thresholds-row">
-          <label title="El modelo ya llena la VRAM; 101 = no usarla para decidir">VRAM (101 = off)<input type="number" id="cfgVram" min="50" max="101" step="5"></label>
-          <label title="Promedio de ~30 s">CPU<input type="number" id="cfgCpu" min="50" max="100" step="5"></label>
-          <label>RAM<input type="number" id="cfgRam" min="50" max="100" step="5"></label>
-        </div>
-      </div>
-      <div class="modal-foot">
-        <span id="cfgStatus"></span>
-        <button class="btn" id="cloudModalClose2">Cerrar</button>
-      </div>
-    </div>
+  <div class="banner" id="banner" hidden>
+    <span id="bannerText"></span>
+    <button class="btn" id="bannerStart" type="button"></button>
+    <button class="btn secondary" id="bannerRetry" type="button">Reintentar</button>
   </div>
 
-  <template id="providerRowTpl">
-    <div class="provider-row-cfg">
-      <div class="provider-row-head">
-        <input type="radio" name="activeProvider" class="prov-radio">
-        <input type="text" class="prov-label-input" placeholder="Nombre">
-        <span class="prov-free-badge" hidden>gratis</span>
-        <button type="button" class="icon-btn prov-remove" title="Quitar">✕</button>
-      </div>
-      <label class="field-label">API Key</label>
-      <input type="password" class="prov-key-input" placeholder="pega tu key — se queda en tu máquina">
-      <label class="field-label">Base URL</label>
-      <input type="text" class="prov-url-input">
-      <div class="prov-model-row">
-        <select class="prov-model-select"><option value="">(elige o escribe abajo)</option></select>
-        <button type="button" class="btn prov-load-models" title="Buscar modelos disponibles con esta key">↻ Modelos</button>
-      </div>
-      <input type="text" class="prov-model-input" placeholder="id del modelo">
-      <div class="prov-row-status"></div>
-    </div>
-  </template>
+  <main class="scroller" id="scroller">
+    <div class="messages" id="messages"></div>
 
-  <!-- Panel lateral de monitoreo -->
-  <div class="mon-overlay" id="monOverlay" hidden></div>
-  <aside class="mon-panel" id="perfPanel" hidden>
-    <div class="mon-head">
-      <div class="mon-tabs">
-        <button class="mon-tab active" data-tab="monitor">Monitor</button>
-        <button class="mon-tab" data-tab="historial">Historial</button>
-      </div>
-      <button class="icon-btn" id="perfClose" title="Cerrar">✕</button>
-    </div>
+    <section class="empty" id="offline" hidden>
+      <span class="empty-icon" data-icon="plug"></span>
+      <h1 id="offlineTitle">El servidor está apagado</h1>
+      <p id="offlineText"></p>
+      <button class="btn wide" id="startBtn" type="button">Iniciar servidor</button>
+      <button class="btn secondary wide" id="retryBtn" type="button">Reintentar conexión</button>
+      <button class="link" id="setupBtn" type="button">Configuración inicial</button>
+    </section>
 
-    <!-- Pestaña Monitor -->
-    <div class="mon-body" id="tabMonitor">
-      <div class="mon-provider" id="monProvider">
-        <span class="mon-prov-label">Proveedor activo</span>
-        <span class="mon-prov-name" id="monProvName">—</span>
-        <span class="mon-prov-mode" id="monProvMode"></span>
-      </div>
-
-      <div class="gauges" id="gauges">
-        <div class="gauge-wrap">
-          <svg class="gauge-ring" viewBox="0 0 80 80">
-            <circle class="gauge-bg" cx="40" cy="40" r="32"/>
-            <circle class="gauge-fill" id="gaugeCpuArc" cx="40" cy="40" r="32"/>
-          </svg>
-          <div class="gauge-label"><span id="gaugeCpuVal">0%</span><small>CPU</small></div>
-        </div>
-        <div class="gauge-wrap">
-          <svg class="gauge-ring" viewBox="0 0 80 80">
-            <circle class="gauge-bg" cx="40" cy="40" r="32"/>
-            <circle class="gauge-fill" id="gaugeRamArc" cx="40" cy="40" r="32"/>
-          </svg>
-          <div class="gauge-label"><span id="gaugeRamVal">0%</span><small>RAM</small></div>
-        </div>
-        <div class="gauge-wrap">
-          <svg class="gauge-ring" viewBox="0 0 80 80">
-            <circle class="gauge-bg" cx="40" cy="40" r="32"/>
-            <circle class="gauge-fill" id="gaugeVramArc" cx="40" cy="40" r="32"/>
-          </svg>
-          <div class="gauge-label"><span id="gaugeVramVal">0%</span><small>VRAM</small></div>
-        </div>
-      </div>
-
-      <div class="mon-vram-detail" id="monVramDetail"></div>
-
-      <div class="mon-section-title">Tiempo de respuesta (últimas llamadas)</div>
-      <div class="sparkline-wrap" id="sparkline"></div>
-      <div class="mon-resp-avg" id="monRespAvg"></div>
-
-      <div class="mon-section-title">Por proveedor</div>
-      <div class="mon-by-prov" id="monByProv"></div>
-    </div>
-
-    <!-- Pestaña Historial -->
-    <div class="mon-body" id="tabHistorial" hidden>
-      <div class="perf-table-wrap">
-        <table class="perf-table">
-          <thead><tr><th>Hora</th><th>Proveedor</th><th>Modelo</th><th>ms</th><th>tok↓</th><th></th></tr></thead>
-          <tbody id="perfBody"></tbody>
-        </table>
-      </div>
-      <div class="hist-foot">
-        <button class="btn" id="clearFailures">Limpiar historial</button>
-      </div>
-    </div>
-  </aside>
-    </footer>
+    <section class="empty" id="empty" hidden>
+      <h1>¿En qué trabajamos?</h1>
+      <p>Pide un cambio, haz una pregunta sobre el proyecto o escribe <kbd>/</kbd> para ver los comandos.</p>
+      <div class="starters" id="starters"></div>
+    </section>
   </main>
+
+  <footer class="composer">
+    <button class="jump" id="jump" type="button" hidden></button>
+    <div class="slash-menu" id="slashMenu" role="listbox" aria-label="Comandos" hidden></div>
+    <div class="queue" id="queue" hidden></div>
+    <form class="box" id="form">
+      <div class="chips" id="chips">
+        <button class="chip" id="ctxToggle" type="button" aria-pressed="true" hidden title="Incluir el archivo o la selección del editor en el mensaje"><span data-icon="file"></span>Archivo activo</button>
+        <button class="chip" id="webToggle" type="button" aria-pressed="false" title="Permite buscar en internet. Cada consulta la apruebas tú." hidden><span data-icon="globe"></span>Web</button>
+        <button class="chip warn" id="pentestChip" type="button" aria-pressed="true" title="Desactivar el modo pentest" hidden>Pentest<span data-icon="close"></span></button>
+        <span class="attachments" id="attachments"></span>
+        <span class="ctx-use" id="ctxUse" title="Contexto del modelo en uso" hidden></span>
+      </div>
+      <textarea id="input" rows="1" aria-label="Mensaje para SmartOrch"></textarea>
+      <div class="controls">
+        <input type="file" id="fileInput" accept="image/*" multiple hidden>
+        <button class="icon-btn" id="attachBtn" type="button" data-icon="attach" title="Adjuntar imagen (o pega con Ctrl+V)" aria-label="Adjuntar imagen"></button>
+        <select class="ghost" id="mode" aria-label="Modo" title="Modo de trabajo">
+          <option value="agent">Agente</option>
+          <option value="plan">Plan</option>
+          <option value="ask">Preguntar</option>
+        </select>
+        <select class="ghost" id="effort" aria-label="Esfuerzo" title="Esfuerzo: velocidad o calidad">
+          <option value="rapido">Rápido</option>
+          <option value="normal">Normal</option>
+          <option value="maximo">Máximo</option>
+        </select>
+        <select class="ghost" id="approval" aria-label="Permisos" title="Qué puede hacer sin preguntarte">
+          <option value="ask">Pedir permiso</option>
+          <option value="auto_edits">Editar sin preguntar</option>
+          <option value="auto">Todo sin preguntar</option>
+          <option value="readonly">Solo lectura</option>
+        </select>
+        <button class="send" id="sendBtn" type="submit" data-icon="send" title="Enviar (Enter)" aria-label="Enviar"></button>
+        <button class="send stop" id="stopBtn" type="button" title="Detener la tarea" hidden><span data-icon="stop"></span>Detener</button>
+      </div>
+    </form>
+  </footer>
 </div>
-<div class="toast" id="toast" role="status" hidden></div>
+</div>
+
+<dialog class="sheet" id="providers" aria-labelledby="provTitle">
+  <div class="sheet-head"><h2 id="provTitle">Proveedores de IA</h2><button class="icon-btn" type="button" data-close data-icon="close" title="Cerrar" aria-label="Cerrar"></button></div>
+  <div class="sheet-body">
+    <label class="field">Dónde se responde
+      <select id="cfgMode">
+        <option value="ollama">Solo Ollama local</option>
+        <option value="auto">Híbrido: nube solo si el equipo se satura</option>
+        <option value="cloud">Siempre un proveedor en la nube</option>
+      </select>
+    </label>
+    <p class="hint" id="cfgModeHint"></p>
+    <fieldset class="thresholds" id="thresholds">
+      <legend>Usar la nube cuando se supere (%)</legend>
+      <label title="101 = no usar la VRAM para decidir">VRAM<input type="number" id="cfgVram" min="50" max="101" step="5"></label>
+      <label title="Promedio de unos 30 s">CPU<input type="number" id="cfgCpu" min="50" max="100" step="5"></label>
+      <label>RAM<input type="number" id="cfgRam" min="50" max="100" step="5"></label>
+    </fieldset>
+    <h3>Tus proveedores</h3>
+    <div id="providerList" class="provider-list"></div>
+    <div class="row">
+      <select id="cfgCatalog" aria-label="Proveedor para agregar"></select>
+      <button class="btn secondary" id="cfgAddProvider" type="button">Agregar</button>
+    </div>
+  </div>
+  <div class="sheet-foot" id="cfgStatus" role="status"></div>
+</dialog>
+
+<template id="providerRowTpl">
+  <div class="provider">
+    <div class="row">
+      <input type="radio" name="activeProvider" class="prov-radio" aria-label="Usar este proveedor">
+      <input type="text" class="prov-label-input" aria-label="Nombre">
+      <span class="tag prov-free-badge" hidden>gratis</span>
+      <button type="button" class="icon-btn prov-remove" data-icon="trash" title="Quitar" aria-label="Quitar"></button>
+    </div>
+    <label class="field">API key<input type="password" class="prov-key-input" autocomplete="off"></label>
+    <label class="field">URL base<input type="text" class="prov-url-input"></label>
+    <label class="field">Modelo<input type="text" class="prov-model-input" placeholder="id del modelo"></label>
+    <div class="row">
+      <select class="prov-model-select" aria-label="Modelos disponibles"><option value="">Modelos disponibles</option></select>
+      <button type="button" class="btn secondary prov-load-models">Buscar</button>
+    </div>
+    <div class="prov-row-status" role="status"></div>
+  </div>
+</template>
+
+<dialog class="sheet" id="monitor" aria-labelledby="monTitle">
+  <div class="sheet-head"><h2 id="monTitle">Rendimiento</h2><button class="icon-btn" type="button" data-close data-icon="close" title="Cerrar" aria-label="Cerrar"></button></div>
+  <div class="sheet-body">
+    <dl class="facts" id="monFacts"></dl>
+    <h3>Equipo</h3>
+    <div id="monLoad"></div>
+    <h3>Últimas llamadas</h3>
+    <div class="table-wrap"><table><thead><tr><th>Hora</th><th>Modelo</th><th>Tiempo</th><th>Tokens</th><th></th></tr></thead><tbody id="monCalls"></tbody></table></div>
+    <button class="btn secondary" id="clearFailures" type="button">Limpiar historial</button>
+  </div>
+</dialog>
+
+<div class="toast" id="toast" hidden></div>
+<div class="sr-only" id="announcer" role="status" aria-live="polite"></div>
+<div class="sr-only" id="alerter" role="alert"></div>
 <script src="/static/app.js"></script>
 </body>
 </html>

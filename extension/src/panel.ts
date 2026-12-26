@@ -8,7 +8,7 @@
  */
 import * as fs from "fs";
 import * as vscode from "vscode";
-import { isServerRunning, startSmartOrchServer } from "./runtime";
+import { currentRuntime, isServerRunning, startSmartOrchServer } from "./runtime";
 import { serverRoot } from "./bridge";
 import { installOllama, isOllamaInstalled, ollamaTerminal, withOllamaExe } from "./storage";
 import { bridgeScript } from "./bridge-script";
@@ -39,16 +39,18 @@ class ChatSurface {
     this.streams.clear();
   }
 
-  async render() {
+  /** Carga la interfaz una vez. Si el servidor se apaga o vuelve solo se le avisa: recargarla borraría la conversación. */
+  render() {
     this.stopPolling();
     this.ready = false;
-    if (await isServerRunning()) {
-      this.webview.html = this.chatHtml();
-    } else {
-      this.webview.html = this.offlineHtml();
-      this.poll = setInterval(async () => {
-        if (await isServerRunning()) void this.render();
-      }, 2500);
+    this.webview.html = this.chatHtml();
+    this.poll = setInterval(() => void this.reportServer(), 4000);
+  }
+
+  private async reportServer(certain = false) {
+    const alive = await isServerRunning();
+    if (this.ready) {
+      void this.webview.postMessage({ type: "server", alive, certain, url: serverRoot(), remote: currentRuntime() === "remote" });
     }
   }
 
@@ -98,30 +100,6 @@ class ChatSurface {
     return `<!DOCTYPE html><html><body style="font-family:var(--vscode-font-family);color:var(--vscode-foreground);padding:20px">${text}</body></html>`;
   }
 
-  private offlineHtml(): string {
-    const nonce = this.nonce();
-    return `<!DOCTYPE html><html><head><meta charset="UTF-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${nonce}';">
-<style>
-  body{font-family:var(--vscode-font-family);color:var(--vscode-foreground);padding:20px;text-align:center}
-  h2{margin:.4rem 0}.bolt{font-size:34px}
-  p{color:var(--vscode-descriptionForeground);font-size:13px;line-height:1.5}
-  button{display:block;width:100%;margin:8px 0;padding:8px;border:0;border-radius:4px;cursor:pointer;
-    background:var(--vscode-button-background);color:var(--vscode-button-foreground);font-size:13px}
-  button.sec{background:var(--vscode-button-secondaryBackground);color:var(--vscode-button-secondaryForeground)}
-</style></head><body>
-<div class="bolt">⚡</div><h2>SmartOrch</h2>
-<p>El servidor local no responde. Inícialo para chatear con tus modelos, sin enviar código a la nube.</p>
-<button id="start">▶ Iniciar SmartOrch</button>
-<button id="setup" class="sec">⚙ Configuración inicial</button>
-<p id="msg"></p>
-<script nonce="${nonce}">
-  const vscode = acquireVsCodeApi();
-  document.getElementById('start').onclick = () => { vscode.postMessage({smartorch:true, type:'start'}); document.getElementById('msg').textContent = 'Iniciando… esto puede tardar unos segundos.'; };
-  document.getElementById('setup').onclick = () => vscode.postMessage({smartorch:true, type:'setup'});
-</script></body></html>`;
-  }
-
   // ── Mensajes del webview ──────────────────────────────────────────────────
   private async onMessage(m: any) {
     if (!m || m.smartorch !== true) return;
@@ -129,6 +107,10 @@ class ChatSurface {
       case "ready":
         this.ready = true;
         this.queue.splice(0).forEach((q) => void this.webview.postMessage(q));
+        await this.reportServer(true);
+        break;
+      case "check":
+        await this.reportServer(true);
         break;
       case "http":
         await this.http(m);
@@ -144,7 +126,6 @@ class ChatSurface {
         break;
       case "start":
         await startSmartOrchServer(this.context, true);
-        void this.render();
         break;
       case "startOllama": {
         // El banner dice "Iniciar Ollama" asumiendo que ya está instalado; si no lo está,
@@ -177,7 +158,11 @@ class ChatSurface {
         await openFile(String(m.path ?? ""));
         break;
       case "diff":
-        await showDiff(String(m.path ?? ""), String(m.content ?? "").slice(0, MAX_TEXT));
+        await showDiff(
+          String(m.path ?? ""),
+          String(m.content ?? "").slice(0, MAX_TEXT),
+          typeof m.before === "string" ? m.before.slice(0, MAX_TEXT) : undefined,
+        );
         break;
     }
   }
@@ -329,8 +314,11 @@ export function registerProposedProvider(context: vscode.ExtensionContext) {
   );
 }
 
-/** Abre el visor de diferencias de VS Code: archivo real a la izquierda, version propuesta a la derecha. */
-async function showDiff(rel: string, content: string) {
+/**
+ * Abre el visor de diferencias de VS Code con la version propuesta a la derecha.
+ * A la izquierda va `before` (el archivo antes del cambio) o, si no se conoce, el archivo real.
+ */
+async function showDiff(rel: string, content: string, before?: string) {
   const folder = vscode.workspace.workspaceFolders?.[0];
   if (!folder || !rel) return;
   const target = vscode.Uri.joinPath(folder.uri, rel);
@@ -342,14 +330,18 @@ async function showDiff(rel: string, content: string) {
   proposedChanged.fire(proposed);
 
   let original: vscode.Uri = target;
-  try {
-    await vscode.workspace.fs.stat(target);
-  } catch {
-    // archivo nuevo: se compara contra uno vacio
-    original = vscode.Uri.from({ scheme: PROPOSED_SCHEME, path: `/${slug}`, query: "vacio" });
-    proposedContent.set(original.toString(), "");
+  if (before === undefined) {
+    try {
+      await vscode.workspace.fs.stat(target);
+    } catch {
+      before = ""; // archivo nuevo: se compara contra uno vacio
+    }
   }
-  await vscode.commands.executeCommand("vscode.diff", original, proposed, `SmartOrch: ${slug} (propuesto)`);
+  if (before !== undefined) {
+    original = vscode.Uri.from({ scheme: PROPOSED_SCHEME, path: `/${slug}`, query: `antes-${Date.now()}` });
+    proposedContent.set(original.toString(), before);
+  }
+  await vscode.commands.executeCommand("vscode.diff", original, proposed, `SmartOrch: ${slug}`);
 }
 
 // ── Vista lateral + pestaña ────────────────────────────────────────────────

@@ -1,6 +1,5 @@
 import * as child_process from "child_process";
 import * as fs from "fs";
-import * as http from "http";
 import * as os from "os";
 import * as path from "path";
 import * as vscode from "vscode";
@@ -90,17 +89,19 @@ function fileExists(p: string): boolean {
   }
 }
 
-export function isServerRunning(): Promise<boolean> {
-  return new Promise((resolve) => {
-    const req = http.get(`http://localhost:${SMARTORCH_PORT}/health`, (res) =>
-      resolve(res.statusCode === 200),
-    );
-    req.on("error", () => resolve(false));
-    req.setTimeout(2000, () => {
-      req.destroy();
-      resolve(false);
-    });
-  });
+/** Pregunta al servidor configurado en smartorch.apiUrl: puede ser otro puerto u otro equipo. */
+export async function isServerRunning(): Promise<boolean> {
+  const root = cfg()
+    .get<string>("apiUrl", `http://localhost:${SMARTORCH_PORT}/v1`)
+    .replace(/\/v\d+\/?$/, "")
+    .replace(/\/+$/, "");
+  try {
+    return (
+      await fetch(`${root}/health`, { signal: AbortSignal.timeout(2500) })
+    ).ok;
+  } catch {
+    return false;
+  }
 }
 
 /** Carpeta con run.py + paquete smartorch: workspace o paquete python instalado. */
