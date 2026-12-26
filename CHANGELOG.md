@@ -10,6 +10,9 @@ All notable changes to SmartOrch are documented here.
 - La caché de respuestas distingue proyecto, esfuerzo e historial, y caduca (`CACHE_TTL`)
 - El timeout de lectura del agente se maneja como error, con mensaje claro; también el modelo no instalado (`OLLAMA_TIMEOUT`)
 
+- El agente detecta cuando el modelo repite pasos sin avanzar: tras 3 pasos lo reorienta con el error y el archivo real, y si sigue igual 2 más, se detiene y lo dice. Si los tests que fallaban ya pasan, termina
+- Repetir `run_tests` o una lectura después de editar ya no se bloquea como llamada repetida
+
 ### Changed
 - El agente local ofrece solo las herramientas que la petición necesita (12 en vez de 27 para un bugfix simple)
 - Scratchpad, ensemble y borrador previos pasan a ser opcionales (`SMARTORCH_EXTRA_PASSES=1`); no se escribe un test TDD si ya hay uno que falla, ni se pide autocrítica con los tests en verde

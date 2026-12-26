@@ -198,7 +198,9 @@ class AgentFeatureTests(unittest.TestCase):
 
         events, _ = self.play([call("list_files") for _ in range(30)], effort="rapido")
         self.assertEqual(self.of(events, "done")[0]["steps"], 4)
-        events, _ = self.play([call("list_files") for _ in range(30)], effort="maximo")
+        # pasos distintos: repetir la misma llamada ahora se corta antes (test_stuck_loop.py)
+        varied = [call("todo_write", todos=[{"text": f"paso {i}", "done": False}]) for i in range(30)]
+        events, _ = self.play(varied, effort="maximo")
         self.assertEqual(self.of(events, "done")[0]["steps"], 18)
         self.assertEqual(self.of(events, "start")[0]["effort"], "maximo")
 

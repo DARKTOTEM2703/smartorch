@@ -29,7 +29,7 @@ from smartorch.agent import tools as T
 from smartorch.agent import web as W
 from smartorch.agent.state import (
     RunState, registry, MODES, MAX_CALLS_PER_STEP, MAX_REPEATS,
-    FORCE_AFTER, APPROVAL_TIMEOUT, EXPLORE_MIN_FILES,
+    FORCE_AFTER, APPROVAL_TIMEOUT, EXPLORE_MIN_FILES, STUCK_STEPS, STUCK_STEPS_AFTER,
 )
 from smartorch.agent.prompts import (
     SYSTEM, CASUAL_SYSTEM, PLAN_RULES, PLAN_FIRST_RULES, ACTION_RULES,
@@ -193,6 +193,39 @@ def _chat_with_progress(st: RunState, convo: list[dict], specs: list[dict], tag)
     return box.get("message") or {"role": "assistant", "content": ""}
 
 
+# Tras una edición, volver a leer, probar o ejecutar lo mismo sí da un resultado nuevo.
+_ONCE_PER_EDIT = frozenset(T.EDIT_TOOLS) - {"run_tests", "run_command"}
+
+
+def _unstick_hint(st: RunState, args: dict, error: str) -> str:
+    """Reorienta al modelo con el error y el archivo real, en vez de dejarle ver sus intentos fallidos."""
+    text = (f"Tus últimos {STUCK_STEPS} intentos no avanzaron. El último error fue:\n{error[:600]}\n"
+            "No repitas esa llamada. Elige otra herramienta u otros argumentos; si el cambio ya está hecho "
+            "o no puedes hacerlo, responde con texto y dilo.")
+    try:
+        path = st.sandbox.resolve(str(args.get("path") or ""))
+        if path.is_file():
+            body = path.read_text(encoding="utf-8", errors="replace")
+            if len(body) <= 4000:
+                text += f"\n\nContenido actual de {args['path']}:\n```\n{body}\n```"
+    except (T.SandboxError, OSError, ValueError):
+        pass
+    return text
+
+
+def _stuck_message(st: RunState, error: str) -> str:
+    files = sorted(e for e in st.edited if ":" not in e)
+    if st.tests_fresh and st.last_tests_ok is True:
+        state = f"Los cambios en {', '.join(files) or 'el proyecto'} están aplicados y los tests pasan, pero revisa si falta algo."
+    elif st.edited:
+        failing = " y los tests siguen fallando" if st.tests_fresh and st.last_tests_ok is False else " sin verificar con tests"
+        state = f"Dejé cambios en {', '.join(files) or 'el proyecto'}{failing}."
+    else:
+        state = "No modifiqué ningún archivo."
+    return (f"⚠ Me detuve: el modelo repetía pasos sin avanzar. {state}\n\nÚltimo error: {error[:300]}\n\n"
+            "Prueba a acotar la tarea o a usar un modelo más capaz.")
+
+
 def _loop(convo: list[dict], st: RunState, specs: list[dict], user_text: str, limit: int,
           tag: Optional[str], depth: int):
     """Bucle de pasos. Emite eventos y devuelve (respuesta final, pasos)."""
@@ -200,6 +233,7 @@ def _loop(convo: list[dict], st: RunState, specs: list[dict], user_text: str, li
     step = 0
     nudges = {"act": 0, "repair": 0, "empty": 0, "force": 0, "more": 0}
     seen: dict[str, int] = {}
+    idle, unstuck, idle_from = 0, False, None  # pasos seguidos sin avance; si ya se reorientó; dónde empezaron
     budget = int((providers.active_context_window() or st.eff.num_ctx) * 3.2 * 0.7)
     action = wants_edits(user_text)
     if st.budget is None:
@@ -315,6 +349,9 @@ def _loop(convo: list[dict], st: RunState, specs: list[dict], user_text: str, li
         if message.get("reasoning_content"):
             assistant_msg["reasoning_content"] = message["reasoning_content"]
         convo.append(assistant_msg)
+        if idle == 0:
+            idle_from = assistant_msg
+        progress, last_args, last_error = False, {}, ""
 
         for call in calls:
             name = call["name"] or ""
@@ -336,6 +373,38 @@ def _loop(convo: list[dict], st: RunState, specs: list[dict], user_text: str, li
             st.log.append(_describe(name, args) + ("" if result["ok"] else " — falló"))
             hint = "" if result["ok"] else "\n(La herramienta falló. Corrige los argumentos o usa otra herramienta y vuelve a intentarlo antes de responder.)"
             convo.append({"role": "tool", "content": result["output"] + hint, "tool_name": name})
+            if result["ok"] and name in _ONCE_PER_EDIT:
+                seen = {k: n for k, n in seen.items() if any(k.startswith(t + "{") for t in _ONCE_PER_EDIT)}
+            # Unos tests en rojo son información nueva, salvo que se repitan sin haber editado nada.
+            if result["ok"] or (name == "run_tests" and seen.get(key, 0) <= 1):
+                progress = True
+            else:
+                last_args, last_error = args, result["output"]
+
+        idle = 0 if progress else idle + 1
+        if idle >= (STUCK_STEPS_AFTER if unstuck else STUCK_STEPS) and not st.cancelled.is_set():
+            if depth == 0 and st.edited:  # quizá ya lo arregló y no se dio cuenta
+                yield from _auto_verify(st, specs, convo, tag)
+            fixed = bool(st.first_failure) and st.tests_fresh and st.last_tests_ok is True
+            if fixed and depth == 0:
+                files = sorted(e for e in st.edited if ":" not in e)
+                final = f"Corregido: los tests que fallaban ahora pasan. Archivos modificados: {', '.join(files) or 'ver cambios'}."
+                yield _tag({"type": "final", "content": final}, tag)
+                break
+            if unstuck:
+                final = _stuck_message(st, last_error)
+                if depth == 0:
+                    st.stuck = True
+                    yield _tag({"type": "final", "content": final}, tag)
+                elif tag is None:
+                    final = ""  # una corrección interna atascada no debe sustituir la respuesta buena
+                break
+            unstuck, idle = True, 0
+            start = next((i for i, m in enumerate(convo) if m is idle_from), None)
+            if start is not None:  # sus propios fallos en el contexto le invitan a repetirlos
+                del convo[start:]
+            convo.append({"role": "user", "content": _unstick_hint(st, last_args, last_error)})
+            yield _tag({"type": "text", "content": "El modelo repite pasos sin avanzar; lo reoriento…"}, tag)
     else:
         final = f"Llegué al límite de {limit} pasos sin terminar. Pídeme que continúe o acota la tarea."
         if depth == 0:
@@ -620,7 +689,7 @@ def _run(root: Path, messages: list[dict], model: Optional[str] = None, approval
         parts = split_request(user_text) if (action and not plan) else [user_text]
         final, steps = yield from _loop(convo, st, specs, parts[0], limit, tag=None, depth=0)
         for n, part in enumerate(parts[1:], start=2):
-            if st.errored:
+            if st.errored or st.stuck:
                 break
             yield {"type": "text", "content": f"Paso {n} de {len(parts)}: {part}"}
             convo.append({"role": "user", "content": f"Ya está lo anterior. Ahora haz esto, con herramientas: {part}"})
@@ -632,6 +701,7 @@ def _run(root: Path, messages: list[dict], model: Optional[str] = None, approval
         attempt = 1
         while not st.errored and _wants_retry(st, user_text, attempt):
             attempt += 1
+            st.stuck = False  # se deshace y se prueba otro enfoque
             last_tried = sorted(e for e in st.edited if not e.startswith("replace_in_files:"))[:4]
             tried_files.append(", ".join(last_tried) if last_tried else "desconocido")
             hint = _retry_hint(st, attempt, tried_files[:-1])
@@ -663,6 +733,7 @@ def _run(root: Path, messages: list[dict], model: Optional[str] = None, approval
     conf_score, conf_reason = 10, ""
     # Tests en verde pesan más que la opinión de un modelo chico: no se le pregunta.
     unproven = strong_cloud or not (st.tests_fresh and st.last_tests_ok is True)
+    unproven = unproven and not st.stuck
     if unproven and not plan and not casual and not st.errored and st.edited and final and (not strong_cloud or keep_critique) and task_type in ("bugfix", "feature", "test"):
         conf_score, conf_reason = _safe(CR.confidence_score, user_text, final) or (7, "")
         if conf_score < 6:
@@ -682,7 +753,7 @@ def _run(root: Path, messages: list[dict], model: Optional[str] = None, approval
                     final = correction
 
     # ── Escalado adaptativo de esfuerzo ────────────────────────────────────────
-    if (not plan and not casual and not st.errored and eff.name == "normal"
+    if (not plan and not casual and not st.errored and not st.stuck and eff.name == "normal"
             and st.last_tests_ok is False and action
             and task_type in ("bugfix", "feature")):
         yield {"type": "text", "content": "⬆ Escalando a esfuerzo máximo para resolver los tests fallidos..."}
