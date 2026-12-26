@@ -23,6 +23,24 @@ interface ServerLaunch {
 
 const SMARTORCH_PORT = 8080;
 
+function pythonCmd(): string {
+  for (const cmd of ["python3", "python"]) {
+    try {
+      const r = child_process.spawnSync(cmd, ["--version"], {
+        timeout: 5000, shell: true, encoding: "utf8",
+      });
+      if (r.status === 0) return cmd;
+    } catch { /* next */ }
+  }
+  return "python3";
+}
+
+let _pythonCmd: string | undefined;
+function py(): string {
+  if (!_pythonCmd) _pythonCmd = pythonCmd();
+  return _pythonCmd;
+}
+
 function cfg() {
   return vscode.workspace.getConfiguration("smartorch");
 }
@@ -47,7 +65,7 @@ export function runSmartorchCli(args: string[]): {
 } {
   const finder = process.platform === "win32" ? "where" : "which";
   const hasCli = run(finder, ["smartorch"]) !== undefined;
-  const cmd = hasCli ? "smartorch" : "python";
+  const cmd = hasCli ? "smartorch" : py();
   const full = (hasCli ? args : ["-m", "smartorch.cli", ...args]).map((a) =>
     /[\s"]/.test(a) ? `"${a.replace(/"/g, '\\"')}"` : a,
   );
@@ -117,7 +135,7 @@ export function findServerDir(): string | undefined {
       }
     }
   }
-  const pkg = run("python", [
+  const pkg = run(py(), [
     "-c",
     '"import smartorch,os;print(os.path.dirname(os.path.dirname(smartorch.__file__)))"',
   ]);
@@ -128,7 +146,7 @@ export function findServerDir(): string | undefined {
 function nativeLaunch(): ServerLaunch | undefined {
   const configured = cfg().get<string>("serverPath", "");
   if (configured && fileExists(configured)) {
-    return { cmd: "python", args: [configured], shell: false };
+    return { cmd: py(), args: [configured], shell: false };
   }
   const finder = process.platform === "win32" ? "where" : "which";
   if (run(finder, ["smartorch"]) !== undefined) {
@@ -138,11 +156,11 @@ function nativeLaunch(): ServerLaunch | undefined {
   }
   const dir = findServerDir();
   if (dir) {
-    return { cmd: "python", args: [path.join(dir, "run.py")], shell: false };
+    return { cmd: py(), args: [path.join(dir, "run.py")], shell: false };
   }
-  if (run("python", ["-c", '"import smartorch"']) !== undefined) {
+  if (run(py(), ["-c", '"import smartorch"']) !== undefined) {
     return {
-      cmd: "python",
+      cmd: py(),
       args: ["-m", "smartorch.cli", "serve", "-y"],
       shell: false,
     };
@@ -185,18 +203,18 @@ export function detectRuntimes(): RuntimeOption[] {
   const osName =
     plat === "win32" ? "Windows" : plat === "darwin" ? "macOS" : "Linux";
 
-  const py = run("python", ["--version"]) ?? run("python3", ["--version"]);
+  const pyVer = run("python3", ["--version"]) ?? run("python", ["--version"]);
   const cli = run(plat === "win32" ? "where" : "which", ["smartorch"]);
   const options: RuntimeOption[] = [
     {
       id: "native",
       label: `${osName} (nativo)`,
       description: "Corre directo en tu sistema con Python. Lo más simple.",
-      available: !!(py || cli),
+      available: !!(pyVer || cli),
       detail: cli
         ? "Comando smartorch encontrado"
-        : py
-          ? `${py} — falta instalar: pip install -e <carpeta server>`
+        : pyVer
+          ? `${pyVer} — falta instalar: pip install -e <carpeta server>`
           : "Python no detectado",
     },
   ];
