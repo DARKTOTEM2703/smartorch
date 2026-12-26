@@ -14,7 +14,8 @@ services:
     container_name: smartorch-ollama
     restart: unless-stopped
     ports:
-      - "11434:11434"
+      # Solo este equipo: Ollama no pide contraseña. Los demás servicios usan la red interna.
+      - "127.0.0.1:11434:11434"
     volumes:
       - ollama_data:/root/.ollama
     environment:
