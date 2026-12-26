@@ -780,14 +780,14 @@ def _duration(seconds: int) -> str:
     return f"{hours}h {minutes}m" if hours else f"{minutes}m {secs}s" if minutes else f"{secs}s"
 
 
-def _cmd_status():
-    """Muestra estado del servidor y métricas."""
+def _cmd_status() -> bool:
+    """Muestra estado del servidor y métricas. False si no responde."""
     try:
         health  = _request("GET", "/health", timeout=5)
         metrics = _request("GET", "/smartorch/metrics", timeout=5)
     except Exception as e:
         print(_c(C.RED, f"  Error conectando: {e}"))
-        return
+        return False
 
     print()
     print(_c(C.BOLD, "  SmartOrch — Estado"))
@@ -813,6 +813,7 @@ def _cmd_status():
     print(f"  Hit rate:    {_c(C.GRAY, str(metrics.get('cache_hit_pct', 0)) + '%')}")
     print(f"  Entradas:    {_c(C.GRAY, str(metrics.get('cache_entries', 0)))}")
     print()
+    return True
 
 
 def _cmd_usage():
@@ -1420,7 +1421,8 @@ def main():
         return
 
     if args.command == "status":
-        _cmd_status()
+        if not _cmd_status():
+            sys.exit(1)
         return
 
     if args.command == "failures":

@@ -17,7 +17,8 @@ All notable changes to SmartOrch are documented here.
 - `add_test` encuentra el módulo que define la función cuando el modelo indica uno equivocado
 - `pip install server/` (también `-e`) vuelve a funcionar: el paquete apuntaba a un README y una licencia fuera de su carpeta y setuptools lo rechaza
 - `smartorch serve` funciona instalado con pip: el arranque vive en `smartorch/serve.py` y `run.py` solo lo llama
-- `smartorch status` muestra uptime, modelos, tokens y caché reales (leía campos que la API no devuelve)
+- `smartorch status` muestra uptime, modelos, tokens y caché reales (leía campos que la API no devuelve) y sale con código 1 si el servidor no responde
+- CI: el VSIX no se empaquetaba porque `dist/` no existe en una copia limpia
 
 ### Added
 - **Aprovecha lo que el modelo ya acertó** (`agent/repair.py`): corrige rutas inexactas, módulos sin `.py` y comprobaciones mal citadas cuando solo hay un candidato posible; «editar» una función nueva que el usuario pidió la crea
@@ -30,6 +31,7 @@ All notable changes to SmartOrch are documented here.
 ### Security
 - El servidor no arranca fuera de localhost con la API key por defecto o vacía. `docker compose` publica el puerto solo en este equipo (`SMARTORCH_BIND` para cambiarlo)
 - `docker compose` publica Ollama (11434) solo en este equipo: antes quedaba abierto a la red y Ollama no pide contraseña
+- `/smartorch/metrics` pide la API key; el panel de métricas la envía
 - Un `mcp.json` incluido en un proyecto ya no ejecuta su comando sin aprobación (antes bastaba con listar los servidores)
 - El cliente MCP tiene tiempo máximo (`SMARTORCH_MCP_TIMEOUT`): un servidor mudo ya no cuelga el agente
 

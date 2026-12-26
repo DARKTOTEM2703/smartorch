@@ -58,16 +58,32 @@ class StatusTests(unittest.TestCase):
     def test_status_with_the_server_down_explains_it(self):
         out = io.StringIO()
         with mock.patch("urllib.request.urlopen", side_effect=OSError("Connection refused")), redirect_stdout(out):
-            cli._cmd_status()
+            self.assertFalse(cli._cmd_status())
         self.assertIn("Error conectando", out.getvalue())
+
+    def test_the_command_exits_with_an_error_only_when_the_server_is_down(self):
+        with mock.patch.object(sys, "argv", ["smartorch", "status"]):
+            with mock.patch.object(cli, "_cmd_status", return_value=False), self.assertRaises(SystemExit) as stop:
+                cli.main()
+            self.assertEqual(stop.exception.code, 1)
+            with mock.patch.object(cli, "_cmd_status", return_value=True):
+                cli.main()
+
+    def test_metrics_need_the_key(self):
+        client = TestClient(server.app)
+        with mock.patch.object(server, "API_KEY", "clave-propia"):
+            for headers, code in (({}, 401), ({"Authorization": f"Bearer {config.DEFAULT_API_KEY}"}, 401),
+                                  ({"Authorization": "Bearer clave-propia"}, 200)):
+                self.assertEqual(client.get("/smartorch/metrics", headers=headers).status_code, code)
 
     def test_status_shows_what_the_real_endpoints_return(self):
         client = TestClient(server.app)
+        auth = {"Authorization": f"Bearer {server.API_KEY}"}
         usage = {"total_requests": 2, "total_prompt_tokens": 300, "total_completion_tokens": 50,
                  "session_start": server.time.time() - 3725}
         out = io.StringIO()
         with mock.patch.dict(server._usage, usage), mock.patch.dict(server.MODELS, {"main": "modelo-x"}), \
-                mock.patch.object(cli, "_request", side_effect=lambda m, path, **k: client.request(m, path).json()), \
+                mock.patch.object(cli, "_request", side_effect=lambda m, path, **k: client.request(m, path, headers=auth).json()), \
                 redirect_stdout(out):
             cli._cmd_status()
         text = out.getvalue()

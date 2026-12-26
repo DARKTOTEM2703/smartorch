@@ -295,7 +295,7 @@ async def usage():
     }
 
 
-@app.get("/smartorch/metrics")
+@app.get("/smartorch/metrics", dependencies=[Depends(verify_key)])
 async def metrics():
     """Dashboard de métricas en formato JSON — para monitoreo."""
     from smartorch.core import cache as resp_cache
@@ -1250,9 +1250,18 @@ a{color:var(--a);text-decoration:none}a:hover{text-decoration:underline}
 function fmtNum(n){if(n>=1e6)return(n/1e6).toFixed(1)+'M';if(n>=1e3)return(n/1e3).toFixed(1)+'k';return String(n)}
 function fmtUptime(s){const h=Math.floor(s/3600),m=Math.floor((s%3600)/60),ss=s%60;return `${h}h ${m}m ${ss}s`}
 
+// En este equipo el servidor entrega la clave; desde otro se usa la que ya se escribió en el chat.
+async function authHeaders(){
+  let key='';
+  try{key=(await (await fetch('/smartorch/ui-config')).json()).api_key||''}catch{}
+  try{key=key||localStorage.getItem('smartorch_key')||''}catch{}
+  return {Authorization:`Bearer ${key}`};
+}
+
 async function loadMetrics(){
   try{
-    const r=await fetch('/smartorch/metrics');
+    const r=await fetch('/smartorch/metrics',{headers:await authHeaders()});
+    if(r.status===401){document.getElementById('uptime-str').textContent='falta la API key: escríbela en el Chat y vuelve';return}
     const d=await r.json();
     document.getElementById('m-reqs').textContent=fmtNum(d.requests);
     document.getElementById('m-tin').textContent=fmtNum(d.tokens_in);
@@ -1286,7 +1295,7 @@ async function loadMetrics(){
 
 async function clearCache(){
   if(!confirm('¿Limpiar el cache semántico?')) return;
-  await fetch('/smartorch/cache',{method:'DELETE'});
+  await fetch('/smartorch/cache',{method:'DELETE',headers:await authHeaders()});
   loadMetrics();
 }
 

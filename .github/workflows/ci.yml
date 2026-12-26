@@ -39,7 +39,7 @@ jobs:
         run: npm run compile
         working-directory: extension
       - name: Empaquetar VSIX
-        run: npx --yes @vscode/vsce package --no-dependencies -o dist/smartorch-ci.vsix
+        run: mkdir -p dist && npx --yes @vscode/vsce package --no-dependencies -o dist/smartorch-ci.vsix
         working-directory: extension
       - uses: actions/upload-artifact@v4
         with:
