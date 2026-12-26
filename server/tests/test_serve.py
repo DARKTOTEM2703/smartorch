@@ -69,12 +69,20 @@ class StatusTests(unittest.TestCase):
             with mock.patch.object(cli, "_cmd_status", return_value=True):
                 cli.main()
 
-    def test_metrics_need_the_key(self):
+    def test_usage_data_needs_the_key(self):
         client = TestClient(server.app)
         with mock.patch.object(server, "API_KEY", "clave-propia"):
-            for headers, code in (({}, 401), ({"Authorization": f"Bearer {config.DEFAULT_API_KEY}"}, 401),
-                                  ({"Authorization": "Bearer clave-propia"}, 200)):
-                self.assertEqual(client.get("/smartorch/metrics", headers=headers).status_code, code)
+            for method, path in (("GET", "/smartorch/metrics"), ("GET", "/smartorch/usage"),
+                                 ("GET", "/smartorch/cache"), ("DELETE", "/smartorch/cache")):
+                for headers, code in (({}, 401), ({"Authorization": f"Bearer {config.DEFAULT_API_KEY}"}, 401),
+                                      ({"Authorization": "Bearer clave-propia"}, 200)):
+                    self.assertEqual(client.request(method, path, headers=headers).status_code, code, (method, path))
+
+    def test_only_public_routes_skip_the_key(self):
+        def protected(route):
+            return any(d.call is server.verify_key for d in route.dependant.dependencies)
+        open_routes = {r.path for r in server.app.routes if hasattr(r, "dependant") and not protected(r)}
+        self.assertEqual(open_routes, {"/", "/health", "/smartorch/ui-config", "/smartorch/dashboard"})
 
     def test_status_shows_what_the_real_endpoints_return(self):
         client = TestClient(server.app)

@@ -220,14 +220,14 @@ async def list_models():
         ],
     }
 
-@app.get("/smartorch/cache")
+@app.get("/smartorch/cache", dependencies=[Depends(verify_key)])
 async def cache_stats():
     """Estado del cache semántico de respuestas."""
     from smartorch.core import cache as resp_cache
     return resp_cache.stats()
 
 
-@app.delete("/smartorch/cache")
+@app.delete("/smartorch/cache", dependencies=[Depends(verify_key)])
 async def cache_clear():
     """Limpia el cache semántico."""
     from smartorch.core import cache as resp_cache
@@ -235,7 +235,7 @@ async def cache_clear():
     return {"cleared": n}
 
 
-@app.get("/smartorch/usage")
+@app.get("/smartorch/usage", dependencies=[Depends(verify_key)])
 async def usage():
     """Consumo de tokens de esta sesión — como OpenAI/Anthropic usage endpoint."""
     from smartorch.core import cache as resp_cache

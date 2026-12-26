@@ -31,7 +31,7 @@ All notable changes to SmartOrch are documented here.
 ### Security
 - El servidor no arranca fuera de localhost con la API key por defecto o vacía. `docker compose` publica el puerto solo en este equipo (`SMARTORCH_BIND` para cambiarlo)
 - `docker compose` publica Ollama (11434) solo en este equipo: antes quedaba abierto a la red y Ollama no pide contraseña
-- `/smartorch/metrics` pide la API key; el panel de métricas la envía
+- `/smartorch/metrics`, `/smartorch/usage` y `/smartorch/cache` piden la API key; el panel de métricas la envía
 - Un `mcp.json` incluido en un proyecto ya no ejecuta su comando sin aprobación (antes bastaba con listar los servidores)
 - El cliente MCP tiene tiempo máximo (`SMARTORCH_MCP_TIMEOUT`): un servidor mudo ya no cuelga el agente
 
