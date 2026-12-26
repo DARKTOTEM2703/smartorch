@@ -11,6 +11,7 @@ All notable changes to SmartOrch are documented here.
 - El timeout de lectura del agente se maneja como error, con mensaje claro; también el modelo no instalado (`OLLAMA_TIMEOUT`)
 
 - El agente detecta cuando el modelo repite pasos sin avanzar: tras 3 pasos lo reorienta con el error y el archivo real, y si sigue igual 2 más, se detiene y lo dice. Si los tests que fallaban ya pasan, termina
+- Al agotar los pasos se comprueban los tests antes de escalar: el escalado ya no deshace un arreglo correcto
 - Repetir `run_tests` o una lectura después de editar ya no se bloquea como llamada repetida
 
 ### Changed

@@ -73,6 +73,12 @@ class StuckLoopTests(unittest.TestCase):
         self.assertIn("ahora pasan", finals[-1]["content"])
         self.assertIn("calc.py", finals[-1]["content"])
 
+    def test_escalation_does_not_undo_a_working_fix(self):
+        busy = [("todo_write", {"todos": [{"text": f"paso {i}", "done": False}]}) for i in range(40)]
+        finals, _ = self.play([FIX] + busy, "Listo")
+        self.assertIn("a / b", Path(self.root, "calc.py").read_text(encoding="utf-8"))
+        self.assertIn("los tests pasan", finals[-1]["content"])
+
     def test_repeating_a_successful_read_is_also_stuck(self):
         self.play([], READ)
         self.assertLess(self.calls, 12)

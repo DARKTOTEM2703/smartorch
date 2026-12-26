@@ -407,6 +407,14 @@ def _loop(convo: list[dict], st: RunState, specs: list[dict], user_text: str, li
             yield _tag({"type": "text", "content": "El modelo repite pasos sin avanzar; lo reoriento…"}, tag)
     else:
         final = f"Llegué al límite de {limit} pasos sin terminar. Pídeme que continúe o acota la tarea."
+        if depth == 0 and st.edited:
+            # Sin esto quedaba el resultado de los tests ANTERIOR a la edición: el escalado lo leía
+            # como fallo y deshacía un arreglo correcto.
+            yield from _auto_verify(st, specs, convo, tag)
+            if st.tests_fresh and st.last_tests_ok is True:
+                files = sorted(e for e in st.edited if ":" not in e)
+                final = (f"Llegué al límite de {limit} pasos. Los cambios en {', '.join(files) or 'el proyecto'} "
+                         "están aplicados y los tests pasan; revisa si falta algo.")
         if depth == 0:
             yield _tag({"type": "final", "content": final}, tag)
     return final, step
