@@ -46,6 +46,25 @@ def test_file_for(root: Path, module_rel: str) -> Path:
     return candidates[0] if (root / "tests").is_dir() else root / folder / f"test_{stem}.py"
 
 
+def _plain_expression(text: str) -> str:
+    """«assert x == 1» y «self.assertEqual(x, 1)» → «x == 1». Envolver un assert en otro da un test que siempre falla."""
+    text = re.sub(r"^assert\s+", "", text.strip())
+    try:
+        node = ast.parse(text, mode="eval").body
+    except SyntaxError:
+        return text
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and not node.keywords:
+        args = [ast.unparse(a) for a in node.args]
+        kind = node.func.attr
+        if kind in ("assertEqual", "assertEquals") and len(args) >= 2:
+            return f"{args[0]} == {args[1]}"
+        if kind == "assertTrue" and args:
+            return args[0]
+        if kind == "assertFalse" and args:
+            return f"not ({args[0]})"
+    return text
+
+
 def _assertion_lines(function: str, assertions: list[str], style: str) -> list[str]:
     """«power(2, 3) == 8» -> self.assertEqual(power(2, 3), 8) (unittest) o assert ... (pytest)."""
     if isinstance(assertions, str):
@@ -54,7 +73,7 @@ def _assertion_lines(function: str, assertions: list[str], style: str) -> list[s
     if not clean:
         raise TestGenError("assertions necesita al menos una comprobación, p. ej. [\"power(2, 3) == 8\"].")
     out: list[str] = []
-    for text in clean:
+    for text in map(_plain_expression, clean):
         try:
             node = ast.parse(text, mode="eval").body
         except SyntaxError as e:
@@ -102,7 +121,7 @@ def build(root: Path, module_rel: str, function: str, assertions: list[str]) -> 
     """(archivo de tests, contenido actual, contenido nuevo). No escribe nada."""
     module_path = root / module_rel
     if not module_path.is_file() or module_path.suffix != ".py":
-        raise TestGenError(f"'{module_rel}' no es un módulo Python existente; indica la ruta del módulo que contiene {function}.")
+        raise TestGenError(f"'{module_rel}' no es un módulo Python existente; indica la ruta del módulo que contiene {function}, p. ej. «calc.py».")
     try:
         mod_tree = ast.parse(module_path.read_text(encoding="utf-8", errors="replace"))
     except SyntaxError as e:
@@ -110,7 +129,7 @@ def build(root: Path, module_rel: str, function: str, assertions: list[str]) -> 
     if not re.fullmatch(r"[A-Za-z_]\w*", function or ""):
         raise TestGenError("function debe ser el nombre de la función, p. ej. «power».")
     if not any(isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and n.name == function for n in mod_tree.body):
-        raise TestGenError(f"No hay una función «{function}» en {module_rel}. Agrégala primero (append_file) y luego su test.")
+        raise TestGenError(f"No hay una función «{function}» en {module_rel}. Agrégala primero con append_file(path=\"{module_rel}\", content=\"def {function}(...): ...\") y después su test.")
 
     dotted = _dotted(module_rel)
     path = test_file_for(root, module_rel)

@@ -14,7 +14,14 @@ All notable changes to SmartOrch are documented here.
 - Al agotar los pasos se comprueban los tests antes de escalar: el escalado ya no deshace un arreglo correcto
 - Repetir `run_tests` o una lectura después de editar ya no se bloquea como llamada repetida
 
+### Added
+- **Aprovecha lo que el modelo ya acertó** (`agent/repair.py`): corrige rutas inexactas, módulos sin `.py` y comprobaciones mal citadas cuando solo hay un candidato posible; «editar» una función nueva que el usuario pidió la crea
+- En preguntas, si el modelo repite búsquedas, se queda en blanco o agota los pasos, responde con lo que ya encontró
+- Tras editar con tests en rojo, los tests se ejecutan de inmediato
+- `evals/run.py`: 4 tareas de contraste (`HELD_OUT`) para comprobar si una mejora generaliza
+
 ### Changed
+- Las llamadas que el modelo escribe como JSON en el texto se guardan como llamadas y no se muestran al usuario
 - El agente local ofrece solo las herramientas que la petición necesita (12 en vez de 27 para un bugfix simple)
 - Scratchpad, ensemble y borrador previos pasan a ser opcionales (`SMARTORCH_EXTRA_PASSES=1`); no se escribe un test TDD si ya hay uno que falla, ni se pide autocrítica con los tests en verde
 - El borrador + reescritura del chat (`SPECULATIVE`) viene apagado: no era speculative decoding y costaba más

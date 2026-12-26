@@ -315,7 +315,7 @@ class AgentFeatureTests(unittest.TestCase):
         self._project_with_failing_tests()
         events, fake = self.play([
             call("edit_file", path="calc.py", old_text="a * b", new_text="a - b"),   # intento 1: equivocado
-            final("hecho"), final("sigo"), final("no puedo"),                        # los tests fallan y se agotan las reparaciones
+            final("hecho"), final("no puedo"),                                       # los tests fallan y se agotan las reparaciones
             call("edit_file", path="calc.py", old_text="a * b", new_text="a / b"),   # intento 2: sobre el original restaurado
             final("arreglado"),
         ], answers=[True] * 12, effort="maximo", user="arregla el bug de calc.py")
@@ -324,7 +324,7 @@ class AgentFeatureTests(unittest.TestCase):
         self.assertEqual(cand[0]["restored"], 1)
         self.assertEqual(Path(self.root, "calc.py").read_text(encoding="utf-8"), "def divide(a, b):\n    return a / b\n")
         self.assertEqual(self.of(events, "final")[-1]["content"], "arreglado")
-        retry_prompt = next(m["content"] for m in reversed(fake.received[4]) if m["role"] == "user")
+        retry_prompt = next(m["content"] for m in reversed(fake.received[3]) if m["role"] == "user")
         self.assertIn("[Intento 1 FALLIDO]", retry_prompt)   # el hint de backtracking (0bf89c3)
         self.assertIn("DIFERENTE", retry_prompt)
         self.assertTrue(self.of(events, "done")[0]["learned"])

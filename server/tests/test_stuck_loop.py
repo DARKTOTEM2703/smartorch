@@ -62,6 +62,11 @@ class StuckLoopTests(unittest.TestCase):
         self.assertFalse([m for m in recovered if m["role"] == "tool"])
         self.assertIn("return a * b", recovered[-1]["content"])
 
+    def test_tests_run_right_after_the_edit(self):
+        self.play([FIX], "Listo")
+        self.assertEqual(self.calls, 2)
+        self.assertIn("ahora pasan", self.seen[1][-1]["content"])
+
     def test_model_can_recover(self):
         finals, _ = self.play([BAD] * STUCK_STEPS + [FIX], "Corregido")
         self.assertEqual(finals[-1]["content"], "Corregido")

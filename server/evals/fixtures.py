@@ -33,4 +33,27 @@ SHOP = {
 CALC_OK = {**CALC, "calc.py": CALC["calc.py"].replace("    # BUG: deberia dividir\n    return a * b\n", "    return a / b\n"),
            "SMARTORCH.md": "Convenciones: los tests viven en tests/test_<modulo>.py y usan unittest (clases TestCase).\n"}
 
-FIXTURES = {"calc": CALC, "calc_ok": CALC_OK, "shop": SHOP}
+# Almacén: tareas de contraste, distintas de las que se usan para afinar el agente
+STORE = {
+    "store/__init__.py": "",
+    "store/settings.py": '"""Configuración."""\n\nMAX_RETRIES = 3\nREQUEST_TIMEOUT = 45\nCURRENCY = "MXN"\n',
+    "store/stock.py": (
+        '"""Existencias por producto."""\n\n\nclass Stock:\n    def __init__(self):\n        self.items = {}\n\n'
+        "    def restock(self, sku, qty):\n        self.items[sku] = self.items.get(sku, 0) - qty\n\n"
+        "    def available(self, sku):\n        return self.items.get(sku, 0)\n"),
+    "store/text.py": '"""Texto para URLs."""\n\n\ndef slugify(title):\n    return title.strip().lower().replace(" ", "_")\n',
+    "store/numbers.py": '"""Ayudas numéricas."""\n\n\ndef percent(part, total):\n    return part * 100 / total if total else 0\n',
+    "tests/__init__.py": "",
+    "tests/test_numbers.py": (
+        "import unittest\n\nfrom store.numbers import percent\n\n\nclass NumbersTests(unittest.TestCase):\n"
+        "    def test_percent(self):\n        self.assertEqual(percent(1, 4), 25)\n"),
+    "README.md": "# Store\nControl de existencias de un almacén.\n",
+}
+_STOCK_TEST = ("import unittest\n\nfrom store.stock import Stock\n\n\nclass StockTests(unittest.TestCase):\n"
+               "    def test_restock(self):\n        s = Stock()\n        s.restock('A1', 5)\n        self.assertEqual(s.available('A1'), 5)\n")
+_TEXT_TEST = ("import unittest\n\nfrom store.text import slugify\n\n\nclass TextTests(unittest.TestCase):\n"
+              "    def test_slugify(self):\n        self.assertEqual(slugify(' Hola Mundo '), 'hola-mundo')\n")
+STORE_STOCK = {**STORE, "tests/test_stock.py": _STOCK_TEST}
+STORE_TEXT = {**STORE, "tests/test_text.py": _TEXT_TEST}
+
+FIXTURES = {"calc": CALC, "calc_ok": CALC_OK, "shop": SHOP, "store": STORE, "store_stock": STORE_STOCK, "store_text": STORE_TEXT}

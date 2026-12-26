@@ -36,12 +36,13 @@ from smartorch.agent.prompts import (
     TASK_STRUCTURE, WEB_RULES, EXPLORER_SYSTEM, without_tools,
 )
 from smartorch.agent.chat import _chat, _chat_json, _forced_calls
-from smartorch.agent.parsing import _extract_calls, _clean_args, _describe, MAX_CALLS_PER_STEP
+from smartorch.agent.parsing import _extract_calls, _clean_args, _describe, _prose, MAX_CALLS_PER_STEP
 from smartorch.agent.agent_context import (
     compact, _memory_text, _preload, _failure_context, _targeted_test_files,
     is_conversational, split_request, wants_edits, _protects_tests, _size, _norm,
     _plain, _mentioned_files,
 )
+from smartorch.agent.repair import new_function_call, repair_args
 from smartorch.agent.execute import _execute, _act_nudge, _preflight_symbol
 from smartorch.agent.snapshot import _take_snapshot, _rollback, _wants_retry, _retry_hint
 from smartorch.core import providers
@@ -226,6 +227,36 @@ def _stuck_message(st: RunState, error: str) -> str:
             "Prueba a acotar la tarea o a usar un modelo más capaz.")
 
 
+EVIDENCE_CHARS = 6000
+
+
+def _answer_now(st: RunState, question: str, evidence: dict[str, str]) -> str:
+    """Pide la respuesta con lo ya encontrado y sin herramientas. '' si no hay con qué o no responde.
+
+    Un modelo chico suele dar con el dato y seguir buscando. Con un contexto corto, solo con los
+    hallazgos, no tiene otra cosa que hacer que contestar.
+    """
+    if not evidence:
+        return ""
+    room = max(400, EVIDENCE_CHARS // len(evidence))
+    found = "\n\n".join(f"### {k}\n{v[:room]}" for k, v in evidence.items())[:EVIDENCE_CHARS]
+    messages = [
+        {"role": "system", "content": "Respondes preguntas sobre un proyecto de código usando SOLO los resultados que se te dan. "
+         "Cita archivos y nombres exactos. Si los resultados no bastan, di qué falta; no inventes. Responde en el idioma de la pregunta."},
+        {"role": "user", "content": f"Resultados obtenidos del proyecto:\n\n{found}\n\nPregunta: {question[:1500]}"}]
+    try:
+        message = _chat(st.model, messages, [], st.eff, session_id=st.session_id, role=st.role)
+    except ConnectionError:
+        return ""
+    usage = message.get("_usage") or {}
+    if st.budget is not None:
+        try:
+            st.budget.add(usage.get("prompt_tokens", 0), usage.get("completion_tokens", 0))
+        except budget_mod.BudgetExceeded:
+            pass  # la respuesta ya está pagada
+    return "" if _extract_calls(message) else (message.get("content") or "").strip()
+
+
 def _loop(convo: list[dict], st: RunState, specs: list[dict], user_text: str, limit: int,
           tag: Optional[str], depth: int):
     """Bucle de pasos. Emite eventos y devuelve (respuesta final, pasos)."""
@@ -233,9 +264,11 @@ def _loop(convo: list[dict], st: RunState, specs: list[dict], user_text: str, li
     step = 0
     nudges = {"act": 0, "repair": 0, "empty": 0, "force": 0, "more": 0}
     seen: dict[str, int] = {}
+    evidence: dict[str, str] = {}  # hallazgos de lectura, sin repetir
     idle, unstuck, idle_from = 0, False, None  # pasos seguidos sin avance; si ya se reorientó; dónde empezaron
     budget = int((providers.active_context_window() or st.eff.num_ctx) * 3.2 * 0.7)
     action = wants_edits(user_text)
+    asking = not st.plan and not action and not any(s["function"]["name"] in _ONCE_PER_EDIT for s in specs)
     if st.budget is None:
         st.budget = budget_mod.TaskBudget()
 
@@ -306,6 +339,8 @@ def _loop(convo: list[dict], st: RunState, specs: list[dict], user_text: str, li
             if calls:
                 message = {"tool_calls": [{"function": {"name": c["name"], "arguments": c["args"]}} for c in calls]}
                 yield _tag({"type": "text", "content": "Revisando que la petición esté completa: falta un paso, lo aplico…"}, tag)
+        if not calls and not content and asking:
+            content = _answer_now(st, user_text, evidence)  # se quedó en blanco teniendo los hallazgos
         if not calls:
             if not content and nudges["empty"] < 1 and step < limit:
                 nudges["empty"] += 1
@@ -343,23 +378,35 @@ def _loop(convo: list[dict], st: RunState, specs: list[dict], user_text: str, li
                 yield _tag({"type": "final", "content": final, **({"plan": True} if st.plan else {})}, tag)
             break
 
+        content = _prose(content)
         if content:
             yield _tag({"type": "text", "content": content}, tag)
-        assistant_msg = {"role": "assistant", "content": content, "tool_calls": message.get("tool_calls") or []}
+        # Las llamadas escritas como texto se guardan como llamadas: si el historial las muestra en
+        # JSON suelto, el modelo sigue escribiéndolas así.
+        assistant_msg = {"role": "assistant", "content": content, "tool_calls": message.get("tool_calls") or [
+            {"function": {"name": c["name"], "arguments": c["args"]}} for c in calls]}
         if message.get("reasoning_content"):
             assistant_msg["reasoning_content"] = message["reasoning_content"]
         convo.append(assistant_msg)
         if idle == 0:
             idle_from = assistant_msg
         progress, last_args, last_error = False, {}, ""
+        repeated = 0
 
         for call in calls:
             name = call["name"] or ""
             if depth == 0 and name in st.stashed:  # permitida pero no ofrecida: se la damos
                 specs.append(st.stashed.pop(name))
             args = _clean_args(name, call["args"], specs)
+            creating = _safe(new_function_call, st, name, args) if any(s["function"]["name"] == "append_file" for s in specs) else None
+            if creating:
+                fixed_note = f"({args['name']} no existía: la agregué al final de {creating['path']})"
+                name, args = "append_file", creating
+            else:
+                fixed_note = _safe(repair_args, st, name, args) or ""
             key = name + json.dumps(args, sort_keys=True, ensure_ascii=False)
             seen[key] = seen.get(key, 0) + 1
+            repeated += seen[key] > 1
             if seen[key] > MAX_REPEATS and name not in ("todo_write", "ask_user"):
                 note = f"Ya ejecutaste {name} con esos mismos argumentos {seen[key] - 1} veces y el resultado no cambia. Cambia de estrategia o responde con lo que ya sabes."
                 yield _tag({"type": "tool_call", "id": __import__("uuid").uuid4().hex[:10], "name": name, "args": args, "mutating": False,
@@ -370,6 +417,10 @@ def _loop(convo: list[dict], st: RunState, specs: list[dict], user_text: str, li
                 result = yield from _execute(st, specs, name, args, tag, depth)
             if name == "read_file" and result["ok"] and args.get("path"):
                 st.read_paths.add(_norm(args["path"]))
+            if result["ok"] and not T.is_mutating(name) and name != "todo_write":
+                evidence[_describe(name, args)] = result["output"]
+            if fixed_note and (result["ok"] or not creating):
+                result = {**result, "output": f"{fixed_note}\n{result['output']}"}
             st.log.append(_describe(name, args) + ("" if result["ok"] else " — falló"))
             hint = "" if result["ok"] else "\n(La herramienta falló. Corrige los argumentos o usa otra herramienta y vuelve a intentarlo antes de responder.)"
             convo.append({"role": "tool", "content": result["output"] + hint, "tool_name": name})
@@ -381,6 +432,20 @@ def _loop(convo: list[dict], st: RunState, specs: list[dict], user_text: str, li
             else:
                 last_args, last_error = args, result["output"]
 
+        if asking and repeated == len(calls) and not st.cancelled.is_set():
+            # Es una pregunta y vuelve a pedir lo que ya vio: tiene lo que necesita, que conteste.
+            answer = _answer_now(st, user_text, evidence)
+            if answer:
+                final = answer
+                if depth == 0:
+                    yield _tag({"type": "final", "content": final}, tag)
+                break
+        if (depth == 0 and st.first_failure and st.edited and not st.tests_fresh and st.eff.run_tests
+                and not st.cancelled.is_set()):
+            # Había tests en rojo y acaba de editar: comprobarlo ya evita que siga cambiando lo que funciona.
+            yield from _auto_verify(st, specs, convo, tag)
+            if st.tests_fresh and st.last_tests_ok is True:
+                convo[-1]["content"] += ("\n✔ Los tests que fallaban ahora pasan.")
         idle = 0 if progress else idle + 1
         if idle >= (STUCK_STEPS_AFTER if unstuck else STUCK_STEPS) and not st.cancelled.is_set():
             if depth == 0 and st.edited:  # quizá ya lo arregló y no se dio cuenta
@@ -407,6 +472,9 @@ def _loop(convo: list[dict], st: RunState, specs: list[dict], user_text: str, li
             yield _tag({"type": "text", "content": "El modelo repite pasos sin avanzar; lo reoriento…"}, tag)
     else:
         final = f"Llegué al límite de {limit} pasos sin terminar. Pídeme que continúe o acota la tarea."
+        answer = _answer_now(st, user_text, evidence) if asking and not st.cancelled.is_set() else ""
+        if answer:
+            final = answer
         if depth == 0 and st.edited:
             # Sin esto quedaba el resultado de los tests ANTERIOR a la edición: el escalado lo leía
             # como fallo y deshacía un arreglo correcto.
@@ -484,6 +552,7 @@ def _run(root: Path, messages: list[dict], model: Optional[str] = None, approval
     _ATTACH_PREFIX = re.compile(
         r"^(?:Archivo `[^`]+` \([^)]+\):\n```[^\n]*\n[\s\S]*?```\n\n)+", re.MULTILINE)
     user_core = _ATTACH_PREFIX.sub("", user_text).strip()
+    st.request = user_core
     action = wants_edits(user_core)
     casual = gating.is_casual(user_core) and not action
     overview = ""
