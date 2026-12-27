@@ -179,7 +179,10 @@ class ChatSurface {
       if (m.path.split("?")[0] === "/smartorch/ui-config" && data && typeof data === "object") {
         data = { ...data, api_key: "", auth: false }; // la key nunca llega al webview
       }
-      if (!res.ok) return reply({ ok: false, status: res.status, error: `${res.status} ${res.statusText}` });
+      if (!res.ok) {
+        const detail = typeof data?.detail === "string" ? data.detail : res.statusText;
+        return reply({ ok: false, status: res.status, error: `${res.status} ${detail}` });
+      }
       reply({ ok: true, status: res.status, data });
     } catch (e: any) {
       reply({ ok: false, status: 0, error: e?.message ?? String(e) });

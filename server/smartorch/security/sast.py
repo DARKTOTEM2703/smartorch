@@ -5,6 +5,12 @@ import subprocess
 from pathlib import Path
 
 
+def _issue_text(issue: dict) -> str:
+    text = issue.get("issue_text", "")
+    # B105-B107 incluyen la contraseña encontrada en el mensaje.
+    return text.split(":", 1)[0] + ": [oculto]" if issue.get("test_id") in ("B105", "B106", "B107") else text
+
+
 def run_bandit(root: str, targets: list[str] | None = None, severity: str = "medium") -> dict:
     """Corre bandit en el proyecto o archivos específicos."""
     if not shutil.which("bandit"):
@@ -32,7 +38,7 @@ def run_bandit(root: str, targets: list[str] | None = None, severity: str = "med
             "line": issue.get("line_number", 0),
             "severity": issue.get("issue_severity", ""),
             "confidence": issue.get("issue_confidence", ""),
-            "issue": issue.get("issue_text", ""),
+            "issue": _issue_text(issue),
             "cwe": issue.get("issue_cwe", {}).get("id", ""),
             "test_id": issue.get("test_id", ""),
         })

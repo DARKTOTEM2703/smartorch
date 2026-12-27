@@ -10,6 +10,7 @@ Seguridad (por diseno):
 import ast
 import difflib
 import fnmatch
+import inspect
 import json
 import os
 import re
@@ -25,6 +26,7 @@ from pathlib import Path
 from typing import Optional
 
 from smartorch.agent import processes as P
+from smartorch.security.secrets import is_sensitive_name
 
 MAX_READ_BYTES = 200_000
 MAX_OUTPUT_CHARS = 8_000
@@ -33,8 +35,6 @@ MAX_SEARCH_HITS = 60
 MAX_COMMAND_SECONDS = 120
 
 SKIP_DIRS = {".git", "node_modules", "__pycache__", ".venv", "venv", "dist", "build", ".next", "target", ".idea"}
-SENSITIVE_PATTERNS = (".env", ".env.*", "*.pem", "*.key", "id_rsa*", "id_ed25519*", "*.pfx", "*.p12",
-                      "credentials*", "*.kdbx", "*.keystore", ".npmrc", ".pypirc", ".netrc")
 
 BLOCKED_COMMANDS = [
     r"\brm\s+(-[a-z]*\s+)*(/|~|\*|\.\.)(\s|$)",
@@ -113,11 +113,19 @@ class Sandbox:
             return str(path)
 
     def check_not_sensitive(self, path: Path) -> None:
-        name = path.name.lower()
-        if any(fnmatch.fnmatch(name, pat) for pat in SENSITIVE_PATTERNS):
+        if is_sensitive_name(path.name):
             raise SandboxError(f"'{path.name}' parece contener secretos; el agente no lo toca")
         if ".git" in path.parts:
             raise SandboxError("el agente no modifica ni lee el interior de .git")
+
+    def readable_files(self, base: Path):
+        """Archivos bajo `base` cuyo contenido puede llegar al modelo."""
+        for path in _iter_files(base):
+            try:
+                self.check_not_sensitive(path)
+            except SandboxError:
+                continue
+            yield path
 
     def check_not_protected(self, path: Path) -> None:
         try:
@@ -158,7 +166,7 @@ def is_safe_command(command: str) -> bool:
 def is_mutating(tool: str) -> bool:
     """Herramientas que modifican archivos o ejecutan codigo: piden aprobacion y no corren en solo lectura."""
     return tool in ("write_file", "edit_file", "multi_replace", "append_file", "add_to_class", "add_test", "edit_function", "replace_in_files", "apply_patch", "run_command", "run_tests", "process_stop", "security_report",
-                    "nmap_scan", "gobuster_scan", "ffuf_scan", "sqlmap_scan", "nikto_scan", "diagnostics_exec")
+                    "nmap_scan", "gobuster_scan", "ffuf_scan", "sqlmap_scan", "nikto_scan", "nuclei_scan", "diagnostics_exec")
 
 
 def is_network(tool: str) -> bool:
@@ -207,13 +215,16 @@ def read_file(sb: Sandbox, path: str, start_line: int = 1, end_line: int = 0) ->
 
 
 def _iter_files(base: Path):
+    """Recorre `base` sin seguir enlaces: podrían apuntar fuera del workspace o a un archivo sensible."""
     if base.is_file():
         yield base
         return
     for dirpath, dirnames, filenames in os.walk(base):
         dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS and not d.startswith(".")]
         for name in filenames:
-            yield Path(dirpath) / name
+            path = Path(dirpath) / name
+            if not path.is_symlink():
+                yield path
 
 
 def search_text(sb: Sandbox, pattern: str, path: str = ".") -> ToolOutcome:
@@ -1555,7 +1566,7 @@ def ioc_extract(sb: Sandbox, text: str = "", path: str = "") -> ToolOutcome:
             if p.is_file():
                 chunks.append(p.read_text(encoding="utf-8", errors="replace")[:MAX_READ_BYTES])
             elif p.is_dir():
-                for fp in list(_iter_files(p))[:20]:
+                for fp in list(sb.readable_files(p))[:20]:
                     try:
                         chunks.append(fp.read_text(encoding="utf-8", errors="replace")[:20_000])
                     except OSError:
@@ -1578,7 +1589,8 @@ def ioc_extract(sb: Sandbox, text: str = "", path: str = "") -> ToolOutcome:
 def log_triage(sb: Sandbox, path: str, pattern: str = "", limit: int = 20) -> ToolOutcome:
     """Resume logs: severidades, IPs frecuentes, líneas que casan con `pattern`."""
     target = sb.resolve(path)
-    files = [target] if target.is_file() else list(_iter_files(target))[:5]
+    sb.check_not_sensitive(target)
+    files = [target] if target.is_file() else list(sb.readable_files(target))[:5]
     if not files:
         return ToolOutcome(False, f"no hay archivos en {path}")
     levels = {"CRITICAL": 0, "ERROR": 0, "WARN": 0, "FAILED": 0, "DENIED": 0}
@@ -1700,7 +1712,9 @@ def security_report(sb: Sandbox, title: str, scope: str = "", findings: list = N
 def yara_scan(sb: Sandbox, rule: str, target: str) -> ToolOutcome:
     """Escanea archivos con una regla YARA."""
     from smartorch.security.yara_runner import scan_with_rule, format_matches
-    resolved = str(sb.resolve(target))
+    path = sb.resolve(target)
+    sb.check_not_sensitive(path)
+    resolved = str(path)
     try:
         matches = scan_with_rule(rule, resolved, is_text=True)
         return ToolOutcome(True, format_matches(matches))
@@ -1711,14 +1725,18 @@ def yara_scan(sb: Sandbox, rule: str, target: str) -> ToolOutcome:
 def binary_info(sb: Sandbox, path: str) -> ToolOutcome:
     """Analiza un archivo binario."""
     from smartorch.security.binary import file_info, format_info
-    info = file_info(str(sb.resolve(path)))
+    target = sb.resolve(path)
+    sb.check_not_sensitive(target)
+    info = file_info(str(target))
     return ToolOutcome("error" not in info, format_info(info))
 
 
 def binary_strings(sb: Sandbox, path: str, min_length: int = 6) -> ToolOutcome:
     """Extrae strings de un binario."""
     from smartorch.security.binary import file_info, extract_strings, format_info
-    resolved = str(sb.resolve(path))
+    target = sb.resolve(path)
+    sb.check_not_sensitive(target)
+    resolved = str(target)
     info = file_info(resolved)
     strings = extract_strings(resolved, min_length=min_length)
     return ToolOutcome(True, format_info(info, strings))
@@ -1742,7 +1760,12 @@ def trivy_scan(sb: Sandbox, target: str = ".", scan_type: str = "fs",
     if not shutil.which("trivy"):
         return ToolOutcome(False, "trivy no está instalado. " + INSTALL_HINTS["trivy"])
     kind = scan_type if scan_type in ("fs", "image", "config", "repo") else "fs"
-    path = str(sb.root) if target in ("", ".") else str(sb.resolve(target))
+    if kind == "image" or "://" in target:
+        if target.startswith("-"):
+            return ToolOutcome(False, "target no puede empezar con '-'")
+        path = target
+    else:
+        path = str(sb.root) if target in ("", ".") else str(sb.resolve(target))
     cmd = ["trivy", kind, path, "--format", "table", "--severity", severity, "--quiet", "--no-progress"]
     reason = check_command(" ".join(cmd))
     if reason:
@@ -1781,6 +1804,14 @@ TOOLS = {
 }
 
 
+def _scan_preview(name: str, args: dict) -> str:
+    """Lo que se va a ejecutar, con los valores por defecto que el modelo no escribió."""
+    params = inspect.signature(TOOLS[name]).parameters.values()
+    shown = {p.name: p.default for p in params if p.default is not p.empty} | args
+    binary = PENTEST_BINARIES.get(name) or SECURITY_BINARIES[name]
+    return f"Ejecutar {binary}\n" + "\n".join(f"{k}: {v}" for k, v in shown.items())
+
+
 def preview(sb: Sandbox, name: str, args: dict) -> str:
     """Texto para mostrar al usuario antes de aprobar (diff o comando)."""
     if name == "write_file":
@@ -1793,10 +1824,8 @@ def preview(sb: Sandbox, name: str, args: dict) -> str:
         return str(args.get("command", "")) + ("  [segundo plano]" if args.get("background") else "")
     if name == "platform_audit":
         return f"Auditar plataforma: {args.get('url', '')}"
-    if name == "nuclei_scan":
-        return f"Nuclei: {args.get('url', '')} {args.get('flags', '')}"
-    if name == "trivy_scan":
-        return f"Trivy {args.get('scan_type', 'fs')}: {args.get('target', '.')}"
+    if name in PENTEST_BINARIES or name in SECURITY_BINARIES:
+        return _scan_preview(name, args)
     if name == "process_status":
         return f"Proceso {args.get('id') or '(listar activos)'}"
     if name == "process_stop":

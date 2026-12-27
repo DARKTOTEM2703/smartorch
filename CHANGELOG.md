@@ -4,7 +4,15 @@ All notable changes to SmartOrch are documented here.
 
 ## [Sin publicar]
 
+### Security
+- Los archivos sensibles (`.env`, `credentials*`, llaves) y los enlaces simbólicos quedan fuera de las búsquedas, los análisis y los índices. `secret_scan` indica dónde está el secreto, sin mostrarlo (SO-06)
+- La API key de un proveedor solo se envía al servidor para el que se guardó; al cambiar de servidor hay que volver a escribirla (SO-07)
+- `cloud_config.json` solo lo puede leer su dueño (SO-08)
+- La web y el panel de métricas usan CSP y no se pueden incrustar en otra página (SO-11)
+- Los escaneos activos piden aprobación siempre, también en modo `auto` o con `bash: allow`
+
 ### Fixed
+- `platform_audit`, `trivy_scan` y los escáneres de pentest se ejecutan de verdad, y la aprobación muestra qué se va a correr (SO-10)
 - El servidor usa el modelo que eligió `install.py` (antes pedía siempre el 14B) y, sin instalador, uno que cabe en la RAM
 - Mismo `num_ctx` en chat, agente y crítico: Ollama ya no recarga el modelo entre ellos ni recorta el chat a su contexto por defecto
 - La caché de respuestas distingue proyecto, esfuerzo e historial, y caduca (`CACHE_TTL`)

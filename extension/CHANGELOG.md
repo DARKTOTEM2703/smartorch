@@ -1,6 +1,7 @@
 # Changelog
 
 ## [Sin publicar]
+- `smartorch.apiKey` se guarda por máquina, igual que la URL del servidor
 - Chat rediseñado con los colores del tema de VS Code (oscuro, claro y alto contraste)
 - Pasos del agente en una línea, archivos cambiados con diff disponible también después de aplicarlos, y aprobaciones con cuenta regresiva
 - Si el servidor se apaga, la conversación se conserva y puedes iniciarlo desde el chat

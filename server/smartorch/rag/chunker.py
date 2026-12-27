@@ -7,6 +7,8 @@ import os
 import hashlib
 from pathlib import Path
 
+from smartorch.security.secrets import is_sensitive_name
+
 EXTENSIONS = {
     # lenguajes
     ".py", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".go", ".rs", ".java", ".kt", ".kts", ".scala",
@@ -91,7 +93,9 @@ class IgnoreRules:
             full = Path(path).resolve()
             parts = full.relative_to(self.root).parts
         except ValueError:
-            return False
+            return True  # un enlace que sale del workspace
+        if not is_dir and is_sensitive_name(full.name) and full.name.lower() not in SPECIAL_NAMES:
+            return True
         ancestors = [self.root] + [self.root.joinpath(*parts[:i]) for i in range(1, len(parts))]
         for ancestor in ancestors:
             patterns = self._patterns(ancestor)
