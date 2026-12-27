@@ -4,6 +4,8 @@ import * as os from "os";
 import * as path from "path";
 import * as vscode from "vscode";
 
+import { ollamaEnv } from "./ollama-host";
+
 export type RuntimeId = "native" | "wsl" | "docker" | "remote";
 
 export interface RuntimeOption {
@@ -284,7 +286,6 @@ export async function selectRuntime(id: RuntimeId, remoteUrl?: string) {
   }
   await cfg().update("apiUrl", "http://localhost:8080/v1", target);
   patchContinueApiBase("http://localhost:8080/v1");
-  await startSmartOrchServer(undefined, true);
 }
 
 export async function startSmartOrchServer(
@@ -332,6 +333,7 @@ export async function startSmartOrchServer(
   const term = vscode.window.createTerminal({
     name: "SmartOrch Server",
     cwd: launch.cwd,
+    env: runtime === "native" ? ollamaEnv() : undefined,
     iconPath: new vscode.ThemeIcon("server"),
   });
   term.sendText(commandLine);

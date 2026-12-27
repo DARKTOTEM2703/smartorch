@@ -8,9 +8,9 @@
  */
 import * as fs from "fs";
 import * as vscode from "vscode";
-import { currentRuntime, isServerRunning, startSmartOrchServer } from "./runtime";
+import { currentRuntime, isServerRunning } from "./runtime";
 import { serverRoot } from "./bridge";
-import { askOllamaLocation, installOllama, isOllamaInstalled, ollamaTerminal, withOllamaExe } from "./storage";
+import { connectOllama, startServerAskingOllama } from "./storage";
 import { bridgeScript } from "./bridge-script";
 
 const MAX_TEXT = 200_000;
@@ -125,29 +125,11 @@ class ChatSurface {
         await this.dialog(m);
         break;
       case "start":
-        await startSmartOrchServer(this.context, true);
+        if (!(await startServerAskingOllama())) this.post({ type: "startCancelled" });
         break;
-      case "startOllama": {
-        const loc = await askOllamaLocation();
-        if (loc === "cancel") break;
-        if (loc === "remote") {
-          void vscode.window.showInformationMessage(
-            "SmartOrch usará el Ollama remoto. Asegúrate de que esté corriendo.",
-          );
-          break;
-        }
-        if (!isOllamaInstalled()) {
-          void vscode.window.showInformationMessage(
-            "Ollama no está instalado — lo instalo ahora.",
-          );
-          await installOllama();
-          break;
-        }
-        const term = ollamaTerminal("SmartOrch — Ollama");
-        term.sendText(withOllamaExe("ollama serve"));
-        term.show(true);
+      case "startOllama":
+        if (await connectOllama()) this.post({ type: "ollamaStarting" });
         break;
-      }
       case "setup":
         await vscode.commands.executeCommand("smartorch.onboarding");
         break;

@@ -15,15 +15,16 @@ import {
   pickDataFolder,
   resetDataFolder,
   freeGb,
-  installOllama,
+  connectOllama,
+  installOllamaHere,
   isCustomModelsPath,
   modelsPath,
   ollamaExe,
-  ollamaTerminal,
   pickModelsFolder,
   pickOllamaExecutable,
+  pullModels,
   resetStorage,
-  withOllamaExe,
+  startServerAskingOllama,
 } from "./storage";
 import {
   currentRuntime,
@@ -31,8 +32,8 @@ import {
   RuntimeId,
   RuntimeOption,
   selectRuntime,
-  startSmartOrchServer,
 } from "./runtime";
+import { machineLabel, ollamaTarget } from "./ollama-host";
 
 export class OnboardingPanel {
   static currentPanel: OnboardingPanel | undefined;
@@ -65,9 +66,7 @@ export class OnboardingPanel {
     this._panel.webview.onDidReceiveMessage(
       async (msg) => {
         if (msg.command === "pull") {
-          const term = ollamaTerminal("SmartOrch — Ollama Pull");
-          term.sendText(withOllamaExe(msg.pullCmd));
-          term.show();
+          pullModels("SmartOrch — Ollama Pull", [msg.pullCmd as string]);
         }
         if (msg.command === "pickModels" && (await pickModelsFolder())) {
           await this._loadData(context);
@@ -86,11 +85,15 @@ export class OnboardingPanel {
           await this._loadData(context);
         }
         if (msg.command === "openOllamaDownload") {
-          await installOllama();
+          await installOllamaHere();
+          await this._loadData(context);
+        }
+        if (msg.command === "chooseOllama") {
+          await connectOllama();
           await this._loadData(context);
         }
         if (msg.command === "serve") {
-          await startSmartOrchServer(undefined, true);
+          await startServerAskingOllama();
         }
         if (msg.command === "setAutoStart") {
           await vscode.workspace
@@ -100,14 +103,11 @@ export class OnboardingPanel {
         }
         if (msg.command === "runtime") {
           await selectRuntime(msg.id as RuntimeId, msg.url as string);
+          if (msg.id !== "remote") await startServerAskingOllama();
           await this._loadData(context);
         }
         if (msg.command === "pullAll") {
-          const term = ollamaTerminal("SmartOrch — Pull modelos");
-          for (const cmd of msg.cmds as string[]) {
-            term.sendText(withOllamaExe(cmd));
-          }
-          term.show();
+          pullModels("SmartOrch — Pull modelos", msg.cmds as string[]);
         }
       },
       null,
@@ -276,7 +276,7 @@ function _buildHtml(
 </head>
 <body>
 <h1>⚡ SmartOrch — Configuración inicial</h1>
-<p class="sub">Análisis de hardware completado · ${sys.os}</p>
+<p class="sub">SmartOrch corre en <strong>${_esc(machineLabel())}</strong> · ${_esc(sys.os)}</p>
 
 <div class="card">
   <div class="card-title">¿Dónde quieres correr SmartOrch?</div>
@@ -294,11 +294,13 @@ function _buildHtml(
     <div class="kv"><label>Carpeta de modelos ${isCustomModelsPath() ? "(personalizada)" : "(por defecto)"}</label><span style="word-break:break-all">${_esc(modelsPath())}</span></div>
     <div class="kv"><label>Espacio libre en ese disco</label><span style="color:${storageFree !== undefined && storageFree < stack.totalDiskGb ? "#f85149" : "#3fb950"}">${storageFree !== undefined ? storageFree + " GB" : "desconocido"} <span style="color:#8b949e">· el stack necesita ${stack.totalDiskGb} GB</span></span></div>
     <div class="kv"><label>Ejecutable de Ollama</label><span style="word-break:break-all">${ollamaExe() === "ollama" ? "Del PATH del sistema" : _esc(ollamaExe())}</span></div>
+    <div class="kv"><label>Ollama en uso</label><span style="word-break:break-all">${_esc(ollamaTarget().url)}</span></div>
   </div>
   ${storageFree !== undefined && storageFree < stack.totalDiskGb ? `<p style="color:#f0883e;font-size:.8rem;margin-top:.6rem">⚠ Poco espacio para este stack. Elige otro disco con "Cambiar carpeta de modelos".</p>` : ""}
   <div class="actions">
     <button onclick="send('pickModels')" style="${BTN_STYLE}background:#1f6feb">📁 Cambiar carpeta de modelos</button>
-    <button onclick="send('pickOllama')" style="${BTN_STYLE}background:#1f6feb">📂 Elegir Ollama…</button>
+    <button onclick="send('pickOllama')" style="${BTN_STYLE}background:#1f6feb">📂 Elegir ejecutable de Ollama…</button>
+    <button onclick="send('chooseOllama')" style="${BTN_STYLE}background:#1f6feb">🔌 Elegir equipo con Ollama…</button>
     <button onclick="send('openOllamaDownload')" style="${BTN_STYLE}background:#30363d">⬇ Instalar Ollama</button>
     <button onclick="send('resetStorage')" style="${BTN_STYLE}background:#30363d">↺ Restablecer</button>
   </div>

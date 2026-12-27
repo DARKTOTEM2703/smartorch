@@ -276,8 +276,8 @@ function updateView() {
     $("startBtn").hidden = !canStart || !!state.starting;
     $("setupBtn").hidden = !NATIVE;
   } else if (ollama) {
-    $("bannerText").textContent = state.starting ? "Iniciando Ollama…" : `Ollama no responde en ${state.ollamaUrl || "este equipo"}.`;
-    $("bannerStart").textContent = "Iniciar Ollama";
+    $("bannerText").textContent = state.starting ? "Conectando con Ollama…" : `Ollama no responde en ${state.ollamaUrl || "este equipo"}.`;
+    $("bannerStart").textContent = "Conectar Ollama";
   }
   const conn = $("conn");
   conn.dataset.state = state.alive === null ? "wait" : down ? "off" : ollama ? "warn" : "ok";
@@ -359,15 +359,16 @@ async function probeOllama() {
   } catch { return true; } // si falla el propio servidor lo dice el indicador de conexión
 }
 
-function startOllama() {
-  toHost({ type: "startOllama" });
+function startOllama() { toHost({ type: "startOllama" }); }
+/** La extensión avisa cuando el usuario ya eligió y el servidor quedó listo. */
+function watchOllama() {
   state.starting = Date.now(); updateView();
   let tries = 0;
   const timer = setInterval(async () => {
     const up = await probeOllama();
     if (!up && ++tries <= 20) return;
     clearInterval(timer); state.starting = 0; updateView();
-    if (up) resendFailed(); else toast("Ollama no arrancó. Revisa la terminal «SmartOrch — Ollama».");
+    if (up) resendFailed(); else toast("Ollama sigue sin responder. Revisa que esté abierto en el equipo elegido.");
   }, 1500);
 }
 function resendFailed() { const t = state.failedText; state.failedText = null; if (t) void send(t); }
@@ -952,6 +953,8 @@ function onHost(m) {
   if (m.type === "dialogResult") { dialogs.get(m.id)?.(m.value); dialogs.delete(m.id); }
   else if (m.type === "context") { contextWaiter?.(m); contextWaiter = null; }
   else if (m.type === "server") setAlive(!!m.alive, { url: m.url, remote: !!m.remote }, m.certain);
+  else if (m.type === "ollamaStarting") watchOllama();
+  else if (m.type === "startCancelled") { state.starting = 0; updateView(); }
   else if (["prompt", "newChat", "open"].includes(m.type)) { state.pendingHost.push(m); flushHost(); }
 }
 function flushHost() {

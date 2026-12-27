@@ -6,6 +6,7 @@ import * as os from "os";
 import * as fs from "fs";
 import * as path from "path";
 import { execSync } from "child_process";
+import { ollamaTarget, probeOllama } from "./ollama-host";
 import { ollamaExe } from "./storage";
 
 export interface SystemInfo {
@@ -297,7 +298,9 @@ function _detectPython(platform: string): string | null {
 
 async function _detectOllama(): Promise<OllamaInfo | null> {
   // Verificar si Ollama responde
-  const isRunning = await _pingOllama();
+  const { url } = ollamaTarget();
+  const running = await probeOllama(url);
+  const isRunning = running !== undefined;
 
   // Versión
   let version = "unknown";
@@ -336,7 +339,7 @@ async function _detectOllama(): Promise<OllamaInfo | null> {
   let pulledModels: string[] = [];
   if (isRunning) {
     try {
-      const res = await fetch("http://localhost:11434/api/tags", {
+      const res = await fetch(`${url}/api/tags`, {
         signal: AbortSignal.timeout(3000),
       });
       const data = (await res.json()) as any;
@@ -346,18 +349,7 @@ async function _detectOllama(): Promise<OllamaInfo | null> {
     }
   }
 
-  return { version, running: isRunning, pulledModels };
-}
-
-async function _pingOllama(): Promise<boolean> {
-  try {
-    const res = await fetch("http://localhost:11434", {
-      signal: AbortSignal.timeout(2000),
-    });
-    return res.ok || res.status < 500;
-  } catch {
-    return false;
-  }
+  return { version: running ?? version, running: isRunning, pulledModels };
 }
 
 function _detectDiskFree(platform: string): number {

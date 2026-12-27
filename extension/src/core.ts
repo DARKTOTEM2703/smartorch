@@ -1,7 +1,9 @@
 import * as vscode from "vscode";
 import { apiFetch, indexWorkspace, registerBridge, serverRoot } from "./bridge";
 import { OnboardingPanel } from "./onboarding";
-import { currentRuntime, startSmartOrchServer } from "./runtime";
+import { machineLabel, ollamaEnv, ollamaTarget } from "./ollama-host";
+import { currentRuntime } from "./runtime";
+import { connectOllama, startServerAskingOllama } from "./storage";
 
 async function isAlive(): Promise<boolean> {
   try {
@@ -14,8 +16,6 @@ async function isAlive(): Promise<boolean> {
   }
 }
 
-const startServerInTerminal = () => startSmartOrchServer(undefined, true);
-
 function openTerminalChat() {
   const existing = vscode.window.terminals.find(
     (t) => t.name === "SmartOrch Chat",
@@ -26,6 +26,7 @@ function openTerminalChat() {
   }
   const term = vscode.window.createTerminal({
     name: "SmartOrch Chat",
+    env: currentRuntime() === "native" ? ollamaEnv() : undefined,
     iconPath: new vscode.ThemeIcon("comment-discussion"),
   });
   term.sendText(
@@ -173,8 +174,13 @@ export function activateSmartOrch(context: vscode.ExtensionContext) {
     ),
     vscode.commands.registerCommand(
       "smartorch.startServer",
-      startServerInTerminal,
+      startServerAskingOllama,
     ),
+    vscode.commands.registerCommand("smartorch.selectOllama", async () => {
+      if (await connectOllama()) {
+        void vscode.window.showInformationMessage(`SmartOrch: Ollama en ${ollamaTarget().url}`);
+      }
+    }),
     vscode.commands.registerCommand("smartorch.providerMode", async () => {
       const cfg = await fetchCloudConfig();
       if (!cfg) {
@@ -233,14 +239,14 @@ export function activateSmartOrch(context: vscode.ExtensionContext) {
     vscode.commands.registerCommand("smartorch.status", async () => {
       if (await refresh()) {
         vscode.window.showInformationMessage(
-          `SmartOrch activo — ${serverRoot()}`,
+          `SmartOrch activo en ${machineLabel()} — ${serverRoot()}`,
         );
       } else {
         const a = await vscode.window.showWarningMessage(
           "SmartOrch no responde. ¿Iniciar en terminal?",
           "Iniciar",
         );
-        if (a === "Iniciar") startServerInTerminal();
+        if (a === "Iniciar") await startServerAskingOllama();
       }
     }),
     vscode.commands.registerCommand("smartorch.indexWorkspace", async () => {
