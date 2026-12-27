@@ -1,4 +1,5 @@
 """Snapshot del proyecto y backtracking inteligente."""
+import logging
 import re
 from pathlib import Path
 from typing import Optional
@@ -6,6 +7,8 @@ from typing import Optional
 from smartorch.agent.state import RunState, SNAPSHOT_MAX_BYTES
 from smartorch.agent.agent_context import wants_edits
 from smartorch.core import analysis
+
+logger = logging.getLogger(__name__)
 
 
 def _take_snapshot(st: RunState) -> None:
@@ -100,8 +103,8 @@ def _retry_hint(st: RunState, attempt: int = 2, tried_files: Optional[list] = No
         if patterns:
             pattern_hint = "\n[Estrategias que funcionaron para este tipo de error antes:]\n" + \
                            "\n".join(f"  • {p}" for p in patterns)
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.warning("[SNAPSHOT] _retry_hint: %s: %s", type(exc).__name__, exc)
     return (
         f"[Intento {attempt-1} FALLIDO] Editaste {files_str} pero los tests siguieron fallando.{err_type}\n"
         f"Esos cambios se deshicieron.{tried_str}{pattern_hint}\n\n"

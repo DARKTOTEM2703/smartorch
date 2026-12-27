@@ -130,7 +130,7 @@ function inline(s) {
 function renderMarkdown(src) {
   const blocks = [];
   // Bloques de código (incluye uno abierto durante el streaming)
-  let text = src.replace(/```([\w+-]*)\n([\s\S]*?)(?:```|$)/g, (_, lang, code) => {
+  let text = src.replace(/\u0000/g, "").replace(/```([\w+-]*)\n([\s\S]*?)(?:```|$)/g, (_, lang, code) => {
     blocks.push({ lang, code: code.replace(/\n$/, "") });
     return `\u0000${blocks.length - 1}\u0000`;
   });
@@ -415,8 +415,8 @@ function renderList() {
     const act = (name, title, fn) => { const b = button("icon-btn", "", (e) => { e.stopPropagation(); void fn(); }); b.append(icon(name)); b.title = title; b.setAttribute("aria-label", title); return b; };
     const actions = el("div", "conv-actions");
     actions.append(
-      act("edit", "Renombrar", async () => { const t = await dialog.prompt("Nuevo título", c.title); if (t) { await api(`/smartorch/conversations/${c.id}`, { method: "PATCH", body: JSON.stringify({ title: t }) }); void loadConversations(); } }),
-      act("trash", "Eliminar", async () => { if (await dialog.confirm("¿Eliminar esta conversación?")) { await api(`/smartorch/conversations/${c.id}`, { method: "DELETE" }); if (state.current === c.id) newChat(); void loadConversations(); } }));
+      act("edit", "Renombrar", async () => { const t = await dialog.prompt("Nuevo título", c.title); if (t) { await api(`/smartorch/conversations/${encodeURIComponent(c.id)}`, { method: "PATCH", body: JSON.stringify({ title: t }) }); void loadConversations(); } }),
+      act("trash", "Eliminar", async () => { if (await dialog.confirm("¿Eliminar esta conversación?")) { await api(`/smartorch/conversations/${encodeURIComponent(c.id)}`, { method: "DELETE" }); if (state.current === c.id) newChat(); void loadConversations(); } }));
     row.append(main, actions);
     row.onclick = () => { openConversation(c.id).catch(() => toast("No pude abrir la conversación")); $("sidebar").classList.remove("open"); };
     row.onkeydown = (e) => { if (e.key === "Enter" && e.target === row) row.click(); };
@@ -426,7 +426,7 @@ function renderList() {
 
 async function openConversation(id, silent) {
   if (state.streaming) { toast("Espera a que termine la tarea, o detenla"); return; }
-  const conv = await api(`/smartorch/conversations/${id}`);
+  const conv = await api(`/smartorch/conversations/${encodeURIComponent(id)}`);
   state.current = conv.id; state.lastUpdated = conv.updated_at;
   state.messages = conv.messages.map((m) => ({ role: m.role, content: m.content }));
   saveConv(conv.id); setUrl(conv.id); setContextUse(null);
@@ -893,7 +893,7 @@ async function runAnalysis(text) {
   state.messages.push({ role: "user", content: text }, { role: "assistant", content: turn.answer });
   if (ok) try {
     state.lastUpdated = Infinity;
-    for (const m of state.messages.slice(-2)) await api(`/smartorch/conversations/${state.current}/messages`, { method: "POST", body: JSON.stringify({ role: m.role, content: m.content, source: SOURCE }) });
+    for (const m of state.messages.slice(-2)) await api(`/smartorch/conversations/${encodeURIComponent(state.current)}/messages`, { method: "POST", body: JSON.stringify({ role: m.role, content: m.content, source: SOURCE }) });
     await loadConversations();
     state.lastUpdated = state.convs.find((c) => c.id === state.current)?.updated_at ?? state.lastUpdated;
   } catch { /* el informe ya está en pantalla */ }
@@ -1356,11 +1356,11 @@ function wire() {
     dlg.querySelector("[data-close]").onclick = () => dlg.close();
     dlg.addEventListener("mousedown", (e) => { if (e.target === dlg) dlg.close(); });
   }
-  $("copyMdBtn").onclick = async (e) => { const b = e.currentTarget; try { await copyText(await api(`/smartorch/conversations/${state.current}/export`), b); } catch { toast("No se pudo copiar"); } };
+  $("copyMdBtn").onclick = async (e) => { const b = e.currentTarget; try { await copyText(await api(`/smartorch/conversations/${encodeURIComponent(state.current)}/export`), b); } catch { toast("No se pudo copiar"); } };
 
   $("newChat").onclick = () => { newChat(); $("sidebar").classList.remove("open"); };
   $("menuBtn").onclick = () => $("sidebar").classList.toggle("open");
-  $("vscodeBtn").onclick = () => { location.href = `vscode://smartorch.smartorch/open?conv=${state.current}`; };
+  $("vscodeBtn").onclick = () => { location.href = `vscode://smartorch.smartorch/open?conv=${encodeURIComponent(state.current)}`; };
   if (!NATIVE) {
     const theme = loadPref("theme", ""); if (theme) document.documentElement.dataset.theme = theme;
     $("themeBtn").onclick = () => {

@@ -19,6 +19,9 @@ bucle principal: los subagentes nunca editan archivos.
 """
 from __future__ import annotations
 
+import contextvars
+import logging
+import queue
 import re
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -28,6 +31,8 @@ from typing import Iterator, Optional
 from smartorch.agent import tools as T
 from smartorch.agent.state import RunState
 from smartorch.core import analysis, effort as effort_mod
+
+logger = logging.getLogger(__name__)
 
 MAX_AGENTS = 4
 DEFAULT_MAX_STEPS = 6
@@ -138,7 +143,8 @@ def available_agents(root: Path) -> dict[str, AgentDef]:
         for path in sorted(base.glob("*.md")):
             try:
                 defn = _parse_agent_file(path)
-            except Exception:
+            except OSError as e:
+                logger.warning(f"[AGENT] no pude leer el rol {path.name}: {e}")
                 continue
             agents[defn.name] = defn
     return agents
@@ -178,7 +184,8 @@ def _specs_for(defn: AgentDef, parent: RunState) -> list[dict]:
 def _overview(parent: RunState) -> str:
     try:
         return analysis.overview(analysis.get_profile(str(parent.root)), 1200)
-    except Exception:
+    except Exception as exc:
+        logger.warning("[SUBAGENTS] _overview: %s: %s", type(exc).__name__, exc)
         return "(sin análisis disponible)"
 
 
@@ -255,19 +262,31 @@ def run_agents(parent: RunState, jobs, depth: int = 0) -> Iterator[dict]:
         yield from _iter_one(parent, defn, task, depth, overview, out)
         outcomes[0] = out
     else:
-        sinks: list[list[dict]] = [[] for _ in prepared]
+        # Los eventos salen según ocurren: si un subagente pide permiso, el usuario tiene que verlo a tiempo.
+        events: queue.Queue = queue.Queue()
 
         def work(index: int) -> None:
             out: dict = {}
-            for ev in _iter_one(parent, prepared[index][0], prepared[index][1], depth, overview, out):
-                sinks[index].append(ev)
             outcomes[index] = out
+            try:
+                for ev in _iter_one(parent, prepared[index][0], prepared[index][1], depth, overview, out):
+                    events.put(ev)
+            except Exception as e:  # uno que falla no debe perder el trabajo de los demás
+                logger.exception("[AGENT] el subagente %s falló", prepared[index][0].name)
+                out["final"] = f"El subagente falló: {e}"
+            finally:
+                events.put(None)
 
-        with ThreadPoolExecutor(max_workers=min(MAX_AGENTS, len(prepared))) as pool:
-            list(pool.map(work, range(len(prepared))))
-
-        for events in sinks:
-            yield from events
+        with ThreadPoolExecutor(max_workers=len(prepared)) as pool:
+            for index in range(len(prepared)):
+                pool.submit(contextvars.copy_context().run, work, index)  # conserva esfuerzo y proveedor
+            pending = len(prepared)
+            while pending:
+                ev = events.get()
+                if ev is None:
+                    pending -= 1
+                else:
+                    yield ev
 
     lines: list[str] = []
     for (defn, task), out in zip(prepared, outcomes):

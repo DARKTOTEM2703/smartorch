@@ -6,12 +6,40 @@ Opciones: [ruta] --reindex --no-watch --no-rag
 import logging
 import os
 import sys
+import time
 
 logger = logging.getLogger(__name__)
 
 
+class _NoRepeat(logging.Filter):
+    """Un fallo que se repite en cada consulta (cada pocos segundos) se registra una vez por minuto."""
+
+    def __init__(self, seconds: float = 60):
+        super().__init__()
+        self._seconds, self._last = seconds, {}
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if record.levelno < logging.WARNING:
+            return True
+        key, now = (record.name, record.getMessage()), time.monotonic()
+        if now - self._last.get(key, -self._seconds) < self._seconds:
+            return False
+        if len(self._last) > 500:
+            self._last.clear()
+        self._last[key] = now
+        return True
+
+
+def _setup_logging():
+    from smartorch.config import DEBUG
+    logging.basicConfig(level=logging.INFO, format="[%(asctime)s] %(levelname)s %(message)s", datefmt="%H:%M:%S")
+    logging.getLogger("smartorch").setLevel(logging.DEBUG if DEBUG else logging.INFO)
+    for handler in logging.getLogger().handlers:
+        handler.addFilter(_NoRepeat())
+
+
 def main():
-    logging.basicConfig(level=logging.INFO, format="[%(asctime)s] %(message)s", datefmt="%H:%M:%S")
+    _setup_logging()
     args          = sys.argv[1:]
     force_reindex = "--reindex" in args
     no_watch      = "--no-watch" in args

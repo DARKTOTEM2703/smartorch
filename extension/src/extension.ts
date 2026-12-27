@@ -82,11 +82,11 @@ async function pickConversation(panel: ChatPanel) {
       if (e.button === rename) {
         const title = await vscode.window.showInputBox({ prompt: "Nuevo título", value: item.label });
         if (!title?.trim()) return;
-        await apiFetch(`/smartorch/conversations/${item.id}`, { method: "PATCH", body: JSON.stringify({ title }) });
+        await apiFetch(`/smartorch/conversations/${encodeURIComponent(item.id)}`, { method: "PATCH", body: JSON.stringify({ title }) });
       } else {
         const ok = await vscode.window.showWarningMessage(`¿Eliminar «${item.label}»?`, { modal: true }, "Eliminar");
         if (ok !== "Eliminar") return;
-        await apiFetch(`/smartorch/conversations/${item.id}`, { method: "DELETE" });
+        await apiFetch(`/smartorch/conversations/${encodeURIComponent(item.id)}`, { method: "DELETE" });
       }
       qp.items = await load();
     } catch {

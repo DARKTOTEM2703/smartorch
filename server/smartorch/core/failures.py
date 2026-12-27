@@ -4,9 +4,12 @@ Sirve tanto para detectar regresiones de rendimiento como para mostrar el histor
 """
 from __future__ import annotations
 import json
+import logging
 import time
 import threading
 from pathlib import Path
+
+logger = logging.getLogger(__name__)
 
 _lock = threading.Lock()
 _MAX_BYTES = 256 * 1024   # al pasar de aqui se conservan solo las ultimas _KEEP entradas
@@ -17,7 +20,8 @@ def _log_path() -> Path:
     try:
         from smartorch.core.datadir import get_data_dir
         return Path(get_data_dir()) / "failures.jsonl"
-    except Exception:
+    except Exception as exc:
+        logger.warning("[FAILURES] _log_path: %s: %s", type(exc).__name__, exc)
         return Path.home() / ".smartorch_failures.jsonl"
 
 
@@ -49,8 +53,8 @@ def record(
             if path.stat().st_size > _MAX_BYTES:
                 lines = path.read_text(encoding="utf-8").splitlines()[-_KEEP:]
                 path.write_text("\n".join(lines) + "\n", encoding="utf-8")
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning("[FAILURES] record: %s: %s", type(exc).__name__, exc)
 
 
 def get_recent(n: int = 50) -> list[dict]:
@@ -67,7 +71,8 @@ def get_recent(n: int = 50) -> list[dict]:
             except json.JSONDecodeError:
                 pass
         return entries[-n:]
-    except Exception:
+    except Exception as exc:
+        logger.warning("[FAILURES] get_recent: %s: %s", type(exc).__name__, exc)
         return []
 
 
@@ -113,5 +118,5 @@ def clear():
     with _lock:
         try:
             _log_path().unlink(missing_ok=True)
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning("[FAILURES] clear: %s: %s", type(exc).__name__, exc)

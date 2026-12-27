@@ -31,8 +31,8 @@ def get_model():
             import os
             import torch
             torch.set_num_threads(max(1, (os.cpu_count() or 2) // 2))
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("[EMBEDDER] get_model: %s: %s", type(exc).__name__, exc)
         _model = SentenceTransformer(MODEL_NAME)
         logger.info("[EMBED] Modelo listo")
     return _model

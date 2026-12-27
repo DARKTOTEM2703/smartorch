@@ -15,11 +15,14 @@ igual que en OpenCode/OpenRouter: no hay que tocar código para sumar un proveed
 """
 from __future__ import annotations
 import json
+import logging
 import os
 import tempfile
 import threading
 from pathlib import Path
 from urllib.parse import urlsplit
+
+logger = logging.getLogger(__name__)
 
 _lock = threading.Lock()
 _cache: tuple[float, dict] | None = None
@@ -81,7 +84,8 @@ def _path() -> Path:
                 and base.resolve() == Path(datadir.BOOTSTRAP_DIR).resolve()):
             return legacy
         return current
-    except Exception:
+    except Exception as exc:
+        logger.warning("[CLOUD_SETTINGS] _path: %s: %s", type(exc).__name__, exc)
         return Path.home() / ".smartorch_cloud_config.json"
 
 
@@ -220,7 +224,14 @@ def load() -> dict:
             with _lock:
                 raw = json.loads(p.read_text(encoding="utf-8"))
             merged = _normalize_models(_migrate_legacy(raw))
-        except Exception:
+        except Exception as exc:
+            # El próximo guardado la sobrescribe: se conserva una copia para no perder las API keys.
+            backup = p.with_name(p.name + ".dañado")
+            try:
+                _write_private(backup, p.read_text(encoding="utf-8", errors="surrogateescape"))
+            except OSError as e:
+                logger.warning(f"[CLOUD] no pude respaldar la configuración dañada: {e}")
+            logger.error(f"[CLOUD] {p} está dañado ({exc}); empiezo con una configuración vacía. Copia en {backup.name}")
             merged = _empty()
     merged.setdefault("offload_vram_pct", 101)
     merged.setdefault("offload_cpu_pct", 90)

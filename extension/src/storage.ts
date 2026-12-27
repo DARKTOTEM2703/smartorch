@@ -1,8 +1,10 @@
 import * as child_process from "child_process";
 import * as fs from "fs";
+import type { IncomingMessage } from "http";
 import * as https from "https";
 import * as os from "os";
 import * as path from "path";
+import { pipeline } from "stream/promises";
 import * as vscode from "vscode";
 
 import { apiFetch } from "./bridge";
@@ -22,6 +24,7 @@ import {
   startSmartOrchServer,
   stopSmartOrchServer,
 } from "./runtime";
+import { commandLine, hasCommand, quoteArg, terminalShell } from "./shell";
 
 function cfg() {
   return vscode.workspace.getConfiguration("smartorch");
@@ -102,7 +105,10 @@ function stopOllama() {
         { stdio: "ignore" },
       );
     } else {
-      child_process.spawnSync("pkill", ["-f", "ollama"], { stdio: "ignore" });
+      // -x: solo el proceso llamado así. Con -f caería cualquiera que lleve "ollama" en su línea de comando.
+      for (const name of ["ollama", "Ollama"]) {
+        child_process.spawnSync("pkill", ["-x", name], { stdio: "ignore" });
+      }
     }
   } catch {
     /* no estaba corriendo */
@@ -120,56 +126,26 @@ export function ollamaTerminal(name: string, extraEnv: Record<string, string> = 
   });
 }
 
-/** Sustituye el `ollama` inicial de un comando por el ejecutable elegido. */
-export function withOllamaExe(cmd: string): string {
-  const exe = ollamaExe();
-  if (exe === "ollama") return cmd;
-  const prefix = process.platform === "win32" ? `& "${exe}"` : `"${exe}"`;
-  return cmd.replace(/^ollama\b/, prefix);
-}
+/** Comando para la terminal con el Ollama elegido por el usuario. */
+const ollamaCommand = (...args: string[]) => commandLine(ollamaExe(), args);
 
-function hasCommand(cmd: string): boolean {
-  const finder = process.platform === "win32" ? "where" : "which";
-  try {
-    return (
-      child_process.spawnSync(finder, [cmd], { timeout: 5000, shell: true })
-        .status === 0
-    );
-  } catch {
-    return false;
-  }
-}
-
-function downloadFile(url: string, dest: string): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const file = fs.createWriteStream(dest);
-    https
-      .get(url, (res) => {
-        if (
-          res.statusCode &&
-          res.statusCode >= 300 &&
-          res.statusCode < 400 &&
-          res.headers.location
-        ) {
-          file.close();
-          fs.unlink(dest, () => {});
-          downloadFile(res.headers.location, dest).then(resolve, reject);
-          return;
-        }
-        if (res.statusCode !== 200) {
-          file.close();
-          fs.unlink(dest, () => {});
-          reject(new Error(`HTTP ${res.statusCode}`));
-          return;
-        }
-        res.pipe(file);
-        file.on("finish", () => file.close(() => resolve()));
-      })
-      .on("error", (err) => {
-        fs.unlink(dest, () => {});
-        reject(err);
-      });
+/** Solo https, también en las redirecciones: lo que se descarga se ejecuta. */
+export async function downloadFile(url: string, dest: string, redirects = 5): Promise<void> {
+  if (new URL(url).protocol !== "https:") throw new Error("La descarga no usa https");
+  const res = await new Promise<IncomingMessage>((resolve, reject) => {
+    https.get(url, resolve).on("error", reject);
   });
+  const status = res.statusCode ?? 0;
+  if (status >= 300 && status < 400 && res.headers.location) {
+    res.resume();
+    if (!redirects) throw new Error("Demasiadas redirecciones");
+    return downloadFile(new URL(res.headers.location, url).href, dest, redirects - 1);
+  }
+  if (status !== 200) {
+    res.resume();
+    throw new Error(`HTTP ${status}`);
+  }
+  await pipeline(res, fs.createWriteStream(dest));
 }
 
 /**
@@ -235,7 +211,8 @@ export async function installOllama(): Promise<void> {
         cancellable: false,
       },
       async () => {
-        const dest = path.join(os.tmpdir(), "OllamaSetup.exe");
+        // Carpeta propia: en %TEMP% el instalador podría cargar una DLL que otro programa dejó ahí.
+        const dest = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "smartorch-")), "OllamaSetup.exe");
         await downloadFile("https://ollama.com/download/OllamaSetup.exe", dest);
         child_process.spawn(dest, [], { detached: true, stdio: "ignore" }).unref();
       },
@@ -276,7 +253,7 @@ export async function installOllamaHere(): Promise<void> {
 async function startLocalOllama(): Promise<boolean> {
   if (!isOllamaInstalled()) return confirmInstallOllama();
   const term = ollamaTerminal("SmartOrch — Ollama");
-  term.sendText(withOllamaExe("ollama serve"));
+  term.sendText(ollamaCommand("serve"));
   term.show(true);
   return true;
 }
@@ -338,19 +315,23 @@ export async function startServerAskingOllama(): Promise<boolean> {
   return true;
 }
 
+const MODEL_NAME = /^\w[\w.:/-]*$/;
+
 /** Descarga modelos en el Ollama elegido, que puede estar en otro equipo. */
-export function pullModels(name: string, cmds: string[]): void {
+export function pullModels(name: string, models: string[]): void {
+  const valid = models.filter((m) => MODEL_NAME.test(m));
+  if (!valid.length) return;
   const { url } = ollamaTarget();
   const remote = currentRuntime() === "native" && !isLocalUrl(url);
   if (remote && !isOllamaInstalled()) {
     void vscode.window.showInformationMessage("Descarga los modelos en el equipo que tiene Ollama", {
       modal: true,
-      detail: `Ollama está en ${url}. Ejecuta allí:\n\n${cmds.join("\n")}`,
+      detail: `Ollama está en ${url}. Ejecuta allí:\n\n${valid.map((m) => `ollama pull ${m}`).join("\n")}`,
     });
     return;
   }
   const term = ollamaTerminal(name, remote ? { OLLAMA_HOST: url } : {});
-  for (const cmd of cmds) term.sendText(withOllamaExe(cmd));
+  for (const model of valid) term.sendText(ollamaCommand("pull", model));
   term.show();
 }
 
@@ -398,13 +379,14 @@ export async function pickModelsFolder(): Promise<boolean> {
   stopOllama();
   const term = ollamaTerminal("SmartOrch — Ollama");
   if (choice === "Copiar modelos y usar") {
+    const kind = terminalShell();
     term.sendText(
       process.platform === "win32"
-        ? `robocopy "${current}" "${target}" /E /NFL /NDL /NJH`
-        : `cp -a "${current}/." "${target}/"`,
+        ? `robocopy ${quoteArg(current, kind)} ${quoteArg(target, kind)} /E /NFL /NDL /NJH`
+        : `cp -a ${quoteArg(`${current}/.`, kind)} ${quoteArg(`${target}/`, kind)}`,
     );
   }
-  term.sendText(withOllamaExe("ollama serve"));
+  term.sendText(ollamaCommand("serve"));
   term.show(true);
   void vscode.window.showInformationMessage(
     `SmartOrch: modelos de Ollama en ${target}`,

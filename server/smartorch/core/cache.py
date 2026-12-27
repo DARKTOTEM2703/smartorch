@@ -19,6 +19,8 @@ from collections import OrderedDict
 from typing import Optional
 import numpy as np
 
+from smartorch.core.compressor import RAG_MARK
+
 logger = logging.getLogger(__name__)
 
 _CACHE_MAX   = int(__import__("os").environ.get("CACHE_MAX", "256"))
@@ -41,7 +43,8 @@ def _embed_query(text: str) -> Optional[np.ndarray]:
     try:
         from smartorch.rag.embedder import embed_one
         return embed_one(text)
-    except Exception:
+    except Exception as exc:
+        logger.debug("[CACHE] _embed_query: %s: %s", type(exc).__name__, exc)
         return None
 
 
@@ -50,9 +53,7 @@ def _extract_user_text(messages: list[dict]) -> str:
         if m.get("role") == "user":
             c = m.get("content", "")
             # Quitar bloque RAG si ya se inyectó
-            if "[CONTEXTO DEL PROYECTO]" in c:
-                c = c.split("[CONTEXTO DEL PROYECTO]")[0]
-            return c.strip()
+            return c.split(RAG_MARK)[0].strip()
     return ""
 
 

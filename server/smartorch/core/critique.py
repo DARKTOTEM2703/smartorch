@@ -13,11 +13,14 @@ Consumo:
   - PRM: solo en esfuerzo maximo y con failure context (tarea real de bugfix)
 """
 import json
+import logging
 import re
 from typing import Optional
 
 from smartorch.config import KEEP_ALIVE, MODELS, OLLAMA_URL
 from smartorch.core.ollama_client import base_options
+
+logger = logging.getLogger(__name__)
 
 _CRITIC_MODEL = MODELS.get("draft", "qwen2.5-coder:1.5b")
 
@@ -101,7 +104,8 @@ def _ollama_chat(prompt: str, system: str = "", temperature: float = 0.0) -> str
         with urllib.request.urlopen(req, timeout=30) as resp:
             data = json.loads(resp.read())
             return data.get("message", {}).get("content", "")
-    except Exception:
+    except Exception as exc:
+        logger.warning("[CRITIQUE] _ollama_chat: %s: %s", type(exc).__name__, exc)
         return ""
 
 

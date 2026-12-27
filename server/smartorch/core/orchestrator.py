@@ -10,6 +10,7 @@ Pipeline:
   6. Verificación → auto-corrección para code/agent/security
 """
 import re
+import contextvars
 import logging
 import concurrent.futures
 from smartorch.core import router, chain, compressor, context, effort as effort_mod, gating, ollama_client as ollama, indexer, cache as resp_cache
@@ -32,10 +33,7 @@ def _get_rag_context(messages: list[dict]) -> str:
     for m in reversed(messages):
         if m.get("role") == "user":
             # Tomar solo el texto original sin el bloque RAG anterior
-            content = m.get("content", "")
-            if "[CONTEXTO DEL PROYECTO]" in content:
-                content = content.split("[CONTEXTO DEL PROYECTO]")[0]
-            user_text = content.strip()
+            user_text = m.get("content", "").split(compressor.RAG_MARK)[0].strip()
             break
 
     return context.build(
@@ -50,13 +48,13 @@ def _inject_rag(messages: list[dict], rag_ctx: str) -> list[dict]:
         return messages
 
     enriched = list(messages)
-    rag_block = f"\n\n[CONTEXTO DEL PROYECTO — código relevante]\n```\n{rag_ctx}\n```"
+    rag_block = f"\n\n{compressor.RAG_MARK} — código relevante]\n```\n{rag_ctx}\n```"
 
     for i in range(len(enriched) - 1, -1, -1):
         if enriched[i].get("role") == "user":
             # Evitar duplicar RAG en re-envíos
             content = enriched[i]["content"]
-            if "[CONTEXTO DEL PROYECTO]" not in content:
+            if compressor.RAG_MARK not in content:
                 enriched[i] = {**enriched[i], "content": content + rag_block}
             break
 
@@ -81,7 +79,8 @@ def _check_draft_model() -> bool:
         _draft_model_available = any(draft_name in m for m in available)
         if _draft_model_available:
             logger.info(f"[ORCH] Borrador + refinado habilitado: {MODELS['draft']}")
-    except Exception:
+    except Exception as e:
+        logger.warning(f"[ORCH] no pude consultar los modelos: {e}")
         _draft_model_available = False
     return _draft_model_available
 
@@ -95,7 +94,7 @@ def _speculative_generate(fitted: list[dict], full_model: str, max_tokens: int, 
     """
     draft_model = MODELS["draft"]
     try:
-        draft = ollama.chat_text(
+        draft = providers.chat_text(
             model=draft_model,
             messages=fitted,
             temperature=temperature + 0.1,
@@ -104,7 +103,7 @@ def _speculative_generate(fitted: list[dict], full_model: str, max_tokens: int, 
         logger.info(f"[SPEC] Borrador generado ({len(draft)} chars) con {draft_model}")
     except Exception as e:
         logger.warning(f"[SPEC] Borrador falló: {e} — usando modelo completo")
-        return ollama.chat_text(model=full_model, messages=fitted, temperature=temperature, max_tokens=max_tokens)
+        return providers.chat_text(model=full_model, messages=fitted, temperature=temperature, max_tokens=max_tokens)
 
     refine_msgs = list(fitted) + [{
         "role": "assistant",
@@ -118,7 +117,7 @@ def _speculative_generate(fitted: list[dict], full_model: str, max_tokens: int, 
         ),
     }]
     try:
-        refined = ollama.chat_text(
+        refined = providers.chat_text(
             model=full_model,
             messages=refine_msgs,
             temperature=0.1,
@@ -126,7 +125,8 @@ def _speculative_generate(fitted: list[dict], full_model: str, max_tokens: int, 
         )
         logger.info(f"[SPEC] Refinado ({len(refined)} chars) con {full_model}")
         return refined
-    except Exception:
+    except Exception as e:
+        logger.warning(f"[SPEC] Refinado falló: {e} — devuelvo el borrador")
         return draft
 
 
@@ -154,7 +154,7 @@ def _decompose_task(user_text: str, model: str) -> list[str]:
         f"TAREA: {user_text[:800]}\n\nPASOS:"
     )
     try:
-        result = ollama.chat_text(
+        result = providers.chat_text(
             model=model,
             messages=[{"role": "user", "content": prompt}],
             temperature=0.1,
@@ -166,7 +166,8 @@ def _decompose_task(user_text: str, model: str) -> list[str]:
             if line and (line[0].isdigit() or line.startswith('-')):
                 steps.append(re.sub(r'^[\d\.\-\)\s]+', '', line).strip())
         return steps if len(steps) >= 2 else []
-    except Exception:
+    except Exception as e:
+        logger.warning(f"[ORCH] no pude descomponer la tarea: {e}")
         return []
 
 
@@ -193,7 +194,7 @@ def _thinking_generate(fitted: list[dict], model: str, max_tokens: int, temperat
         ),
     }]
     try:
-        thinking_text = ollama.chat_text(
+        thinking_text = providers.chat_text(
             model=model,
             messages=thinking_msgs,
             temperature=min(temperature + 0.25, 0.85),
@@ -212,16 +213,14 @@ def _thinking_generate(fitted: list[dict], model: str, max_tokens: int, temperat
             {"role": "user",      "content": "Ahora da la respuesta final, correcta y completa, basandote en tu razonamiento anterior."},
         ]
 
-    try:
-        final_result = ollama.chat(
-            model=model,
-            messages=answer_msgs,
-            temperature=max(temperature - 0.1, 0.1),
-            max_tokens=max_tokens,
-        )
-        return thinking_text, final_result["content"]
-    except Exception as e:
-        return thinking_text, f"Error: {e}"
+    # Si falla, que falle: devolver el error como texto lo guardaba en caché como si fuera la respuesta.
+    final_result = providers.chat(
+        model=model,
+        messages=answer_msgs,
+        temperature=max(temperature - 0.1, 0.1),
+        max_tokens=max_tokens,
+    )
+    return thinking_text, final_result["content"]
 
 
 def _refine_code(draft: str, fitted: list[dict], model: str, max_tokens: int) -> str:
@@ -249,7 +248,7 @@ def _refine_code(draft: str, fitted: list[dict], model: str, max_tokens: int) ->
         },
     ]
     try:
-        refined = ollama.chat_text(
+        refined = providers.chat_text(
             model=model,
             messages=refine_msgs,
             temperature=0.1,
@@ -275,7 +274,7 @@ def _ensemble_generate(fitted: list[dict], models_to_try: list[str], max_tokens:
     results = []
     for m in models_to_try:
         try:
-            r = ollama.chat(model=m, messages=fitted, temperature=temperature, max_tokens=max_tokens)
+            r = providers.chat(model=m, messages=fitted, temperature=temperature, max_tokens=max_tokens)
             content = r.get("content", "")
             if content:
                 conf  = chain.confidence_score(content)
@@ -301,7 +300,7 @@ def _run_verification(query: str, draft: str, model: str) -> str:
     """
     verify_msgs = chain.build_verification_prompt(query, draft)
     try:
-        result = ollama.chat_text(model=model, messages=verify_msgs, temperature=0.1)
+        result = providers.chat_text(model=model, messages=verify_msgs, temperature=0.1)
         if result.startswith("CORREGIDO:"):
             corrected = result[len("CORREGIDO:"):].strip()
             if corrected:
@@ -315,8 +314,8 @@ def _run_verification(query: str, draft: str, model: str) -> str:
 
 def decide_thinking(messages: list[dict], task_type: str, user_query: str, knobs) -> bool:
     """Razonar en dos pasos: lo decide el esfuerzo (Rapido nunca, Maximo siempre que la tarea lo amerite)."""
-    if knobs.thinking is False:
-        return False
+    if knobs.thinking is False or providers.cloud_target():
+        return False  # las pasadas extra compensan a un modelo chico; en la nube solo cuestan
     if knobs.thinking is True:
         return task_type in ("code", "agent", "security") and len(user_query.strip()) > 30
     return chain.should_think(messages, task_type)
@@ -336,7 +335,8 @@ def run(messages: list[dict], temperature: float = 0.3, max_tokens: int = MAX_TO
     # 1+2. Router + RAG en paralelo (ahorran ~300ms en cada request)
     with concurrent.futures.ThreadPoolExecutor(max_workers=2) as ex:
         f_route = ex.submit(router.route, messages)
-        f_rag   = ex.submit(_get_rag_context, messages)
+        # con el contexto de la petición: sin él, el hilo no sabe el proyecto ni el esfuerzo elegidos
+        f_rag   = ex.submit(contextvars.copy_context().run, _get_rag_context, messages)
         task_type, model = f_route.result()
         rag_ctx          = f_rag.result()
 
@@ -360,7 +360,8 @@ def run(messages: list[dict], temperature: float = 0.3, max_tokens: int = MAX_TO
 
     knobs = effort_mod.current().chat
 
-    if task_type == "agent" and knobs.decompose is not False and _needs_decomposition(user_query):
+    if (task_type == "agent" and knobs.decompose is not False and not providers.cloud_target()
+            and _needs_decomposition(user_query)):
         subtasks = _decompose_task(user_query, model)
         if subtasks:
             logger.info(f"[ORCH] Decomposición: {len(subtasks)} pasos")
@@ -370,12 +371,15 @@ def run(messages: list[dict], temperature: float = 0.3, max_tokens: int = MAX_TO
             for i, step in enumerate(subtasks, 1):
                 step_msgs = list(fitted) + [{"role": "user", "content": f"Paso {i}: {step}"}]
                 try:
-                    r = ollama.chat(model=model, messages=step_msgs, temperature=temperature, max_tokens=max_tokens // len(subtasks))
+                    r = providers.chat(model=model, messages=step_msgs, temperature=temperature, max_tokens=max_tokens // len(subtasks))
                     step_results.append(f"**Paso {i}: {step}**\n{r['content']}")
                     total_prompt_tok += r.get("prompt_tokens", 0)
                     total_compl_tok  += r.get("completion_tokens", 0)
                     fitted = step_msgs + [{"role": "assistant", "content": r["content"]}]
-                except Exception:
+                except Exception as e:
+                    logger.warning(f"[ORCH] paso {i} falló: {e}")
+                    if step_results:
+                        step_results.append(f"⚠ Me detuve en el paso {i} de {len(subtasks)}: {e}")
                     break
             if step_results:
                 return {

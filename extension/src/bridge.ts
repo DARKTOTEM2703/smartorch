@@ -5,7 +5,9 @@ const cfg = () => vscode.workspace.getConfiguration("smartorch");
 export const serverRoot = () =>
   cfg()
     .get<string>("apiUrl", "http://localhost:8080/v1")
-    .replace(/\/v\d+\/?$/, "");
+    .replace(/\/+$/, "")
+    .replace(/\/v\d+$/, "")
+    .replace(/\/+$/, "");
 
 export async function apiFetch(path: string, init: RequestInit = {}) {
   const key = cfg().get<string>("apiKey", "smartorch-local-key");
@@ -45,7 +47,7 @@ async function openConversation(id: string) {
 }
 
 async function openWeb(conv?: string) {
-  const url = `${serverRoot()}/${conv ? `?c=${conv}` : ""}`;
+  const url = `${serverRoot()}/${conv ? `?c=${encodeURIComponent(conv)}` : ""}`;
   await vscode.env.openExternal(vscode.Uri.parse(url));
 }
 

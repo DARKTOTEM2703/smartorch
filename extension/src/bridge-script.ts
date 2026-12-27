@@ -24,7 +24,7 @@ export function bridgeScript(workspace: string): string {
     vscode.postMessage({ smartorch: true, type: 'http', id, path, method: opts && opts.method, body: opts && opts.body });
   });
   window.SmartOrchNative = {
-    workspace: ${JSON.stringify(workspace)},
+    workspace: ${JSON.stringify(workspace).replace(/</g, "\\u003c")},
     post: (msg) => vscode.postMessage(msg),
     // Estado persistente del webview: la conversación sobrevive a recargas y cambios de ventana.
     store: {

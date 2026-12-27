@@ -12,6 +12,7 @@ La mejora ocurre en dos velocidades:
 """
 import hashlib
 import json
+import logging
 import os
 import re
 import sqlite3
@@ -20,6 +21,8 @@ from pathlib import Path
 from typing import Optional
 
 from smartorch.core import datadir
+
+logger = logging.getLogger(__name__)
 
 _DB_PATH = os.path.join(datadir.DATA_DIR, "learning.db")
 _EXPORT_PATH = os.path.join(datadir.DATA_DIR, "finetune_dataset.jsonl")
@@ -117,8 +120,8 @@ def record(task: str, solution: str, outcome: str, tests_passed: bool,
             )
         conn.commit()
         conn.close()
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.warning("[LEARNING] record: %s: %s", type(exc).__name__, exc)
 
 
 def get_similar_examples(task: str, n: int = MAX_EXAMPLES, project: str = "") -> list[dict]:
@@ -135,7 +138,8 @@ def get_similar_examples(task: str, n: int = MAX_EXAMPLES, project: str = "") ->
             (project,)
         ).fetchall()
         conn.close()
-    except Exception:
+    except Exception as exc:
+        logger.warning("[LEARNING] get_similar_examples: %s: %s", type(exc).__name__, exc)
         return []
 
     scored = []
@@ -195,8 +199,8 @@ def record_error_pattern(error_type: str, task_type: str, fix_strategy: str) -> 
             )
         conn.commit()
         conn.close()
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.warning("[LEARNING] record_error_pattern: %s: %s", type(exc).__name__, exc)
 
 
 def get_error_patterns(task_type: str, error_type: str = "") -> list[str]:
@@ -221,7 +225,8 @@ def get_error_patterns(task_type: str, error_type: str = "") -> list[str]:
             ).fetchall()
         conn.close()
         return [r[0] for r in rows]
-    except Exception:
+    except Exception as exc:
+        logger.warning("[LEARNING] get_error_patterns: %s: %s", type(exc).__name__, exc)
         return []
 
 
@@ -239,7 +244,8 @@ def export_dataset(path: str = _EXPORT_PATH) -> int:
             "SELECT task, solution FROM examples WHERE outcome='success' ORDER BY score DESC, ts DESC"
         ).fetchall()
         conn.close()
-    except Exception:
+    except Exception as exc:
+        logger.warning("[LEARNING] export_dataset: %s: %s", type(exc).__name__, exc)
         return 0
 
     os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -264,5 +270,6 @@ def stats() -> dict:
         conn.close()
         return {"total": total, "success": success, "by_type": by_type,
                 "success_rate": round(success / total, 2) if total else 0}
-    except Exception:
+    except Exception as exc:
+        logger.warning("[LEARNING] stats: %s: %s", type(exc).__name__, exc)
         return {"total": 0, "success": 0, "by_type": {}, "success_rate": 0}

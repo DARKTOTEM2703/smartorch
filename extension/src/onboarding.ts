@@ -2,6 +2,7 @@
  * SmartOrch Onboarding Panel
  * Muestra análisis del PC y permite hacer ollama pull de los modelos recomendados.
  */
+import { randomBytes } from "crypto";
 import * as vscode from "vscode";
 import {
   detect,
@@ -35,10 +36,14 @@ import {
 } from "./runtime";
 import { machineLabel, ollamaTarget } from "./ollama-host";
 
+const RUNTIME_IDS: RuntimeId[] = ["native", "wsl", "docker", "remote"];
+
 export class OnboardingPanel {
   static currentPanel: OnboardingPanel | undefined;
   private readonly _panel: vscode.WebviewPanel;
   private _disposables: vscode.Disposable[] = [];
+  private _open = true;
+  private _models: string[] = []; // los que se muestran: el webview no puede pedir otros
 
   static async show(context: vscode.ExtensionContext) {
     if (OnboardingPanel.currentPanel) {
@@ -65,8 +70,8 @@ export class OnboardingPanel {
 
     this._panel.webview.onDidReceiveMessage(
       async (msg) => {
-        if (msg.command === "pull") {
-          pullModels("SmartOrch — Ollama Pull", [msg.pullCmd as string]);
+        if (msg.command === "pull" && this._models.includes(msg.model)) {
+          pullModels("SmartOrch — Ollama Pull", [msg.model]);
         }
         if (msg.command === "pickModels" && (await pickModelsFolder())) {
           await this._loadData(context);
@@ -101,13 +106,13 @@ export class OnboardingPanel {
             .update("autoStart", !!msg.value, vscode.ConfigurationTarget.Global);
           await this._loadData(context);
         }
-        if (msg.command === "runtime") {
-          await selectRuntime(msg.id as RuntimeId, msg.url as string);
+        if (msg.command === "runtime" && RUNTIME_IDS.includes(msg.id)) {
+          await selectRuntime(msg.id as RuntimeId, typeof msg.url === "string" ? msg.url : undefined);
           if (msg.id !== "remote") await startServerAskingOllama();
           await this._loadData(context);
         }
         if (msg.command === "pullAll") {
-          pullModels("SmartOrch — Pull modelos", msg.cmds as string[]);
+          pullModels("SmartOrch — Pull modelos", this._models);
         }
       },
       null,
@@ -125,11 +130,13 @@ export class OnboardingPanel {
     try {
       sys = await detect(wsPaths);
     } catch (e: any) {
-      this._panel.webview.html = _errorHtml(e.message);
+      if (this._open) this._panel.webview.html = _errorHtml(e.message);
       return;
     }
     const stack = recommendStack(sys);
     const dataInfo = await fetchDataInfo();
+    if (!this._open) return; // se cerró mientras se analizaba el equipo
+    this._models = stack.models.map((m) => m.name);
     const smartorchCfg = vscode.workspace.getConfiguration("smartorch");
     this._panel.webview.html = _buildHtml(
       sys,
@@ -143,6 +150,7 @@ export class OnboardingPanel {
   }
 
   dispose() {
+    this._open = false;
     OnboardingPanel.currentPanel = undefined;
     this._panel.dispose();
     for (const d of this._disposables) d.dispose();
@@ -191,7 +199,7 @@ function _runtimeCards(
         <p style="color:#8b949e;font-size:.8rem;margin:.35rem 0">${_esc(r.description)}</p>
         <p style="color:#6e7681;font-size:.75rem">${_esc(r.detail)}</p>
         ${remoteInput}
-        <button onclick="useRuntime('${r.id}')" style="${BTN_STYLE}background:${isSel ? "#238636" : "#1f6feb"};margin-top:.6rem">${isSel ? "✔ En uso — reiniciar" : "Usar esta opción"}</button>
+        <button data-cmd="runtime" data-id="${r.id}" style="${BTN_STYLE}background:${isSel ? "#238636" : "#1f6feb"};margin-top:.6rem">${isSel ? "✔ En uso — reiniciar" : "Usar esta opción"}</button>
       </div>`;
     })
     .join("");
@@ -210,7 +218,7 @@ function _buildHtml(
   const gpu = sys.gpu;
   const storageFree = freeGb(modelsPath());
   const pulled = new Set(ollama?.pulledModels ?? []);
-  const allCmds = stack.models.map((m) => m.pull);
+  const nonce = randomBytes(16).toString("hex");
 
   const modelRows = stack.models
     .map((m) => {
@@ -219,7 +227,7 @@ function _buildHtml(
       );
       const badge = isPulled
         ? `<span style="color:#3fb950;font-size:.75rem">✔ instalado</span>`
-        : `<button onclick="pull('${_esc(m.pull)}','${_esc(m.name)}')" style="${BTN_STYLE}background:#1f6feb">Pull ${_esc(m.name)}</button>`;
+        : `<button data-cmd="pull" data-model="${_esc(m.name)}" style="${BTN_STYLE}background:#1f6feb">Pull ${_esc(m.name)}</button>`;
       return `
       <tr>
         <td style="padding:.5rem .75rem;color:#e6edf3">${_esc(m.name)}</td>
@@ -231,9 +239,9 @@ function _buildHtml(
     .join("");
 
   const ollamaStatus = ollama?.running
-    ? `<span style="color:#3fb950">● corriendo</span> v${ollama.version}`
+    ? `<span style="color:#3fb950">● corriendo</span> v${_esc(ollama.version)}`
     : ollama
-      ? `<span style="color:#f0883e">● instalado pero no corre</span> v${ollama.version}`
+      ? `<span style="color:#f0883e">● instalado pero no corre</span> v${_esc(ollama.version)}`
       : `<span style="color:#f85149">● no encontrado</span>`;
 
   const gpuStr = gpu
@@ -252,6 +260,7 @@ function _buildHtml(
 <html lang="es">
 <head>
 <meta charset="UTF-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${nonce}'">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>SmartOrch Setup</title>
 <style>
@@ -282,7 +291,7 @@ function _buildHtml(
   <div class="card-title">¿Dónde quieres correr SmartOrch?</div>
   <div class="rts">${_runtimeCards(runtimes, selectedRuntime, apiUrl)}</div>
   <label style="display:flex;align-items:center;gap:.5rem;margin-top:1rem;font-size:.85rem;color:#c9d1d9;cursor:pointer">
-    <input type="checkbox" id="autoStart" ${autoStart ? "checked" : ""} onchange="setAutoStart(this.checked)">
+    <input type="checkbox" id="autoStart" ${autoStart ? "checked" : ""}>
     Arrancar SmartOrch automáticamente al abrir VS Code
   </label>
   <p style="color:#6e7681;font-size:.75rem;margin-top:.25rem">Apagado (recomendado): el servidor solo arranca cuando tú lo pides — desde el chat, la barra de estado o este panel.</p>
@@ -298,11 +307,11 @@ function _buildHtml(
   </div>
   ${storageFree !== undefined && storageFree < stack.totalDiskGb ? `<p style="color:#f0883e;font-size:.8rem;margin-top:.6rem">⚠ Poco espacio para este stack. Elige otro disco con "Cambiar carpeta de modelos".</p>` : ""}
   <div class="actions">
-    <button onclick="send('pickModels')" style="${BTN_STYLE}background:#1f6feb">📁 Cambiar carpeta de modelos</button>
-    <button onclick="send('pickOllama')" style="${BTN_STYLE}background:#1f6feb">📂 Elegir ejecutable de Ollama…</button>
-    <button onclick="send('chooseOllama')" style="${BTN_STYLE}background:#1f6feb">🔌 Elegir equipo con Ollama…</button>
-    <button onclick="send('openOllamaDownload')" style="${BTN_STYLE}background:#30363d">⬇ Instalar Ollama</button>
-    <button onclick="send('resetStorage')" style="${BTN_STYLE}background:#30363d">↺ Restablecer</button>
+    <button data-cmd="pickModels" style="${BTN_STYLE}background:#1f6feb">📁 Cambiar carpeta de modelos</button>
+    <button data-cmd="pickOllama" style="${BTN_STYLE}background:#1f6feb">📂 Elegir ejecutable de Ollama…</button>
+    <button data-cmd="chooseOllama" style="${BTN_STYLE}background:#1f6feb">🔌 Elegir equipo con Ollama…</button>
+    <button data-cmd="openOllamaDownload" style="${BTN_STYLE}background:#30363d">⬇ Instalar Ollama</button>
+    <button data-cmd="resetStorage" style="${BTN_STYLE}background:#30363d">↺ Restablecer</button>
   </div>
 </div>
 
@@ -312,14 +321,14 @@ function _buildHtml(
     dataInfo
       ? `<div class="grid2">
     <div class="kv"><label>Carpeta ${dataInfo.custom ? "(personalizada)" : "(por defecto)"}</label><span style="word-break:break-all">${_esc(dataInfo.data_dir)}</span></div>
-    <div class="kv"><label>Espacio libre en ese disco</label><span>${dataInfo.free_gb ?? "?"} GB <span style="color:#8b949e">· ocupa ${dataInfo.total_mb} MB</span></span></div>
-    ${dataInfo.items.map((i) => `<div class="kv"><label>${_esc(i.label)}</label><span style="color:${i.exists ? "#3fb950" : "#8b949e"}">${i.exists ? i.mb + " MB" : "aún no existe"}</span></div>`).join("")}
+    <div class="kv"><label>Espacio libre en ese disco</label><span>${_esc(dataInfo.free_gb ?? "?")} GB <span style="color:#8b949e">· ocupa ${_esc(dataInfo.total_mb)} MB</span></span></div>
+    ${dataInfo.items.map((i) => `<div class="kv"><label>${_esc(i.label)}</label><span style="color:${i.exists ? "#3fb950" : "#8b949e"}">${i.exists ? _esc(i.mb) + " MB" : "aún no existe"}</span></div>`).join("")}
   </div>`
       : `<p style="color:#8b949e;font-size:.85rem">El servidor no responde, así que no puedo leer el estado. Inicia SmartOrch y vuelve a abrir este panel.</p>`
   }
   <div class="actions">
-    <button onclick="send('pickData')" style="${BTN_STYLE}background:#1f6feb">📁 Cambiar carpeta de datos</button>
-    <button onclick="send('resetData')" style="${BTN_STYLE}background:#30363d">↺ Volver a la carpeta por defecto</button>
+    <button data-cmd="pickData" style="${BTN_STYLE}background:#1f6feb">📁 Cambiar carpeta de datos</button>
+    <button data-cmd="resetData" style="${BTN_STYLE}background:#30363d">↺ Volver a la carpeta por defecto</button>
   </div>
   <p style="color:#6e7681;font-size:.75rem;margin-top:.6rem">Al cambiarla, SmartOrch copia lo existente, reinicia el servidor y no borra lo anterior.</p>
 </div>
@@ -331,7 +340,7 @@ function _buildHtml(
     <div class="kv"><label>RAM</label><span>${sys.ramGb} GB</span></div>
     <div class="kv"><label>GPU</label><span>${_esc(gpuStr)}</span></div>
     <div class="kv"><label>Disco libre</label><span>${sys.diskFreeGb} GB</span></div>
-    <div class="kv"><label>Python</label><span>${sys.python ?? "No encontrado"}</span></div>
+    <div class="kv"><label>Python</label><span>${_esc(sys.python ?? "No encontrado")}</span></div>
     <div class="kv"><label>Ollama</label><span>${ollamaStatus}</span></div>
   </div>
 </div>
@@ -342,8 +351,8 @@ ${
 <div class="card">
   <div class="card-title">Workspace detectado</div>
   <div class="grid2">
-    <div class="kv"><label>Lenguajes</label><span>${sys.workspace.languages.join(", ") || "Ninguno"}</span></div>
-    <div class="kv"><label>Frameworks</label><span>${sys.workspace.frameworks.join(", ") || "Ninguno"}</span></div>
+    <div class="kv"><label>Lenguajes</label><span>${_esc(sys.workspace.languages.join(", ") || "Ninguno")}</span></div>
+    <div class="kv"><label>Frameworks</label><span>${_esc(sys.workspace.frameworks.join(", ") || "Ninguno")}</span></div>
     <div class="kv"><label>Archivos</label><span>${sys.workspace.fileCount}</span></div>
   </div>
 </div>`
@@ -368,8 +377,8 @@ ${
     <tbody>${modelRows}</tbody>
   </table>
   <div class="actions">
-    <button onclick="pullAll()" style="${BTN_STYLE}background:#238636">⬇ Instalar todos los modelos</button>
-    ${!ollama?.running ? `<button onclick="serve()" style="${BTN_STYLE}background:#1f6feb">▶ Iniciar SmartOrch</button>` : ""}
+    <button data-cmd="pullAll" style="${BTN_STYLE}background:#238636">⬇ Instalar todos los modelos</button>
+    ${!ollama?.running ? `<button data-cmd="serve" style="${BTN_STYLE}background:#1f6feb">▶ Iniciar SmartOrch</button>` : ""}
   </div>
 </div>
 
@@ -377,27 +386,18 @@ ${
   Una vez instalados los modelos, inicia el servidor con <code style="background:#161b22;padding:.1rem .3rem;border-radius:3px">smartorch serve</code> en cualquier terminal.
 </div>
 
-<script>
+<script nonce="${nonce}">
   const vscode = acquireVsCodeApi();
-  function pull(cmd, name) {
-    vscode.postMessage({ command: 'pull', pullCmd: cmd, model: name });
-  }
-  function send(command) {
-    vscode.postMessage({ command: command });
-  }
-  function serve() {
-    vscode.postMessage({ command: 'serve' });
-  }
-  function useRuntime(id) {
-    const el = document.getElementById('remoteUrl');
-    vscode.postMessage({ command: 'runtime', id: id, url: id === 'remote' && el ? el.value : undefined });
-  }
-  function pullAll() {
-    vscode.postMessage({ command: 'pullAll', cmds: ${JSON.stringify(allCmds)} });
-  }
-  function setAutoStart(value) {
-    vscode.postMessage({ command: 'setAutoStart', value: value });
-  }
+  document.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-cmd]');
+    if (!b) return;
+    const { cmd, id, model } = b.dataset;
+    const url = id === 'remote' ? document.getElementById('remoteUrl').value : undefined;
+    vscode.postMessage({ command: cmd, id, model, url });
+  });
+  document.getElementById('autoStart').addEventListener('change', (e) => {
+    vscode.postMessage({ command: 'setAutoStart', value: e.target.checked });
+  });
 </script>
 </body>
 </html>`;
@@ -406,10 +406,12 @@ ${
 const BTN_STYLE =
   "color:#e6edf3;border:none;border-radius:6px;padding:.4rem .9rem;cursor:pointer;font-size:.82rem;";
 
-function _esc(s: string): string {
-  return s
+/** Todo dato pasa por aquí, también los números: la versión de Ollama o los tamaños llegan de otro servidor. */
+function _esc(s: unknown): string {
+  return String(s)
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
 }

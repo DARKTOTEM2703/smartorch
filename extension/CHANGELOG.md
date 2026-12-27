@@ -1,6 +1,11 @@
 # Changelog
 
 ## [Sin publicar]
+- Seguridad: el panel de configuración usa CSP y escapa lo que responden Ollama y el servidor; las rutas con caracteres de shell ya no se ejecutan; el instalador de Ollama solo se descarga por https
+- `smartorch.autoStart` se guarda por máquina: un proyecto ya no puede activarlo en su `.vscode/settings.json`. Si lo tenías por proyecto, actívalo en los ajustes de usuario
+- Al cambiar de servidor, en la configuración de Continue solo se actualizan los modelos de SmartOrch: antes también se cambiaba la URL de otros proveedores
+- Una URL remota inválida ya no deja la extensión en modo remoto, y `smartorch.apiUrl` acepta barra final
+- El instalador de Ollama en Windows ya no puede borrarse mientras se descarga
 - `smartorch.apiKey` se guarda por máquina, igual que la URL del servidor
 - Chat rediseñado con los colores del tema de VS Code (oscuro, claro y alto contraste)
 - Pasos del agente en una línea, archivos cambiados con diff disponible también después de aplicarlos, y aprobaciones con cuenta regresiva

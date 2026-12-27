@@ -15,6 +15,8 @@ jobs:
         with:
           python-version: "3.11"
           cache: pip
+      - name: Versiones sincronizadas
+        run: python scripts/check_versions.py
       - name: Instalar
         run: pip install -e ".[dev]"
         working-directory: server
@@ -37,6 +39,9 @@ jobs:
         working-directory: extension
       - name: Compilar
         run: npm run compile
+        working-directory: extension
+      - name: Tests
+        run: npm test
         working-directory: extension
       - name: Empaquetar VSIX
         run: mkdir -p dist && npx --yes @vscode/vsce package --no-dependencies -o dist/smartorch-ci.vsix

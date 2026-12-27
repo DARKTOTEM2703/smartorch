@@ -6,6 +6,7 @@ configurados en `.smartorch/mcp.json`, `smartorch_mcp.json` o `.agents/mcp_confi
 """
 import hashlib
 import json
+import logging
 import os
 import queue
 import re
@@ -18,6 +19,8 @@ from typing import Any, Dict, List, Optional
 
 
 from smartorch.core import datadir
+
+logger = logging.getLogger(__name__)
 
 # El primer arranque con npx/uvx descarga el paquete: el margen no puede ser corto.
 MCP_TIMEOUT = float(os.environ.get("SMARTORCH_MCP_TIMEOUT", "60"))
@@ -214,8 +217,8 @@ class MCPServerSession:
         if self.proc:
             try:
                 self.proc.terminate()
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.warning("[MCP_CLIENT] stop: %s: %s", type(exc).__name__, exc)
             self.proc = None
 
 
@@ -236,8 +239,8 @@ def load_mcp_configs(root: str) -> Dict[str, Dict[str, Any]]:
                 for s_name, s_cfg in data.get("mcpServers", {}).items():
                     if isinstance(s_cfg, dict) and "command" in s_cfg:
                         servers[s_name] = s_cfg
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.warning("[MCP_CLIENT] load_mcp_configs: %s: %s", type(exc).__name__, exc)
     return servers
 
 

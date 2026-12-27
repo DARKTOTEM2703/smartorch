@@ -18,6 +18,20 @@ def _has_yara_cli() -> bool:
     return bool(shutil.which("yara"))
 
 
+def _write_rule(text: str) -> str:
+    with tempfile.NamedTemporaryFile(suffix=".yar", delete=False, mode="w", encoding="utf-8") as tmp:
+        tmp.write(text)
+    return tmp.name
+
+
+def _yara_cli(*args: str) -> subprocess.CompletedProcess:
+    try:
+        return subprocess.run(["yara", *args], capture_output=True, text=True, timeout=60,
+                              encoding="utf-8", errors="replace")
+    except subprocess.TimeoutExpired as e:
+        raise RuntimeError("yara no terminó en 60 s") from e
+
+
 def compile_rule(rule_text: str) -> str:
     """Compila una regla YARA. Returns ruta al .yar temporal. Raises RuntimeError si YARA no disponible."""
     if _has_yara_python():
@@ -26,20 +40,14 @@ def compile_rule(rule_text: str) -> str:
             yara.compile(source=rule_text)
         except yara.SyntaxError as e:
             raise ValueError(f"Regla YARA inválida: {e}") from e
-        tmp = tempfile.NamedTemporaryFile(suffix=".yar", delete=False, mode="w")
-        tmp.write(rule_text)
-        tmp.close()
-        return tmp.name
+        return _write_rule(rule_text)
     elif _has_yara_cli():
-        tmp = tempfile.NamedTemporaryFile(suffix=".yar", delete=False, mode="w")
-        tmp.write(rule_text)
-        tmp.close()
-        r = subprocess.run(["yara", tmp.name, os.devnull],
-                           capture_output=True, text=True, timeout=10)
-        if r.returncode not in (0, 1):
-            os.unlink(tmp.name)
+        rule_path = _write_rule(rule_text)
+        r = _yara_cli(rule_path, rule_path)  # se prueba contra su propio archivo: solo interesa si compila
+        if r.returncode != 0:
+            os.unlink(rule_path)
             raise ValueError(f"Regla YARA inválida: {r.stderr[:200]}")
-        return tmp.name
+        return rule_path
     else:
         raise RuntimeError("YARA no disponible. Instala: pip install yara-python")
 
@@ -70,8 +78,9 @@ def scan_with_rule(rule_path_or_text: str, target_path: str, is_text: bool = Fal
                 except yara.Error:
                     pass
         elif _has_yara_cli():
-            r = subprocess.run(["yara", "-r", rule_path, target_path],
-                               capture_output=True, text=True, timeout=60)
+            r = _yara_cli("-r", rule_path, target_path)
+            if r.returncode != 0 and not r.stdout.strip():
+                raise RuntimeError(f"yara falló: {r.stderr.strip()[:200]}")
             for line in r.stdout.splitlines():
                 parts = line.split(" ", 1)
                 if len(parts) == 2:

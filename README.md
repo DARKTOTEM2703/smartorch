@@ -4,7 +4,7 @@ Asistente de programación local con IA — corre en tu hardware, con opción de
 
 > **Objetivo**: que modelos pequeños (1.5B–14B) rindan como Opus/Sonnet mediante técnicas de software: self-critique, PRM, few-shot dinámico, structured reasoning y RAG de seguridad.
 >
-> **Versiones**: servidor `3.0.2` · extensión VS Code `3.0.2`
+> **Versiones**: servidor `3.0.2` · extensión VS Code `3.0.3`
 
 ---
 

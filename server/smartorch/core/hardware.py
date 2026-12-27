@@ -1,11 +1,14 @@
 """Auto-detección de VRAM/RAM y cálculo de num_gpu_layers óptimo para Ollama."""
 from __future__ import annotations
 
+import logging
 import os
 import subprocess
 import shutil
 from dataclasses import dataclass
 from typing import Optional
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -50,7 +53,8 @@ def _vram_nvidia() -> tuple[int, str]:
         free_mb = int(parts[0].strip())
         name = parts[1].strip() if len(parts) > 1 else ""
         return free_mb, name
-    except Exception:
+    except Exception as exc:
+        logger.debug("[HARDWARE] _vram_nvidia: %s: %s", type(exc).__name__, exc)
         return 0, ""
 
 
@@ -72,12 +76,32 @@ def _vram_rocm() -> tuple[int, str]:
                 free_mb = int(parts[-1].strip()) // 1024 // 1024
                 return free_mb, "AMD GPU"
         return 0, ""
-    except Exception:
+    except Exception as exc:
+        logger.debug("[HARDWARE] _vram_rocm: %s: %s", type(exc).__name__, exc)
         return 0, ""
 
 
+def _windows_memory_mb() -> tuple[int, int]:
+    """(instalada, libre) en Windows; (0, 0) en otro sistema. Sin `wmic`, que Windows 11 ya no trae."""
+    try:
+        import ctypes
+
+        class _Mem(ctypes.Structure):
+            _fields_ = [("dwLength", ctypes.c_ulong), ("dwMemoryLoad", ctypes.c_ulong)] + [
+                (n, ctypes.c_ulonglong) for n in ("ullTotalPhys", "ullAvailPhys", "ullTotalPageFile",
+                                                  "ullAvailPageFile", "ullTotalVirtual", "ullAvailVirtual",
+                                                  "ullAvailExtendedVirtual")]
+        mem = _Mem()
+        mem.dwLength = ctypes.sizeof(mem)
+        if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(mem)):
+            return int(mem.ullTotalPhys // (1024 * 1024)), int(mem.ullAvailPhys // (1024 * 1024))
+    except Exception as exc:
+        logger.debug("[HARDWARE] memoria de Windows: %s: %s", type(exc).__name__, exc)
+    return 0, 0
+
+
 def _ram_total_mb() -> int:
-    """RAM total del sistema en MB (cross-platform)."""
+    """RAM libre del sistema en MB (cross-platform)."""
     try:
         import psutil
         return psutil.virtual_memory().available // (1024 * 1024)
@@ -91,19 +115,7 @@ def _ram_total_mb() -> int:
                     return int(line.split()[1]) // 1024
     except OSError:
         pass
-    # fallback Windows
-    try:
-        r = subprocess.run(
-            ["wmic", "OS", "get", "FreePhysicalMemory"],
-            capture_output=True, text=True, timeout=10,
-        )
-        for line in r.stdout.splitlines():
-            line = line.strip()
-            if line.isdigit():
-                return int(line) // 1024
-    except Exception:
-        pass
-    return 4096  # fallback: asumir 4GB
+    return _windows_memory_mb()[1] or 4096  # desconocida: asumir 4GB
 
 
 def ram_total_mb() -> int:
@@ -112,21 +124,7 @@ def ram_total_mb() -> int:
         return os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE") // (1024 * 1024)
     except (AttributeError, ValueError, OSError):
         pass
-    try:  # Windows
-        import ctypes
-
-        class _Mem(ctypes.Structure):
-            _fields_ = [("dwLength", ctypes.c_ulong), ("dwMemoryLoad", ctypes.c_ulong)] + [
-                (n, ctypes.c_ulonglong) for n in ("ullTotalPhys", "ullAvailPhys", "ullTotalPageFile",
-                                                  "ullAvailPageFile", "ullTotalVirtual", "ullAvailVirtual",
-                                                  "ullAvailExtendedVirtual")]
-        mem = _Mem()
-        mem.dwLength = ctypes.sizeof(mem)
-        if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(mem)):
-            return int(mem.ullTotalPhys // (1024 * 1024))
-    except Exception:
-        pass
-    return 0
+    return _windows_memory_mb()[0]
 
 
 # (RAM mínima en GB, modelo). Deja sitio para el sistema, el editor y la caché KV.

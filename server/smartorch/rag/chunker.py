@@ -5,9 +5,12 @@ Divide archivos en segmentos solapados, preservando contexto de archivo y línea
 import fnmatch
 import os
 import hashlib
+import logging
 from pathlib import Path
 
 from smartorch.security.secrets import is_sensitive_name
+
+logger = logging.getLogger(__name__)
 
 EXTENSIONS = {
     # lenguajes
@@ -123,7 +126,8 @@ def chunk_file(path: str, root: str = "") -> list[dict]:
     """
     try:
         text = Path(path).read_text(encoding="utf-8", errors="ignore")
-    except Exception:
+    except Exception as exc:
+        logger.warning("[CHUNKER] chunk_file: %s: %s", type(exc).__name__, exc)
         return []
 
     lines = text.splitlines()
