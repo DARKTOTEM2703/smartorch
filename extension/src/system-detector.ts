@@ -5,7 +5,7 @@
 import * as os from "os";
 import * as fs from "fs";
 import * as path from "path";
-import { execSync } from "child_process";
+import { execFileSync, execSync } from "child_process";
 import { ollamaTarget, probeOllama } from "./ollama-host";
 import { ollamaExe } from "./storage";
 
@@ -49,7 +49,6 @@ export interface ModelStack {
     name: string;
     role: string;
     sizeGb: number;
-    pull: string; // comando ollama pull
   }[];
   totalVramGb: number;
   totalDiskGb: number;
@@ -68,19 +67,16 @@ export function recommendStack(sys: SystemInfo): ModelStack {
           name: "qwen2.5-coder:14b",
           role: "Código (calidad alta)",
           sizeGb: 8.9,
-          pull: "ollama pull qwen2.5-coder:14b",
         },
         {
           name: "deepseek-r1:14b",
           role: "Agente + razonamiento",
           sizeGb: 9.0,
-          pull: "ollama pull deepseek-r1:14b",
         },
         {
           name: "nomic-embed-text",
           role: "RAG / embeddings",
           sizeGb: 0.27,
-          pull: "ollama pull nomic-embed-text",
         },
       ],
       totalVramGb: 10,
@@ -96,19 +92,16 @@ export function recommendStack(sys: SystemInfo): ModelStack {
           name: "qwen2.5-coder:7b",
           role: "Código (recomendado)",
           sizeGb: 4.7,
-          pull: "ollama pull qwen2.5-coder:7b",
         },
         {
           name: "hermes3:8b",
           role: "Chat / Agente / YARA",
           sizeGb: 4.9,
-          pull: "ollama pull hermes3:8b",
         },
         {
           name: "nomic-embed-text",
           role: "RAG / embeddings",
           sizeGb: 0.27,
-          pull: "ollama pull nomic-embed-text",
         },
       ],
       totalVramGb: 7.5,
@@ -125,13 +118,11 @@ export function recommendStack(sys: SystemInfo): ModelStack {
           name: "qwen2.5-coder:7b",
           role: "Código + Chat",
           sizeGb: 4.7,
-          pull: "ollama pull qwen2.5-coder:7b",
         },
         {
           name: "nomic-embed-text",
           role: "RAG / embeddings",
           sizeGb: 0.27,
-          pull: "ollama pull nomic-embed-text",
         },
       ],
       totalVramGb: 5,
@@ -146,13 +137,11 @@ export function recommendStack(sys: SystemInfo): ModelStack {
         name: "qwen2.5-coder:1.5b",
         role: "Código (rápido)",
         sizeGb: 1.0,
-        pull: "ollama pull qwen2.5-coder:1.5b",
       },
       {
         name: "nomic-embed-text",
         role: "RAG / embeddings",
         sizeGb: 0.27,
-        pull: "ollama pull nomic-embed-text",
       },
     ],
     totalVramGb: 1.5,
@@ -305,7 +294,7 @@ async function _detectOllama(): Promise<OllamaInfo | null> {
   // Versión
   let version = "unknown";
   try {
-    const raw = execSync(`"${ollamaExe()}" --version`, {
+    const raw = execFileSync(ollamaExe(), ["--version"], {
       timeout: 3000,
       stdio: ["pipe", "pipe", "ignore"],
     }).toString();
@@ -322,7 +311,7 @@ async function _detectOllama(): Promise<OllamaInfo | null> {
     for (const c of candidates) {
       try {
         if (fs.existsSync(c)) {
-          const raw = execSync(`"${c}" --version`, {
+          const raw = execFileSync(c, ["--version"], {
             timeout: 3000,
           }).toString();
           version = raw.match(/(\d+\.\d+\.\d+)/)?.[1] ?? "found";

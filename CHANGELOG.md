@@ -5,6 +5,9 @@ All notable changes to SmartOrch are documented here.
 ## [Sin publicar]
 
 ### Security
+- Extensión: el panel de configuración usa CSP, escapa lo que responden Ollama y el servidor, y solo puede descargar los modelos que muestra. Antes, un Ollama remoto malicioso podía ejecutar comandos en la terminal
+- Extensión: las rutas con caracteres de shell (`$(...)`, comillas, `&`) se citan según la terminal en uso y ya no se ejecutan
+- Los identificadores de conversación se codifican: un enlace con `../` ya no consulta otra ruta de la API
 - Los archivos sensibles (`.env`, `credentials*`, llaves) y los enlaces simbólicos quedan fuera de las búsquedas, los análisis y los índices. `secret_scan` indica dónde está el secreto, sin mostrarlo (SO-06)
 - La API key de un proveedor solo se envía al servidor para el que se guardó; al cambiar de servidor hay que volver a escribirla (SO-07)
 - `cloud_config.json` solo lo puede leer su dueño (SO-08)
@@ -26,6 +29,7 @@ All notable changes to SmartOrch are documented here.
 - `pip install server/` (también `-e`) vuelve a funcionar: el paquete apuntaba a un README y una licencia fuera de su carpeta y setuptools lo rechaza
 - `smartorch serve` funciona instalado con pip: el arranque vive en `smartorch/serve.py` y `run.py` solo lo llama
 - `smartorch status` muestra uptime, modelos, tokens y caché reales (leía campos que la API no devuelve) y sale con código 1 si el servidor no responde
+- Los tests de flujo completo arrancan el servidor también con dependencias instaladas con `pip install --user`
 - CI: el VSIX no se empaquetaba porque `dist/` no existe en una copia limpia
 
 ### Changed
@@ -36,6 +40,7 @@ All notable changes to SmartOrch are documented here.
 - Panel de métricas rediseñado: seis tarjetas en 3×2, un solo color de acento y aviso cuando no hay conexión
 
 ### Added
+- Tests de la interfaz web y de los módulos de la extensión (`npm test` en `extension/`), y `scripts/check_versions.py`: el CI falla si la documentación y el código dicen versiones distintas
 - **Aprovecha lo que el modelo ya acertó** (`agent/repair.py`): corrige rutas inexactas, módulos sin `.py` y comprobaciones mal citadas cuando solo hay un candidato posible; «editar» una función nueva que el usuario pidió la crea
 - En preguntas, si el modelo repite búsquedas, se queda en blanco o agota los pasos, responde con lo que ya encontró
 - Tras editar con tests en rojo, los tests se ejecutan de inmediato

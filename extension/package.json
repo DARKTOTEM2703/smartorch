@@ -60,6 +60,12 @@
   "bugs": {
     "url": "https://github.com/DARKTOTEM2703/smartorch/issues"
   },
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false,
+      "description": "SmartOrch ejecuta comandos y puede arrancar el servidor desde la carpeta abierta: solo funciona en carpetas de confianza."
+    }
+  },
   "activationEvents": [
     "onStartupFinished",
     "onUri"
@@ -434,6 +440,7 @@
         },
         "smartorch.autoStart": {
           "type": "boolean",
+          "scope": "machine",
           "default": false,
           "description": "Iniciar el servidor SmartOrch automáticamente al abrir VS Code. Si está apagado (recomendado), el servidor solo arranca cuando lo pides: desde el chat, la barra de estado o 'SmartOrch: Iniciar servidor'."
         },
@@ -483,6 +490,7 @@
   "scripts": {
     "sync-ui": "node scripts/sync-ui.js",
     "compile": "node scripts/clean.js && node scripts/sync-ui.js && tsc -p ./",
+    "test": "npm run compile && node --test test/*.test.js",
     "watch": "tsc -watch -p ./",
     "package": "npm run compile && node scripts/package.js",
     "publish": "node scripts/publish.js",
@@ -493,6 +501,7 @@
     "@types/node": "^20.0.0",
     "@types/vscode": "^1.85.0",
     "@vscode/vsce": "^3.9.2",
+    "jsdom": "^26.1.0",
     "ovsx": "^1.1.1",
     "typescript": "^5.3.0"
   }

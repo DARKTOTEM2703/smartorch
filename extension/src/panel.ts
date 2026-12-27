@@ -6,7 +6,9 @@
  * solo recibe resultados, asi la API key nunca llega al HTML y los dialogos (renombrar,
  * borrar) usan los de VS Code.
  */
+import { randomBytes } from "crypto";
 import * as fs from "fs";
+import * as path from "path";
 import * as vscode from "vscode";
 import { currentRuntime, isServerRunning } from "./runtime";
 import { serverRoot } from "./bridge";
@@ -65,10 +67,6 @@ class ChatSurface {
     this.poll = undefined;
   }
 
-  private nonce() {
-    return Array.from({ length: 24 }, () => Math.floor(Math.random() * 36).toString(36)).join("");
-  }
-
   private uri(...parts: string[]) {
     return this.webview.asWebviewUri(vscode.Uri.joinPath(this.context.extensionUri, "media", ...parts));
   }
@@ -78,7 +76,7 @@ class ChatSurface {
     if (!fs.existsSync(file)) {
       return this.messageHtml("No encuentro la interfaz del chat. Reinstala la extensión.");
     }
-    const nonce = this.nonce();
+    const nonce = randomBytes(16).toString("hex");
     const csp = `default-src 'none'; style-src ${this.webview.cspSource} 'unsafe-inline'; script-src 'nonce-${nonce}'; img-src ${this.webview.cspSource} data:; font-src ${this.webview.cspSource};`;
     const workspace = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? "";
     const bridge = `<script nonce="${nonce}">${bridgeScript(workspace)}</script>`;
@@ -92,7 +90,8 @@ class ChatSurface {
       )
       .replace(
         '<script src="/static/app.js"></script>',
-        `${bridge}\n<script nonce="${nonce}" src="${this.uri("chat", "app.js")}"></script>`,
+        // Función y no texto: un "$" en la ruta del proyecto sería un patrón de reemplazo.
+        () => `${bridge}\n<script nonce="${nonce}" src="${this.uri("chat", "app.js")}"></script>`,
       );
   }
 
@@ -160,15 +159,29 @@ class ChatSurface {
     return { Authorization: `Bearer ${key}`, "Content-Type": "application/json" };
   }
 
-  private allowed(path: unknown): path is string {
-    return typeof path === "string" && ALLOWED_PATHS.some((re) => re.test(path.split("?")[0]));
+  private allowedPath(reqPath: unknown): string | undefined {
+    if (typeof reqPath !== "string" || !reqPath.startsWith("/")) return undefined;
+    try {
+      const root = serverRoot().replace(/\/+$/, "");
+      const baseUrl = new URL(root);
+      const resolved = new URL(`${root}${reqPath}`); // ya resuelto: "/v1/../otra" cuenta como "/otra"
+      if (resolved.origin !== baseUrl.origin) return undefined;
+      const base = baseUrl.pathname.replace(/\/+$/, "");
+      if (!resolved.pathname.startsWith(`${base}/`)) return undefined;
+      const rel = resolved.pathname.slice(base.length);
+      return ALLOWED_PATHS.some((re) => re.test(rel)) ? rel : undefined;
+    } catch {
+      return undefined;
+    }
   }
 
   private async http(m: any) {
     const reply = (extra: object) => void this.webview.postMessage({ type: "http-result", id: m.id, ...extra });
-    if (!this.allowed(m.path)) return reply({ ok: false, status: 403, error: "ruta no permitida" });
+    const rel = this.allowedPath(m.path);
+    if (!rel) return reply({ ok: false, status: 403, error: "ruta no permitida" });
     try {
-      const res = await fetch(`${serverRoot()}${m.path}`, {
+      const root = serverRoot().replace(/\/+$/, "");
+      const res = await fetch(`${root}${m.path}`, {
         method: m.method || "GET",
         headers: this.headers(),
         body: typeof m.body === "string" ? m.body : undefined,
@@ -176,7 +189,7 @@ class ChatSurface {
       });
       const isJson = (res.headers.get("content-type") || "").includes("json");
       let data: any = isJson ? await res.json() : await res.text();
-      if (m.path.split("?")[0] === "/smartorch/ui-config" && data && typeof data === "object") {
+      if (rel === "/smartorch/ui-config" && data && typeof data === "object") {
         data = { ...data, api_key: "", auth: false }; // la key nunca llega al webview
       }
       if (!res.ok) {
@@ -191,11 +204,13 @@ class ChatSurface {
 
   private async stream(m: any) {
     const send = (extra: object) => void this.webview.postMessage({ id: m.id, ...extra });
-    if (!this.allowed(m.path)) return send({ type: "stream-error", message: "ruta no permitida" });
+    const rel = this.allowedPath(m.path);
+    if (!rel) return send({ type: "stream-error", message: "ruta no permitida" });
     const controller = new AbortController();
     this.streams.set(m.id, controller);
     try {
-      const res = await fetch(`${serverRoot()}${m.path}`, {
+      const root = serverRoot().replace(/\/+$/, "");
+      const res = await fetch(`${root}${m.path}`, {
         method: "POST",
         headers: this.headers(),
         body: JSON.stringify(m.body ?? {}),
@@ -278,11 +293,17 @@ async function newFile(text: string, language?: string) {
   await vscode.window.showTextDocument(doc, { viewColumn: vscode.ViewColumn.Beside });
 }
 
+/** Dentro de la carpeta de verdad: "/proy-otro" empieza igual que "/proy" y no lo está. */
+function isInside(root: string, file: string): boolean {
+  const rel = path.relative(root, file);
+  return !!rel && rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
+}
+
 async function openFile(rel: string) {
   const folder = vscode.workspace.workspaceFolders?.[0];
   if (!folder || !rel) return;
   const uri = vscode.Uri.joinPath(folder.uri, rel);
-  if (!uri.fsPath.toLowerCase().startsWith(folder.uri.fsPath.toLowerCase())) return;
+  if (!isInside(folder.uri.fsPath, uri.fsPath)) return;
   try {
     await vscode.window.showTextDocument(uri, { preview: true });
   } catch {
@@ -313,7 +334,7 @@ async function showDiff(rel: string, content: string, before?: string) {
   const folder = vscode.workspace.workspaceFolders?.[0];
   if (!folder || !rel) return;
   const target = vscode.Uri.joinPath(folder.uri, rel);
-  if (!target.fsPath.toLowerCase().startsWith(folder.uri.fsPath.toLowerCase())) return;
+  if (!isInside(folder.uri.fsPath, target.fsPath)) return;
 
   const slug = rel.replace(/\\/g, "/");
   const proposed = vscode.Uri.from({ scheme: PROPOSED_SCHEME, path: `/${slug}`, query: String(Date.now()) });

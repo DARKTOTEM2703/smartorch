@@ -1,10 +1,10 @@
-import * as child_process from "child_process";
 import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
 import * as vscode from "vscode";
 
 import { ollamaEnv } from "./ollama-host";
+import { commandLine, hasCommand, runSync } from "./shell";
 
 export type RuntimeId = "native" | "wsl" | "docker" | "remote";
 
@@ -24,15 +24,11 @@ interface ServerLaunch {
 }
 
 const SMARTORCH_PORT = 8080;
+const LOCAL_API = `http://localhost:${SMARTORCH_PORT}/v1`;
 
 function pythonCmd(): string {
   for (const cmd of ["python3", "python"]) {
-    try {
-      const r = child_process.spawnSync(cmd, ["--version"], {
-        timeout: 5000, shell: true, encoding: "utf8",
-      });
-      if (r.status === 0) return cmd;
-    } catch { /* next */ }
+    if (runSync(cmd, ["--version"], { timeout: 5000 }).status === 0) return cmd;
   }
   return "python3";
 }
@@ -48,16 +44,8 @@ function cfg() {
 }
 
 function run(cmd: string, args: string[]): string | undefined {
-  try {
-    const r = child_process.spawnSync(cmd, args, {
-      timeout: 8000,
-      shell: true,
-      encoding: "utf8",
-    });
-    return r.status === 0 ? `${r.stdout ?? ""}`.trim() : undefined;
-  } catch {
-    return undefined;
-  }
+  const r = runSync(cmd, args);
+  return r.status === 0 ? `${r.stdout ?? ""}`.trim() : undefined;
 }
 
 /** Ejecuta la CLI de SmartOrch (comando `smartorch` o `python -m smartorch.cli`). */
@@ -65,27 +53,15 @@ export function runSmartorchCli(args: string[]): {
   ok: boolean;
   output: string;
 } {
-  const finder = process.platform === "win32" ? "where" : "which";
-  const hasCli = run(finder, ["smartorch"]) !== undefined;
-  const cmd = hasCli ? "smartorch" : py();
-  const full = (hasCli ? args : ["-m", "smartorch.cli", ...args]).map((a) =>
-    /[\s"]/.test(a) ? `"${a.replace(/"/g, '\\"')}"` : a,
+  const hasCli = hasCommand("smartorch");
+  const r = runSync(
+    hasCli ? "smartorch" : py(),
+    hasCli ? args : ["-m", "smartorch.cli", ...args],
+    { timeout: 15 * 60 * 1000, env: { ...process.env, PYTHONIOENCODING: "utf-8" } },
   );
-  try {
-    const r = child_process.spawnSync(cmd, full, {
-      timeout: 15 * 60 * 1000,
-      shell: true,
-      encoding: "utf8",
-      env: { ...process.env, PYTHONIOENCODING: "utf-8" },
-    });
-    // eslint-disable-next-line no-control-regex
-    const clean = `${r.stdout ?? ""}${r.stderr ?? ""}`
-      .replace(/\x1b\[[0-9;]*m/g, "")
-      .trim();
-    return { ok: r.status === 0, output: clean };
-  } catch (e: any) {
-    return { ok: false, output: String(e?.message ?? e) };
-  }
+  // eslint-disable-next-line no-control-regex
+  const clean = `${r.stdout ?? ""}${r.stderr ?? ""}`.replace(/\x1b\[[0-9;]*m/g, "").trim();
+  return { ok: r.status === 0, output: clean || (r.error?.message ?? "") };
 }
 
 /** Detiene el servidor que SmartOrch abrio en su terminal integrada. */
@@ -139,7 +115,7 @@ export function findServerDir(): string | undefined {
   }
   const pkg = run(py(), [
     "-c",
-    '"import smartorch,os;print(os.path.dirname(os.path.dirname(smartorch.__file__)))"',
+    "import smartorch,os;print(os.path.dirname(os.path.dirname(smartorch.__file__)))",
   ]);
   if (pkg && fileExists(path.join(pkg, "run.py"))) return pkg;
   return undefined;
@@ -150,8 +126,7 @@ function nativeLaunch(): ServerLaunch | undefined {
   if (configured && fileExists(configured)) {
     return { cmd: py(), args: [configured], shell: false };
   }
-  const finder = process.platform === "win32" ? "where" : "which";
-  if (run(finder, ["smartorch"]) !== undefined) {
+  if (hasCommand("smartorch")) {
     // -y: ver nota en la rama "wsl" de abajo — sin esto, la terminal se queda esperando
     // un [S/n] que la extensión nunca puede responder, y el arranque "falla" por timeout.
     return { cmd: "smartorch", args: ["serve", "-y"], shell: true };
@@ -160,7 +135,7 @@ function nativeLaunch(): ServerLaunch | undefined {
   if (dir) {
     return { cmd: py(), args: [path.join(dir, "run.py")], shell: false };
   }
-  if (run(py(), ["-c", '"import smartorch"']) !== undefined) {
+  if (run(py(), ["-c", "import smartorch"]) !== undefined) {
     return {
       cmd: py(),
       args: ["-m", "smartorch.cli", "serve", "-y"],
@@ -256,18 +231,26 @@ export function detectRuntimes(): RuntimeOption[] {
   return options;
 }
 
-/** Apunta los modelos de ~/.continue/config.yaml (los de SmartOrch) a otra URL. */
-function patchContinueApiBase(apiUrl: string) {
+/**
+ * Apunta los modelos de SmartOrch en ~/.continue/config.yaml a otra URL. Solo los que usaban la
+ * anterior: los de otros proveedores (api.openai.com/v1…) llevan su propia clave y no se tocan.
+ */
+function patchContinueApiBase(previous: string, apiUrl: string) {
   const file = path.join(os.homedir(), ".continue", "config.yaml");
   if (!fileExists(file)) return;
   const text = fs.readFileSync(file, "utf8");
-  const next = text.replace(/^(\s*apiBase:\s*)\S+\/v1\s*$/gm, `$1${apiUrl}`);
+  const ours = new Set([previous.replace(/\/+$/, ""), LOCAL_API, LOCAL_API.replace("localhost", "127.0.0.1")]);
+  const next = text.replace(
+    /^([ \t]*(?:-[ \t]+)?apiBase:[ \t]*)(["']?)([^\s"']+)\2[ \t]*$/gm,
+    (line, key: string, quote: string, url: string) =>
+      ours.has(url.replace(/\/+$/, "")) ? `${key}${quote}${apiUrl}${quote}` : line,
+  );
   if (next !== text) fs.writeFileSync(file, next, "utf8");
 }
 
 export async function selectRuntime(id: RuntimeId, remoteUrl?: string) {
   const target = vscode.ConfigurationTarget.Global;
-  await cfg().update("runtime", id, target);
+  const previous = cfg().get<string>("apiUrl", LOCAL_API);
   if (id === "remote") {
     const url = (remoteUrl ?? "").trim().replace(/\/+$/, "");
     if (!/^https?:\/\//.test(url)) {
@@ -277,15 +260,17 @@ export async function selectRuntime(id: RuntimeId, remoteUrl?: string) {
       return;
     }
     const apiUrl = url.endsWith("/v1") ? url : `${url}/v1`;
+    await cfg().update("runtime", id, target);
     await cfg().update("apiUrl", apiUrl, target);
-    patchContinueApiBase(apiUrl);
+    patchContinueApiBase(previous, apiUrl);
     vscode.window.showInformationMessage(
       `SmartOrch: usando servidor remoto ${apiUrl}`,
     );
     return;
   }
-  await cfg().update("apiUrl", "http://localhost:8080/v1", target);
-  patchContinueApiBase("http://localhost:8080/v1");
+  await cfg().update("runtime", id, target);
+  await cfg().update("apiUrl", LOCAL_API, target);
+  patchContinueApiBase(previous, LOCAL_API);
 }
 
 export async function startSmartOrchServer(
@@ -324,8 +309,6 @@ export async function startSmartOrchServer(
     5000,
   );
   // Terminal integrada: se ven los logs sin salir de VS Code
-  const quote = (a: string) => (/\s/.test(a) ? `"${a}"` : a);
-  const commandLine = [launch.cmd, ...launch.args.map(quote)].join(" ");
   const existing = vscode.window.terminals.find(
     (t) => t.name === "SmartOrch Server",
   );
@@ -336,7 +319,7 @@ export async function startSmartOrchServer(
     env: runtime === "native" ? ollamaEnv() : undefined,
     iconPath: new vscode.ThemeIcon("server"),
   });
-  term.sendText(commandLine);
+  term.sendText(commandLine(launch.cmd, launch.args));
   // En arranque automático no robamos foco ni abrimos el panel de terminal;
   // solo lo mostramos cuando el usuario lo pidió explícitamente (force).
   if (force) term.show(true);
