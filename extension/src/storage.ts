@@ -43,6 +43,40 @@ export function isOllamaInstalled(): boolean {
   return exe !== "ollama" ? fs.existsSync(exe) : hasCommand("ollama");
 }
 
+/** URL de Ollama remoto configurada por el usuario (env o smartorch.conf). */
+export function remoteOllamaUrl(): string | undefined {
+  const env = process.env.OLLAMA_URL;
+  if (env && !env.includes("localhost") && !env.includes("127.0.0.1")) {
+    return env;
+  }
+  const confPath = path.join(os.homedir(), ".config", "environment.d", "smartorch.conf");
+  try {
+    const lines = fs.readFileSync(confPath, "utf8").split("\n");
+    for (const line of lines) {
+      const m = line.match(/^OLLAMA_URL\s*=\s*(.+)/);
+      if (m) {
+        const url = m[1].trim();
+        if (!url.includes("localhost") && !url.includes("127.0.0.1")) return url;
+      }
+    }
+  } catch { /* no config file */ }
+  return undefined;
+}
+
+/** Pregunta al usuario si quiere usar Ollama remoto o instalar local. */
+export async function askOllamaLocation(): Promise<"remote" | "local" | "cancel"> {
+  const remote = remoteOllamaUrl();
+  if (!remote) return "local";
+  const choice = await vscode.window.showQuickPick(
+    [
+      { label: "Usar Ollama remoto", description: remote, value: "remote" as const },
+      { label: "Instalar Ollama local", description: "Descarga e instala en esta máquina", value: "local" as const },
+    ],
+    { placeHolder: "Se detectó un Ollama remoto configurado. ¿Cuál quieres usar?" },
+  );
+  return choice?.value ?? "cancel";
+}
+
 export function freeGb(target: string): number | undefined {
   let dir = target;
   while (dir && !fs.existsSync(dir)) {
