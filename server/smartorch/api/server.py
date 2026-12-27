@@ -9,6 +9,8 @@ Endpoints:
   GET  /smartorch/status       → estado interno detallado
   POST /smartorch/index        → indexar/reindexar directorio
 """
+import base64
+import hashlib
 import os
 import time
 import uuid
@@ -21,6 +23,7 @@ from fastapi import FastAPI, HTTPException, Depends, Header, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.datastructures import MutableHeaders
 from starlette.concurrency import iterate_in_threadpool
 from pydantic import BaseModel
 from typing import Optional
@@ -103,6 +106,37 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+
+
+def _csp(script: str = "'self'") -> str:
+    return (f"default-src 'none'; script-src {script}; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; "
+            "connect-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+
+
+class SecurityHeaders:
+    """Cabeceras de seguridad en todas las respuestas. ASGI puro: no interfiere con el streaming."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+
+        async def send_with_headers(message):
+            if message["type"] == "http.response.start":
+                headers = MutableHeaders(scope=message)
+                headers.setdefault("X-Content-Type-Options", "nosniff")
+                headers.setdefault("X-Frame-Options", "DENY")
+                headers.setdefault("Referrer-Policy", "no-referrer")
+                headers.setdefault("Content-Security-Policy", "frame-ancestors 'none'")
+            await send(message)
+
+        await self.app(scope, receive, send_with_headers)
+
+
+app.add_middleware(SecurityHeaders)
+
 STATIC_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "ui", "static")
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
@@ -177,7 +211,7 @@ class IndexRequest(BaseModel):
 # ── Rutas básicas ─────────────────────────────────────────────────────────────
 @app.get("/", include_in_schema=False)
 async def web_ui():
-    return FileResponse(os.path.join(STATIC_DIR, "index.html"), headers={"Cache-Control": "no-cache"})
+    return FileResponse(os.path.join(STATIC_DIR, "index.html"), headers={"Cache-Control": "no-cache", "Content-Security-Policy": _csp()})
 
 
 _TRUSTED_HOSTS = {"localhost", "127.0.0.1", "[::1]", "::1"}
@@ -203,7 +237,7 @@ async def ui_config(request: Request):
 
 @app.get("/smartorch/dashboard", response_class=HTMLResponse, include_in_schema=False)
 async def dashboard():
-    return _DASHBOARD_HTML
+    return HTMLResponse(_DASHBOARD_HTML, headers={"Content-Security-Policy": _csp(_DASHBOARD_SCRIPT_HASH)})
 
 @app.get("/health")
 async def health():
@@ -679,7 +713,10 @@ async def save_cloud_config(body: CloudConfigUpdate):
     if "providers" in patch:
         patch["providers"] = {pid: (p if p is None else {k: v for k, v in p.items() if v is not None})
                               for pid, p in patch["providers"].items()}
-    saved = await asyncio.to_thread(cloud_settings.save, patch)
+    try:
+        saved = await asyncio.to_thread(cloud_settings.save, patch)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
     return {"status": "ok", "provider": providers.current_provider(),
             "configured": list(saved.get("providers", {}))}
 
@@ -695,8 +732,12 @@ async def discover_models(provider_id: Optional[str] = None, base_url: Optional[
     free_filter = None
     if provider_id:
         saved = cloud_settings.load()["providers"].get(provider_id, {})
-        base_url = base_url or saved.get("base_url", "")
-        api_key  = api_key or saved.get("api_key", "")
+        saved_url = saved.get("base_url", "")
+        base_url = base_url or saved_url
+        if not api_key and saved.get("api_key"):
+            if not cloud_settings.same_origin(base_url, saved_url):
+                raise HTTPException(status_code=400, detail="La API key guardada es de otro servidor: escríbela de nuevo para usar esta dirección.")
+            api_key = saved["api_key"]
         entry = next((p for p in cloud_settings.PROVIDER_CATALOG if p["id"] == provider_id), None)
         free_filter = entry.get("free_filter") if entry else None
     if not base_url or not api_key:
@@ -1337,6 +1378,9 @@ setInterval(loadMetrics,10000);
 </script>
 </body>
 </html>"""
+
+_DASHBOARD_SCRIPT_HASH = "'sha256-" + base64.b64encode(hashlib.sha256(
+    _DASHBOARD_HTML.split("<script>", 1)[1].split("</script>", 1)[0].encode("utf-8")).digest()).decode() + "'"
 
 
 def start():

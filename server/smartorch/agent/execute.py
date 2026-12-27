@@ -325,9 +325,11 @@ def _execute(st: RunState, specs: list[dict], name: str, args: dict, tag, depth:
     network = T.is_network(name)
     mutating = T.is_mutating(name)
     preview = ""
-    if network:
-        preview = f'Buscar en internet: "{args.get("query", "")}"' if name == "web_search" else f'Leer la página: {args.get("url", "")}'
-    elif mutating:
+    if name == "web_search":
+        preview = f'Buscar en internet: "{args.get("query", "")}"'
+    elif name == "web_fetch":
+        preview = f'Leer la página: {args.get("url", "")}'
+    elif mutating or network:
         try:
             preview = T.preview(st.sandbox, name, args)
             reason = T.check_command(args.get("command", "")) if name == "run_command" else None
@@ -348,7 +350,7 @@ def _execute(st: RunState, specs: list[dict], name: str, args: dict, tag, depth:
         (st.approval == "auto_edits" and name in edit_tools)
         or (st.approval == "auto" and (name in edit_tools + exec_tools or network))
         or perm == "allow"
-    ) and (mutating or network)
+    ) and (mutating or network) and name not in T.PENTEST_TOOLS  # un escaneo activo nunca va sin preguntar
     needs_approval = (mutating or network) and not auto_ok and not blocked
 
     extra: dict = {}
@@ -388,11 +390,15 @@ def _execute(st: RunState, specs: list[dict], name: str, args: dict, tag, depth:
             existed_before[target] = target.exists()
             _snapshot_file(st, target)
     try:
-        if network:
+        if name in ("web_search", "web_fetch"):
             outcome = _run_web(name, args)
+        elif name == "platform_audit" and not W.enabled():
+            outcome = T.ToolOutcome(False, "El acceso web está desactivado en este servidor (SMARTORCH_WEB=0).")
         else:
             fn = T.TOOLS[name]
             outcome = fn(st.sandbox, **args)
+            if network and outcome.ok:  # banners y cabeceras los escribe el objetivo
+                outcome = T.ToolOutcome(True, W.wrap_untrusted(outcome.output, name))
     except TypeError:
         outcome = T.ToolOutcome(False, f"Error: argumentos inválidos para {name}. {_usage(name, specs)}")
     except (T.SandboxError, W.WebError, ValueError, OSError) as e:

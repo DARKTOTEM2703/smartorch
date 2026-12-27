@@ -178,7 +178,10 @@ function parseSse(onEvent) {
 const webTransport = {
   async request(path, opts = {}) {
     const r = await fetch(path, { ...opts, headers: { "Authorization": `Bearer ${state.key}`, "Content-Type": "application/json", ...(opts.headers || {}) } });
-    if (!r.ok) throw new Error(`${r.status} ${r.statusText}`);
+    if (!r.ok) {
+      const detail = await r.json().then((d) => d.detail, () => null);
+      throw new Error(`${r.status} ${typeof detail === "string" ? detail : r.statusText}`);
+    }
     return (r.headers.get("content-type") || "").includes("json") ? r.json() : r.text();
   },
   async stream(path, body, onEvent, signal) {

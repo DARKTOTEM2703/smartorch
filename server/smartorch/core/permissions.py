@@ -34,8 +34,9 @@ _READ = {"list_files", "glob", "read_file", "search_text", "symbol_context", "to
          "process_status", "diagnostics", "web_inspect", "ask_user"}
 _EDIT = {"write_file", "edit_file", "multi_replace", "edit_function", "append_file",
          "add_to_class", "add_test", "replace_in_files", "apply_patch"}
-_BASH = {"run_command", "run_tests", "process_stop"}
-_WEB = {"web_search", "web_fetch"}
+_BASH = {"run_command", "run_tests", "process_stop", "nmap_scan", "gobuster_scan", "ffuf_scan",
+         "sqlmap_scan", "nikto_scan", "nuclei_scan", "trivy_scan", "diagnostics_exec"}
+_WEB = {"web_search", "web_fetch", "platform_audit"}
 
 _cache: dict[str, tuple[float, dict]] = {}
 

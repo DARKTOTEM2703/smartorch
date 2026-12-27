@@ -1,7 +1,12 @@
 """Detección de secretos hardcodeados — regex pura, sin dependencias externas."""
+import fnmatch
 import os
 import re
 from pathlib import Path
+
+# Archivos que ni el agente ni los índices leen: su contenido acabaría en el contexto del modelo.
+SENSITIVE_PATTERNS = (".env", ".env.*", "*.pem", "*.key", "id_rsa*", "id_ed25519*", "*.pfx", "*.p12",
+                      "credentials*", "*.kdbx", "*.keystore", ".npmrc", ".pypirc", ".netrc")
 
 SECRET_PATTERNS = [
     ("AWS Access Key",       re.compile(r"AKIA[0-9A-Z]{16}")),
@@ -28,6 +33,21 @@ TEXT_EXTS = {".py", ".js", ".ts", ".tsx", ".jsx", ".json", ".yaml", ".yml", ".to
              ".cs", ".php", ".html", ".xml", ".md", ".txt"}
 
 
+_NAME = re.compile(r"([A-Za-z_][\w.-]{0,50})[\"']?\s*[:=]")
+
+
+def is_sensitive_name(name: str) -> bool:
+    return any(fnmatch.fnmatch(name.lower(), pat) for pat in SENSITIVE_PATTERNS)
+
+
+def _redacted(line: str) -> str:
+    """Solo el nombre de la variable: el resto de la línea puede contener más partes del secreto."""
+    m = _NAME.search(line)
+    if not m or any(p.search(m.group(1)) for _, p in SECRET_PATTERNS):
+        return "[oculto]"
+    return f"{m.group(1)} = [oculto]"
+
+
 def scan_file(path: str) -> list[dict]:
     p = Path(path)
     if p.suffix.lower() in EXCLUDE_EXTS:
@@ -45,7 +65,7 @@ def scan_file(path: str) -> list[dict]:
                     "file": str(path),
                     "line": line_num,
                     "type": name,
-                    "snippet": line.strip()[:120],
+                    "snippet": _redacted(line),
                 })
     return findings
 
@@ -59,7 +79,7 @@ def scan_project(root: str, exclude_patterns: list[str] | None = None) -> dict:
         dirnames[:] = [d for d in dirnames if d not in EXCLUDE_DIRS and not d.startswith(".")]
         for fname in filenames:
             fpath = Path(dirpath) / fname
-            if fpath.suffix.lower() in EXCLUDE_EXTS:
+            if fpath.is_symlink() or fpath.suffix.lower() in EXCLUDE_EXTS:
                 continue
             if fpath.suffix and fpath.suffix.lower() not in TEXT_EXTS:
                 try:

@@ -15,8 +15,11 @@ igual que en OpenCode/OpenRouter: no hay que tocar código para sumar un proveed
 """
 from __future__ import annotations
 import json
+import os
+import tempfile
 import threading
 from pathlib import Path
+from urllib.parse import urlsplit
 
 _lock = threading.Lock()
 _cache: tuple[float, dict] | None = None
@@ -171,11 +174,39 @@ def _env_defaults() -> dict:
     return out
 
 
+def same_origin(a: str, b: str) -> bool:
+    """Mismo esquema, host y puerto: una key guardada solo vale para el servidor al que se le dio."""
+    if a.strip() == b.strip():
+        return bool(a.strip())
+    try:
+        x, y = urlsplit(a.strip()), urlsplit(b.strip())
+        ports = {"http": 80, "https": 443}
+        return (bool(x.hostname) and (x.scheme, x.hostname, x.port or ports.get(x.scheme))
+                == (y.scheme, y.hostname, y.port or ports.get(y.scheme)))
+    except ValueError:
+        return False
+
+
+def _write_private(path: Path, text: str) -> None:
+    """Escritura atómica legible solo por el dueño (mkstemp crea el archivo con 0600)."""
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=path.name, suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(text)
+        os.replace(tmp, path)
+    except BaseException:
+        os.unlink(tmp)
+        raise
+
+
 def load() -> dict:
     global _cache
     p = _path()
     try:
-        mtime = p.stat().st_mtime
+        info = p.stat()
+        mtime = info.st_mtime
+        if os.name == "posix" and info.st_mode & 0o077:
+            p.chmod(0o600)  # archivo creado por una versión anterior
     except OSError:
         mtime = 0.0
     cached = _cache
@@ -216,6 +247,10 @@ def save(patch: dict) -> dict:
                 current["active_provider"] = next(iter(current["providers"]), "")
         else:
             existing = current["providers"].get(pid, {})
+            new_url = data.get("base_url")
+            if (existing.get("api_key") and new_url and not data.get("api_key")
+                    and not same_origin(new_url, existing.get("base_url", ""))):
+                raise ValueError("Al cambiar el servidor de un proveedor hay que volver a escribir su API key.")
             merged_entry = {**existing, **{k: v for k, v in data.items() if v not in (None, "")}}
             merged_entry.setdefault("label", pid)
             merged_entry.setdefault("free", False)
@@ -225,7 +260,7 @@ def save(patch: dict) -> dict:
         current["cloud_mode"] = "auto"  # el proveedor forzado ya no existe: degrada a híbrido
     p = _path()
     with _lock:
-        p.write_text(json.dumps(current, indent=2, ensure_ascii=False), encoding="utf-8")
+        _write_private(p, json.dumps(current, indent=2, ensure_ascii=False))
     _cache = None
     return current
 

@@ -415,6 +415,7 @@
         },
         "smartorch.apiKey": {
           "type": "string",
+          "scope": "machine",
           "default": "smartorch-local-key",
           "description": "API key del servidor SmartOrch (SMARTORCH_API_KEY)."
         },
