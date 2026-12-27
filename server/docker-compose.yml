@@ -14,7 +14,8 @@ services:
     container_name: smartorch-ollama
     restart: unless-stopped
     ports:
-      - "11434:11434"
+      # Solo este equipo: Ollama no pide contraseña. Los demás servicios usan la red interna.
+      - "127.0.0.1:11434:11434"
     volumes:
       - ollama_data:/root/.ollama
     environment:
@@ -58,7 +59,8 @@ services:
       ollama:
         condition: service_healthy
     ports:
-      - "8080:8080"
+      # Solo este equipo. Para la red: SMARTORCH_BIND=0.0.0.0 y una SMARTORCH_API_KEY propia.
+      - "${SMARTORCH_BIND:-127.0.0.1}:8080:8080"
     volumes:
       - smartorch_db:/app/.smartorch_db
       # Monta tu workspace para que SmartOrch lo indexe:
@@ -67,7 +69,8 @@ services:
       - OLLAMA_URL=http://ollama:11434
       - SMARTORCH_HOST=0.0.0.0
       - SMARTORCH_PORT=8080
-      - SMARTORCH_API_KEY=smartorch-local-key
+      - SMARTORCH_PUBLISHED_HOST=${SMARTORCH_BIND:-127.0.0.1}
+      - SMARTORCH_API_KEY=${SMARTORCH_API_KEY:-smartorch-local-key}
       - MODEL_CHAT=hermes3:8b
       - MODEL_CODE=qwen2.5-coder:7b
       - MODEL_AGENT=hermes3:8b

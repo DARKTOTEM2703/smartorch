@@ -46,7 +46,11 @@ python install.py --no-server                 # instalar todo sin arrancar el se
 | 16+ GB   | `qwen2.5-coder:32b`        | Máxima calidad                 |
 | CPU only | `qwen2.5-coder:1.5b`       | Lento pero funciona            |
 
-El sistema usa automáticamente un modelo draft (1.5b) para self-critique y PRM, independiente del modelo principal.
+`install.py` elige por RAM total (≥46 GB → 32B · ≥15 → 14B · ≥10 → 7B · menos → 1.5B) y guarda la elección en `~/.smartorch/models.json`, que el servidor lee al arrancar. Las variables `MODEL_*` tienen prioridad.
+
+El modelo instalado se usa en todos los roles (incluida la autocrítica): así solo hay uno en memoria.
+
+Para gastar menos memoria con contextos largos, arranca Ollama con `OLLAMA_FLASH_ATTENTION=1` y `OLLAMA_KV_CACHE_TYPE=q8_0`. Comprueba la calidad con tu modelo: Ollama advierte que la familia Qwen2 puede ser más sensible.
 
 ---
 
@@ -96,7 +100,7 @@ SmartOrch puede trabajar en tres modos, visibles y elegibles desde la web (modal
 | Modo         | Comportamiento                                              |
 |--------------|-------------------------------------------------------------|
 | `local`      | Solo Ollama — nada sale de tu máquina (default)             |
-| `hibrido`    | Local; usa cloud solo cuando la carga local se satura       |
+| `hibrido`    | Local; usa cloud cuando la carga local se satura. Con `SMARTORCH_CLOUD_ON_FAIL=1`, también si el agente agota sus intentos con tests en rojo |
 | `proveedor`  | Siempre usa el proveedor cloud marcado como activo          |
 
 Si el proveedor activo falla (key caída, límite, timeout), SmartOrch prueba el siguiente proveedor configurado y, si no queda ninguno, cae a Ollama local. Los proveedores sin key, base URL o modelo se omiten.
@@ -237,7 +241,9 @@ smartorch-project/
 
 | Técnica                  | Descripción                                              |
 |--------------------------|----------------------------------------------------------|
-| **Self-critique**        | El modelo 1.5b evalúa la solución con rúbricas por tipo de tarea |
+| **Self-critique**        | Evalúa la solución con rúbricas por tipo de tarea, solo si los tests no la han demostrado ya |
+| **Herramientas bajo demanda** | El agente local recibe solo las herramientas que la petición necesita; si pide otra permitida, se le entrega |
+| **Contexto único**       | Todas las llamadas locales usan el mismo `num_ctx`: Ollama no recarga el modelo |
 | **PRM**                  | En bugfixes difíciles compara candidatos y elige el mejor |
 | **Structured reasoning** | Prompts estructurados fuerzan causa-raíz → cambio mínimo |
 | **Few-shot dinámico**    | Inyecta ejemplos similares exitosos del historial         |
@@ -400,6 +406,20 @@ Documentación interactiva completa: `http://localhost:8080/docs`
 
 ---
 
+## Servidores MCP
+
+El agente usa las herramientas de los servidores MCP (stdio) definidos en `.smartorch/mcp.json` del proyecto:
+
+```json
+{"mcpServers": {"files": {"command": "npx", "args": ["-y", "@modelcontextprotocol/server-filesystem", "."]}}}
+```
+
+- **Permiso para arrancar:** si `mcp.json` ya venía en el proyecto, el agente pregunta antes de ejecutar su comando. La aprobación se guarda en `~/.smartorch/mcp_trust.json` y se vuelve a pedir si el comando cambia. Los que añades tú desde VS Code ya cuentan como aprobados.
+- **Permiso para usar:** cada llamada pide aprobación, salvo en modo `auto` o con `"mcp": "allow"` en `.smartorch/permissions.json`. En modo plan y solo lectura no se ofrecen.
+- **Límites:** con un modelo local se ofrecen como máximo 8 herramientas, las más parecidas a la petición. Lo que cambie una herramienta MCP no se puede deshacer con `smartorch undo`. Los subagentes no las usan.
+
+---
+
 ## Variables de entorno
 
 | Variable              | Descripción                           | Default                        |
@@ -407,10 +427,17 @@ Documentación interactiva completa: `http://localhost:8080/docs`
 | `SMARTORCH_DATA_DIR`  | Carpeta de datos (historial, RAG)     | `~/.smartorch`                 |
 | `SMARTORCH_HOST`      | Host de escucha                       | `127.0.0.1`                    |
 | `SMARTORCH_PORT`      | Puerto del servidor                   | `8080`                         |
-| `SMARTORCH_API_KEY`   | Key de la API (Bearer)                | `smartorch-local-key`          |
+| `SMARTORCH_API_KEY`   | Key de la API (Bearer). Obligatorio cambiarla si `SMARTORCH_HOST` no es local: con la de por defecto el servidor no arranca | `smartorch-local-key` |
+| `SMARTORCH_CLOUD_ON_FAIL` | `1` = en modo híbrido, usar la nube si el agente local agota sus intentos y los tests siguen fallando | `0` |
+| `SMARTORCH_MCP_TIMEOUT` | Espera máxima de un servidor MCP (s) | `60` |
 | `OLLAMA_URL`          | URL de Ollama                         | `http://localhost:11434`       |
 | `OLLAMA_NUM_GPU`      | Capas en GPU (-1 = auto, 0 = CPU)     | `-1`                           |
 | `OLLAMA_KEEP_ALIVE`   | Segundos con el modelo cargado        | `300`                          |
+| `OLLAMA_NUM_CTX`      | Contexto de todas las llamadas locales | `8192` con <12 GB de RAM, si no `12288` |
+| `OLLAMA_TIMEOUT`      | Espera máxima de una respuesta local (s) | `600`                       |
+| `CACHE_TTL`           | Validez de la caché de respuestas (s) | `900`                          |
+| `SMARTORCH_EXTRA_PASSES` | `1` = pasadas previas (scratchpad, ensemble, borrador) | `0`        |
+| `SPECULATIVE`         | `true` = borrador + reescritura en el chat | `false`                   |
 | `CLOUD_PROVIDER`      | `auto` \| `ollama` \| `<provider_id>` | `auto`                         |
 | `CLOUD_CONTEXT_TOKENS` | Contexto asumido para proveedores cloud sin `context_window` | `65536`        |
 | `AGENT_MAX_STEPS`     | Tope de pasos del agente (`0` = el del esfuerzo) | `0`                 |
@@ -418,8 +445,8 @@ Documentación interactiva completa: `http://localhost:8080/docs`
 | `SMARTORCH_MAX_TOKENS_PER_TASK` | Tope de tokens por ejecución del agente (`0` = sin límite) | `2000000` |
 | `SMARTORCH_MAX_TOKENS_PER_DAY`  | Tope de tokens cloud por día (`0` = sin límite) | `0`       |
 | `SMARTORCH_BUDGET_WARN_PCT`     | Aviso al alcanzar este % del presupuesto de tarea | `80`  |
-| `MODEL_CODE` / `MODEL_AGENT` / `MODEL_CHAT` | Modelos por rol | `qwen2.5-coder:14b` |
-| `MODEL_COMPRESS` / `MODEL_DRAFT`            | Compresión / draft             | `qwen2.5-coder:7b` / `1.5b` |
+| `MODEL_CODE` / `MODEL_AGENT` / `MODEL_CHAT` | Modelos por rol | el de `models.json`, o según la RAM (máx. 14B) |
+| `MODEL_COMPRESS` / `MODEL_DRAFT`            | Compresión / draft             | el de `models.json`, o `7b` / `1.5b` |
 
 ---
 

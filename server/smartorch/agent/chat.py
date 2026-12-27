@@ -2,12 +2,11 @@
 import json
 import logging
 import time
-import urllib.error
 import urllib.request
 from typing import Optional
 
-from smartorch.config import OLLAMA_URL
-from smartorch.core import effort as effort_mod, model_roles, providers
+from smartorch.config import KEEP_ALIVE, OLLAMA_TIMEOUT, OLLAMA_URL
+from smartorch.core import effort as effort_mod, model_roles, ollama_client, providers
 from smartorch.agent.state import RunState
 
 
@@ -15,32 +14,34 @@ logger = logging.getLogger(__name__)
 
 
 def _chat(model: str, messages: list[dict], specs: list[dict], eff: "effort_mod.Effort",
-          session_id: Optional[str] = None, role: Optional[str] = None) -> dict:
+          session_id: Optional[str] = None, role: Optional[str] = None, force_cloud: bool = False) -> dict:
     """Un turno del modelo. El mensaje trae `_provider`/`_model` para que el bucle avise si salio de la maquina."""
     token = model_roles.set_role(role) if role else None
     try:
-        target = providers.cloud_target(effort=eff.name)
+        target = providers.cloud_target(effort=eff.name, force=force_cloud)
         if target:
             try:
                 return providers.cloud_agent_chat(target, messages, specs, eff.num_predict, session_id=session_id,
                                                   effort=eff.name)
             except ConnectionError as e:
+                if force_cloud:
+                    raise  # el modelo local ya agotó sus intentos: repetirlos no aporta
                 logger.warning(f"[AGENT] {target[0]} fallo ({e}); sigo en local")
     finally:
         if token is not None:
             model_roles.reset_role(token)
     t0 = time.time()
     payload = json.dumps({
-        "model": model, "messages": messages, "tools": specs, "stream": False,
-        "options": {"temperature": 0.2, "num_ctx": eff.num_ctx, "num_predict": eff.num_predict},
+        "model": model, "messages": messages, "tools": specs, "stream": False, "keep_alive": KEEP_ALIVE,
+        "options": ollama_client.base_options(temperature=0.2, num_predict=eff.num_predict),
     }).encode()
     req = urllib.request.Request(f"{OLLAMA_URL}/api/chat", data=payload, headers={"Content-Type": "application/json"})
     try:
-        with urllib.request.urlopen(req, timeout=300) as resp:
+        with urllib.request.urlopen(req, timeout=OLLAMA_TIMEOUT) as resp:
             data = json.loads(resp.read().decode())
-    except urllib.error.URLError as e:
+    except OSError as e:  # URLError, TimeoutError y conexión cortada
         providers.record_call("ollama", model, error=str(e))
-        raise ConnectionError(f"Ollama no disponible en {OLLAMA_URL}. ¿Está corriendo?") from e
+        raise ollama_client.connection_error(e, model) from e
     providers.record_call("ollama", model, {"total_duration_ms": round((time.time() - t0) * 1000),
                                             "prompt_tokens": data.get("prompt_eval_count", 0),
                                             "completion_tokens": data.get("eval_count", 0)})
@@ -51,30 +52,36 @@ def _chat(model: str, messages: list[dict], specs: list[dict], eff: "effort_mod.
 
 
 def _chat_json(model: str, messages: list[dict], schema: dict, eff: "effort_mod.Effort",
-               session_id: Optional[str] = None, role: Optional[str] = None) -> str:
+               session_id: Optional[str] = None, role: Optional[str] = None, force_cloud: bool = False) -> str:
     """Respuesta restringida por un esquema JSON (Ollama la fuerza al decodificar; la nube solo garantiza JSON valido)."""
     token = model_roles.set_role(role) if role else None
     try:
-        target = providers.cloud_target(effort=eff.name)
+        target = providers.cloud_target(effort=eff.name, force=force_cloud)
         if target:
             try:
                 return providers.cloud_agent_json(target, messages, eff.num_predict, session_id=session_id,
                                                   effort=eff.name)
             except ConnectionError as e:
+                if force_cloud:
+                    raise  # el modelo local ya agotó sus intentos: repetirlos no aporta
                 logger.warning(f"[AGENT] {target[0]} fallo ({e}); sigo en local")
     finally:
         if token is not None:
             model_roles.reset_role(token)
     payload = json.dumps({
-        "model": model, "messages": messages, "stream": False, "format": schema,
-        "options": {"temperature": 0.1, "num_ctx": eff.num_ctx, "num_predict": eff.num_predict},
+        "model": model, "messages": messages, "stream": False, "format": schema, "keep_alive": KEEP_ALIVE,
+        "options": ollama_client.base_options(temperature=0.1, num_predict=eff.num_predict),
     }).encode()
     req = urllib.request.Request(f"{OLLAMA_URL}/api/chat", data=payload, headers={"Content-Type": "application/json"})
     try:
-        with urllib.request.urlopen(req, timeout=300) as resp:
+        with urllib.request.urlopen(req, timeout=OLLAMA_TIMEOUT) as resp:
             return json.loads(resp.read().decode())["message"].get("content", "")
-    except urllib.error.URLError as e:
-        raise ConnectionError(f"Ollama no disponible en {OLLAMA_URL}. ¿Está corriendo?") from e
+    except OSError as e:  # URLError, TimeoutError y conexión cortada
+        raise ollama_client.connection_error(e, model) from e
+
+
+def cloud_kw(st: RunState) -> dict:
+    return {"force_cloud": True} if st.force_cloud else {}
 
 
 def _forced_calls(st: RunState, convo: list[dict], specs: list[dict], narration: str,
@@ -109,7 +116,8 @@ def _forced_calls(st: RunState, convo: list[dict], specs: list[dict], narration:
         messages = [m for m in convo if m.get("role") != "system" or m is convo[0]]
         messages += [{"role": "assistant", "content": narration or "Terminé."}, {"role": "user", "content": ask}]
     try:
-        data = json.loads(_chat_json(st.model, messages, schema, st.eff, session_id=st.session_id, role=st.role))
+        data = json.loads(_chat_json(st.model, messages, schema, st.eff, session_id=st.session_id, role=st.role,
+                                     **cloud_kw(st)))
     except (ValueError, ConnectionError):
         return []
     if completion_of is not None and data.get("complete", True):

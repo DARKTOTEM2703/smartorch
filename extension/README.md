@@ -1,10 +1,10 @@
-# SmartOrch — Local AI
+# SmartOrch — Local AI Assistant
 
 > **IA local de alto rendimiento. Sin pagar. Sin enviar tu código a la nube — a menos que tú lo actives.**
 
-SmartOrch convierte tu máquina en un asistente de IA completo usando modelos Ollama. Mismo pipeline que herramientas de pago (self-critique, PRM, RAG, structured reasoning) — corriendo en local.
+SmartOrch convierte tu máquina en un asistente de IA completo usando modelos Ollama. Mismo pipeline que herramientas de pago (self-critique, PRM, RAG, agente con herramientas, structured reasoning) — corriendo en local.
 
-**Versión**: 3.0.2
+**Versión**: 3.0.3
 
 ---
 
@@ -12,22 +12,39 @@ SmartOrch convierte tu máquina en un asistente de IA completo usando modelos Ol
 
 | Capacidad | Detalle |
 |---|---|
-| **Chat con streaming** | Respuestas en tiempo real con estado del pipeline |
-| **"Pensando…" plegable** | El razonamiento del modelo (p. ej. DeepSeek R1) se muestra en un bloque que puedes expandir/colapsar |
+| **Chat con streaming** | Respuestas en tiempo real con tarjetas colapsables para herramientas y aprobaciones |
+| **Agente con herramientas** | Lee, edita, ejecuta comandos, corre tests y navega la web — con aprobación del usuario |
+| **Subagentes** | Explorer, security auditor y más — se coordinan para tareas complejas |
+| **Dashboard web** | Panel de métricas, historial y estado del agente en `http://localhost:7777` |
 | **Autocompletado inline** | Sugerencias mientras escribes (como Copilot) |
 | **RAG automático** | Indexa tu workspace y recupera contexto relevante |
-| **Modos Local / Híbrido / Proveedor** | Elige si SmartOrch es 100% local, usa cloud solo al saturarse, o siempre usa tu proveedor cloud |
-| **Multi-proveedor cloud + fallback** | OpenCode Go, OpenRouter, OpenAI, Groq, DeepSeek… configurables desde la web o la CLI; si el proveedor activo falla, se prueba el siguiente y, si no hay ninguno, se cae a Ollama local |
-| **Self-critique + PRM** | Un modelo draft (1.5b) critica el resultado; el mejor candidato gana |
-| **Multi-pass refinement** | El código pasa por una segunda pasada de autocrítica antes de entregarse (esfuerzo máximo) |
+| **Modos Local / Híbrido / Proveedor** | 100% local, cloud solo al saturarse, o siempre cloud |
+| **Multi-proveedor cloud + fallback** | OpenRouter, OpenAI, Groq, DeepSeek… si el activo falla, prueba el siguiente |
+| **Self-critique + PRM** | Un modelo draft critica el resultado; el mejor candidato gana |
 | **Ensemble voting** | Dos modelos compiten — gana el mejor (esfuerzo máximo) |
-| **Menú contextual ⚡ SmartOrch** | Selecciona código → click derecho → comandos por tipo de tarea |
+| **Fine-tuning local** | Pipeline QLoRA para afinar modelos con tus propias trayectorias |
+| **Seguridad integrada** | YARA, Sigma, SAST, secret scan, dep audit, perfiles red/blue/audit |
+
+---
+
+## Agente
+
+SmartOrch incluye un agente que puede:
+
+- **Leer y buscar** archivos, símbolos y texto en tu proyecto
+- **Editar** archivos con diff preciso (edit_file, multi_replace, apply_patch)
+- **Ejecutar** comandos y tests con sandbox y aprobación
+- **Diagnosticar** errores de sintaxis y tipos
+- **Navegar la web** (búsqueda y lectura de páginas)
+- **Generar reportes** de seguridad con CWE/CVSS/MITRE ATT&CK
+
+El agente pide aprobación antes de ejecutar acciones que modifiquen archivos o ejecuten comandos. En modo `readonly` solo investiga.
 
 ---
 
 ## Modos de proveedor
 
-Desde la paleta de comandos (`Ctrl+Shift+P`): **SmartOrch: Modo de proveedor** — o desde la CLI (`smartorch modo local|hibrido|proveedor`):
+Desde la paleta de comandos (`Ctrl+Shift+P`): **SmartOrch: Modo de proveedor**
 
 | Modo | Comportamiento |
 |---|---|
@@ -35,11 +52,9 @@ Desde la paleta de comandos (`Ctrl+Shift+P`): **SmartOrch: Modo de proveedor** �
 | **Híbrido** | Local; cloud solo cuando la carga local se satura |
 | **Proveedor** | Siempre usa el proveedor cloud marcado como activo |
 
-El status bar muestra el modo actual.
-
 ---
 
-## Comandos slash disponibles
+## Comandos slash
 
 Selecciona código → click derecho → **⚡ SmartOrch**
 
@@ -55,8 +70,7 @@ Selecciona código → click derecho → **⚡ SmartOrch**
 | `/optimize` | Optimiza rendimiento y complejidad |
 | `/yara` | Genera regla YARA (ciberseguridad) |
 | `/sigma` | Genera regla Sigma (MITRE ATT&CK) |
-| `/c2` | Análisis C2/malware (educativo/defensivo) |
-| `/pentest` | Guía de pentest |
+| `/pentest` | Guía de pentest autorizado |
 | `/web` | Feature web React/FastAPI/Vue |
 | `/mobile` | Feature mobile Flutter/React Native |
 
@@ -77,10 +91,10 @@ SmartOrch detecta tu hardware y sugiere el stack óptimo:
 
 ## Requisitos
 
+- Python 3.10+
 - [Ollama](https://ollama.com) instalado y corriendo
-- Al menos un modelo descargado: `ollama pull qwen2.5-coder:7b`
-- El servidor SmartOrch corriendo: `smartorch serve`
-  (desde el repo: `cd server && pip install -e .` y luego `smartorch serve`, o simplemente `python run.py`)
+- Al menos un modelo: `ollama pull qwen2.5-coder:7b`
+- El servidor SmartOrch: `cd server && pip install -e . && smartorch serve`
 
 ---
 
@@ -98,8 +112,10 @@ SmartOrch detecta tu hardware y sugiere el stack óptimo:
 
 - **Privacidad total** — tu código nunca sale de tu máquina (modo `local`)
 - **Sin suscripción** — modelos abiertos, corre offline
-- **Especializado** — prompts SOLID/DRY, YARA, Sigma, C2 integrados
-- **Escalable** — mismo pipeline que herramientas enterprise, en local — o híbrido cloud cuando tú lo decidas
+- **Agente real** — lee, edita, ejecuta y verifica con aprobación
+- **Especializado** — SOLID/DRY, YARA, Sigma, pentest integrados
+- **Fine-tuning** — afina el modelo con las trayectorias de tu proyecto
+- **Escalable** — mismo pipeline que herramientas enterprise, en local
 
 ---
 
@@ -114,42 +130,33 @@ SmartOrch también se publica en [Open VSX](https://open-vsx.org/extension/smart
   cursor --install-extension smartorch.smartorch
   windsurf --install-extension smartorch.smartorch
   ```
-- **Manual**: descarga `smartorch-<versión>.vsix` y usa «Install from VSIX…» (o `code --install-extension smartorch-<versión>.vsix`).
-- Si tu fork apunta al Marketplace de Microsoft, instala el VSIX manualmente; el resto usa Open VSX por defecto.
-- **Requisitos**: Python 3.10+, Ollama y el servidor SmartOrch; el onboarding de la extensión te guía paso a paso.
+- **Manual**: descarga el `.vsix` y usa «Install from VSIX…».
+- **Requisitos**: Python 3.10+, Ollama y el servidor SmartOrch; el onboarding te guía paso a paso.
 
 ---
 
 ## Publicar (Marketplace + Open VSX)
 
-Un solo comando publica en **ambos registros**; salta el registry sin token o donde esa versión ya exista.
-
-```powershell
-$env:VSCE_PAT = "..."   # Azure DevOps PAT (Marketplace → Manage)
-$env:OVSX_PAT = "..."   # https://open-vsx.org/user-settings/tokens
+```bash
+export VSCE_PAT="..."   # Azure DevOps PAT
+export OVSX_PAT="..."   # https://open-vsx.org/user-settings/tokens
 
 cd extension
-npm run publish        # ambos
+npm run publish        # ambos registros
 npm run publish:vsce   # solo VS Code Marketplace
-npm run publish:ovsx   # solo Open VSX (VSCodium, Cursor, Windsurf, Antigravity)
+npm run publish:ovsx   # solo Open VSX
 ```
 
-- `--no-build` usa el VSIX de `dist/`; `--dry-run` muestra el plan sin publicar; `--verify` comprueba token/namespace.
-- Sube `version` en `package.json` antes de una release nueva: si ya existe en un registry, se salta.
-- En CI: define `VSCE_PAT` y `OVSX_PAT` en GitHub → Settings → Secrets → Actions; `release.yml` publica al empujar un tag `v*` (o a mano con *Run workflow*).
+- Sube `version` en `package.json` antes de una release nueva.
+- En CI: define `VSCE_PAT` y `OVSX_PAT` en GitHub Secrets; `release.yml` publica al empujar un tag `v*`.
 
-### Open VSX: Publisher Agreement (obligatorio)
+### Open VSX: Publisher Agreement (obligatorio, una sola vez)
 
-Si al publicar ves *“You must log in with an Eclipse Foundation account and sign a Publisher Agreement”*, falta un trámite legal de una sola vez:
-
-1. Crea una cuenta en https://accounts.eclipse.org/user/register e indica tu **GitHub Username** (el mismo con el que entras a open-vsx.org).
+1. Crea cuenta en https://accounts.eclipse.org/user/register con tu GitHub Username.
 2. Entra en https://open-vsx.org con GitHub.
-3. En https://open-vsx.org/user-settings/profile pulsa **Log in with Eclipse** y autoriza.
-4. En esa misma página pulsa **Show Publisher Agreement** → lee → **Agree**.
-5. Genera un token nuevo en https://open-vsx.org/user-settings/tokens y actualiza `OVSX_PAT`.
-6. El namespace se crea automáticamente con `ovsx create-namespace smartorch` (el script lo hace).
-
-No confundir con el **Eclipse Contributor Agreement (ECA)**: ese es para contribuir código a Eclipse, no para publicar.
+3. En https://open-vsx.org/user-settings/profile → **Log in with Eclipse** → autoriza.
+4. **Show Publisher Agreement** → lee → **Agree**.
+5. Genera token en https://open-vsx.org/user-settings/tokens → actualiza `OVSX_PAT`.
 
 ---
 

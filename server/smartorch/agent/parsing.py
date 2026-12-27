@@ -41,6 +41,18 @@ def _extract_calls(message: dict) -> list[dict]:
     return calls
 
 
+_CALL_TEXT = re.compile(r"<tool_call>.*?</tool_call>|```(?:json|tool_call)?\s*\{.*?\}\s*```", re.DOTALL)
+
+
+def _prose(content: str) -> str:
+    """Texto del mensaje sin las llamadas escritas como JSON (no son para el usuario ni para el historial)."""
+    text = _CALL_TEXT.sub("", content or "").strip()
+    try:
+        return "" if isinstance(json.loads(text), dict) else text
+    except ValueError:
+        return text
+
+
 def _calls_from_json_text(content: str) -> list[dict]:
     """{"name": ..., "arguments": {...}} escrito como texto. Solo herramientas conocidas."""
     calls: list[dict] = []

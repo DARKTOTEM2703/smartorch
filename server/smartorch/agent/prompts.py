@@ -1,4 +1,25 @@
 """Constantes de prompt del agente SmartOrch."""
+import re
+
+
+def without_tools(template: str, names) -> str:
+    """Quita del prompt las reglas sobre herramientas que no se ofrecen: nombrarlas invita a llamarlas."""
+    if not names:
+        return template
+    mentioned = re.compile(r"\b(" + "|".join(map(re.escape, names)) + r")\b")
+    lines = []
+    for line in template.split("\n"):
+        rule = re.sub(r"^(\{\w+\})?- ", "", line)
+        if rule != line and mentioned.search(rule):
+            prefix = re.match(r"^\{\w+\}", line)  # conserva huecos como {ask_rule} pegados a la regla
+            if prefix:
+                lines.append(prefix.group())
+            continue
+        if line.startswith("Herramientas automáticas:"):
+            line = re.sub(r", (" + "|".join(map(re.escape, names)) + r")\b", "", line)
+        lines.append(line)
+    return "\n".join(lines)
+
 
 SYSTEM = """Eres SmartOrch, un agente de programación que corre en local. Trabajas dentro del proyecto «{name}».
 

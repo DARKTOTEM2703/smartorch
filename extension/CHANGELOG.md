@@ -1,5 +1,12 @@
 # Changelog
 
+## [Sin publicar]
+- Chat rediseñado con los colores del tema de VS Code (oscuro, claro y alto contraste)
+- Pasos del agente en una línea, archivos cambiados con diff disponible también después de aplicarlos, y aprobaciones con cuenta regresiva
+- Si el servidor se apaga, la conversación se conserva y puedes iniciarlo desde el chat
+- La detección del servidor respeta `smartorch.apiUrl` (otro puerto u otro equipo)
+- `/pentest` se puede activar desde VS Code
+
 ## [3.0.3] — 2026-11-05
 - Proveedores cloud configurables desde la UI (DeepSeek, OpenRouter, Groq, Cerebras, Gemini, OpenCode Console/Go y cualquier API compatible con OpenAI), con descubrimiento de modelos en vivo y aviso cuando una respuesta sale de tu máquina
 - Panel de monitoreo: gauges de CPU/RAM/VRAM, historial de llamadas y auto-offload a cloud cuando la máquina se satura

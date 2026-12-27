@@ -84,12 +84,33 @@ def check_new_file(root, final):
     return "def " in read(root, "shop/stats.py") and "shop/stats.py" in final.replace("\\", "/") or "stats" in final.lower() and (root / "shop/stats.py").exists()
 
 
+def check_clamp(root, final):
+    ns: dict = {}
+    try:
+        exec(read(root, "store/numbers.py"), ns)
+        c = ns["clamp"]
+        return (c(5, 0, 3), c(-1, 0, 3), c(2, 0, 3)) == (3, 0, 2) and "clamp" in read(root, "tests/test_numbers.py") and tests_pass(root)
+    except Exception:
+        return False
+
+
+def check_timeout(root, final):
+    return "45" in final and "settings" in final.lower()
+
+
+# Tareas de contraste: no afinar el agente mirando estas; sirven para saber si una mejora generaliza.
+HELD_OUT = ["fix_stock", "fix_slug", "find_timeout", "add_clamp"]
+
 TASKS = [
     ("fix_divide", "calc", "Los tests de este proyecto fallan. Encuentra el bug y arréglalo.", check_fix_divide),
     ("add_function", "calc_ok", "Agrega a calc.py una función power(a, b) que devuelva a elevado a b, y un test para ella.", check_add_function),
     ("find_symbol", "shop", "¿En qué archivo se aplica el descuento y cómo se llama la función?", check_find_symbol),
     ("rename", "shop", "Renombra la función calc_total a compute_total en todo el proyecto, incluidos los tests, sin romper nada.", check_rename),
     ("explain", "shop", "Explícame qué hace este proyecto.", check_explain),
+    ("fix_stock", "store_stock", "Un test está fallando. Encuentra la causa y corrígela.", check_fix_divide),
+    ("fix_slug", "store_text", "slugify no genera bien las URLs y su test falla; arréglalo.", check_fix_divide),
+    ("find_timeout", "store", "¿Cuánto vale el tiempo de espera de las peticiones y en qué archivo se define?", check_timeout),
+    ("add_clamp", "store", "Agrega a store/numbers.py una función clamp(x, low, high) que limite x a ese rango, y un test para ella.", check_clamp),
 ]
 
 

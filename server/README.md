@@ -131,7 +131,8 @@ La extensión propia de SmartOrch (`extension/`) ya viene incluida en el repo y 
 ## Conectar desde otra máquina (red local / Tailscale)
 
 ```bash
-# En la máquina con GPU (servidor)
+# En la máquina con GPU (servidor). Con la key por defecto no arranca fuera de localhost
+export SMARTORCH_API_KEY=$(python -c "import secrets; print(secrets.token_urlsafe(32))")
 SMARTORCH_HOST=0.0.0.0 python run.py Z:\mi_proyecto
 
 # Desde laptop u otra máquina
@@ -142,9 +143,9 @@ curl http://100.x.x.x:8080/health
 
 Cualquier herramienta compatible con OpenAI API funciona apuntando a:
 - **URL:** `http://<IP>:8080/v1`
-- **API Key:** `smartorch-local-key` (o define `SMARTORCH_API_KEY`)
+- **API Key:** la que definiste en `SMARTORCH_API_KEY`
 
-> El host por defecto es `127.0.0.1` (solo local). Para exponerlo en la red, define `SMARTORCH_HOST=0.0.0.0`.
+> El host por defecto es `127.0.0.1` (solo local). Para exponerlo en la red, define `SMARTORCH_HOST=0.0.0.0` y una `SMARTORCH_API_KEY` propia. En Docker, el puerto se publica solo en este equipo; para la red, `SMARTORCH_BIND=0.0.0.0`. Si arrancas con `uvicorn --host` directamente, esta comprobación no se aplica.
 
 ---
 

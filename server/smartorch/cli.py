@@ -52,6 +52,7 @@ for _stream in (sys.stdout, sys.stderr):
 SERVER_URL   = os.environ.get("SMARTORCH_URL", "http://localhost:8080")
 API_KEY      = os.environ.get("SMARTORCH_API_KEY", "smartorch-local-key")
 SERVER_DIR   = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SERVE_CMD    = [sys.executable, "-m", "smartorch.serve"]  # se lanza desde SERVER_DIR
 HISTORY_FILE = os.path.join(os.path.expanduser("~"), ".smartorch_history")
 
 # Conversacion activa en el historial compartido (web · CLI · editor)
@@ -283,14 +284,9 @@ def _auto_start_server() -> bool:
         return False
 
     print(_c(C.GRAY, "  Iniciando SmartOrch..."))
-    run_py = os.path.join(SERVER_DIR, "run.py")
-    if not os.path.isfile(run_py):
-        print(_c(C.RED, f"  No se encontró {run_py}"))
-        return False
-
     try:
         proc = subprocess.Popen(
-            [sys.executable, run_py],
+            SERVE_CMD,
             cwd=SERVER_DIR,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
@@ -778,15 +774,20 @@ def _print_help():
 
 # ── Subcomandos CLI ───────────────────────────────────────────────────────────
 
-def _cmd_status():
-    """Muestra estado del servidor y métricas."""
+def _duration(seconds: int) -> str:
+    hours, rest = divmod(int(seconds), 3600)
+    minutes, secs = divmod(rest, 60)
+    return f"{hours}h {minutes}m" if hours else f"{minutes}m {secs}s" if minutes else f"{secs}s"
+
+
+def _cmd_status() -> bool:
+    """Muestra estado del servidor y métricas. False si no responde."""
     try:
         health  = _request("GET", "/health", timeout=5)
         metrics = _request("GET", "/smartorch/metrics", timeout=5)
-        usage   = _request("GET", "/smartorch/usage", timeout=5)
     except Exception as e:
         print(_c(C.RED, f"  Error conectando: {e}"))
-        return
+        return False
 
     print()
     print(_c(C.BOLD, "  SmartOrch — Estado"))
@@ -794,31 +795,25 @@ def _cmd_status():
 
     status_color = C.GREEN if health.get("status") == "ok" else C.RED
     print(f"  Estado:      {_c(status_color, health.get('status', '?'))}")
-    print(f"  Uptime:      {_c(C.GRAY, health.get('uptime', '?'))}")
-    print(f"  Modelos:     {_c(C.CYAN, ', '.join(health.get('models', [])))}")
+    print(f"  Uptime:      {_c(C.GRAY, _duration(metrics.get('uptime_s', 0)))}")
+    print(f"  Modelos:     {_c(C.CYAN, ', '.join(dict.fromkeys(metrics.get('models', {}).values())))}")
 
     print()
     print(_c(C.BOLD, "  Sesión"))
-    print(f"  Requests:    {_c(C.WHITE, str(usage.get('total_requests', 0)))}")
-    print(f"  Tokens ↑:    {_c(C.BLUE, str(usage.get('total_prompt_tokens', 0)))}")
-    print(f"  Tokens ↓:    {_c(C.GREEN, str(usage.get('total_completion_tokens', 0)))}")
-    avg_p = usage.get('avg_prompt_tokens', 0)
-    avg_c = usage.get('avg_completion_tokens', 0)
+    print(f"  Requests:    {_c(C.WHITE, str(metrics.get('requests', 0)))}")
+    print(f"  Tokens ↑:    {_c(C.BLUE, str(metrics.get('tokens_in', 0)))}")
+    print(f"  Tokens ↓:    {_c(C.GREEN, str(metrics.get('tokens_out', 0)))}")
+    avg_p = metrics.get('avg_tokens_in', 0)
+    avg_c = metrics.get('avg_tokens_out', 0)
     print(f"  Promedio:    {_c(C.GRAY, f'{avg_p}↑ / {avg_c}↓ tok por request')}")
 
-    cache = usage.get("cache_stats", {})
-    if cache:
-        hit_rate = cache.get("hit_rate", 0)
-        hr_color = C.GREEN if hit_rate > 30 else C.YELLOW
-        print()
-        print(_c(C.BOLD, "  Cache Semántico"))
-        hits  = cache.get("hits", 0)
-        total = cache.get("total", 0)
-        print(f"  Hits/Total:  {_c(C.WHITE, f'{hits}/{total}')}")
-        print(f"  Hit rate:    {_c(hr_color, f'{hit_rate:.1f}%')}")
-        print(f"  Entradas:    {_c(C.GRAY, str(cache.get('entries', 0)))}")
-
     print()
+    print(_c(C.BOLD, "  Cache Semántico"))
+    print(f"  Hits:        {_c(C.WHITE, str(metrics.get('cache_hits', 0)))}")
+    print(f"  Hit rate:    {_c(C.GRAY, str(metrics.get('cache_hit_pct', 0)) + '%')}")
+    print(f"  Entradas:    {_c(C.GRAY, str(metrics.get('cache_entries', 0)))}")
+    print()
+    return True
 
 
 def _cmd_usage():
@@ -997,7 +992,7 @@ def _cmd_mcp(value: str | None = None):
         print()
         return
     for s in servers:
-        state = "activo" if s["running"] else "no arranco"
+        state = "activo" if s["running"] else "no arrancó" if s["trusted"] else "sin aprobar (el agente te preguntará)"
         color = C.GREEN if s["running"] else C.YELLOW
         tools = ", ".join(s["tools"][:4]) or "sin herramientas"
         print(f"  {_c(C.CYAN, s['name'])}  {_c(color, state)}  {s['command']} {' '.join(s['args'])}")
@@ -1296,10 +1291,6 @@ def _cmd_provider():
 
 def _cmd_serve(skip_prompt: bool = False):
     """Inicia el servidor SmartOrch en primer plano."""
-    run_py = os.path.join(SERVER_DIR, "run.py")
-    if not os.path.isfile(run_py):
-        print(_c(C.RED, f"  No se encontró {run_py}"))
-        sys.exit(1)
     if _server_alive():
         print(_c(C.GREEN + C.BOLD, "  SmartOrch ya está corriendo ✔"))
         print(_c(C.GRAY, f"  URL: {SERVER_URL}  (usa 'smartorch' para chatear aquí en la terminal)"))
@@ -1321,7 +1312,7 @@ def _cmd_serve(skip_prompt: bool = False):
     print(_c(C.GRAY, "  Ctrl+C para detener"))
     print()
     os.chdir(SERVER_DIR)
-    os.execv(sys.executable, [sys.executable, run_py])
+    os.execv(sys.executable, SERVE_CMD)
 
 
 # ── Entry point ───────────────────────────────────────────────────────────────
@@ -1430,7 +1421,8 @@ def main():
         return
 
     if args.command == "status":
-        _cmd_status()
+        if not _cmd_status():
+            sys.exit(1)
         return
 
     if args.command == "failures":

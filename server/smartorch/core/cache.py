@@ -7,6 +7,9 @@ Lógica:
   3. Si hay hit: devolver respuesta en <1ms
   4. Si no: ejecutar pipeline completo y guardar en cache
 
+Una entrada solo vale para el mismo proyecto, esfuerzo e historial, y caduca (CACHE_TTL):
+la misma pregunta en otro proyecto, o tras cambiar el código, tiene otra respuesta.
+
 LRU de 256 entradas. Umbral de similitud configurable (default 0.92).
 """
 import hashlib
@@ -20,6 +23,7 @@ logger = logging.getLogger(__name__)
 
 _CACHE_MAX   = int(__import__("os").environ.get("CACHE_MAX", "256"))
 _SIMILARITY  = float(__import__("os").environ.get("CACHE_SIMILARITY", "0.92"))
+_TTL         = float(__import__("os").environ.get("CACHE_TTL", "900"))  # segundos
 
 # Estructura: OrderedDict[str, {"vec": np.ndarray, "result": dict, "ts": float, "hits": int}]
 _cache: OrderedDict = OrderedDict()
@@ -52,6 +56,15 @@ def _extract_user_text(messages: list[dict]) -> str:
     return ""
 
 
+def _scope(messages: list[dict]) -> str:
+    """Huella de lo que cambia la respuesta además de la pregunta: proyecto, esfuerzo y turnos previos."""
+    from smartorch.core import effort, workspaces
+    last = max((i for i, m in enumerate(messages) if m.get("role") == "user"), default=len(messages))
+    rest = [(m.get("role"), m.get("content")) for i, m in enumerate(messages) if i != last]
+    raw = repr((workspaces.current_root(), effort.current().name, rest))
+    return hashlib.md5(raw.encode(), usedforsecurity=False).hexdigest()
+
+
 def lookup(messages: list[dict]) -> Optional[dict]:
     """
     Busca un hit en el cache semántico.
@@ -68,9 +81,13 @@ def lookup(messages: list[dict]) -> Optional[dict]:
     if vec is None:
         return None
 
+    scope     = _scope(messages)
+    now       = time.time()
     best_sim  = 0.0
     best_key  = None
     for key, entry in _cache.items():
+        if entry["scope"] != scope or now - entry["ts"] > _TTL:
+            continue
         sim = _cosine(vec, entry["vec"])
         if sim > best_sim:
             best_sim = sim
@@ -105,10 +122,12 @@ def store(messages: list[dict], result: dict) -> None:
     if vec is None:
         return
 
-    key = hashlib.md5(user_text.encode(), usedforsecurity=False).hexdigest()
+    scope = _scope(messages)
+    key = hashlib.md5((scope + user_text).encode(), usedforsecurity=False).hexdigest()
     _cache[key] = {
         "vec":    vec,
         "result": result,
+        "scope":  scope,
         "ts":     time.time(),
         "hits":   0,
     }

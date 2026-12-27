@@ -102,6 +102,11 @@
         "category": "SmartOrch"
       },
       {
+        "command": "smartorch.selectOllama",
+        "title": "Elegir equipo con Ollama",
+        "category": "SmartOrch"
+      },
+      {
         "command": "smartorch.explain",
         "title": "/explain — Explicar código",
         "category": "SmartOrch"
@@ -404,6 +409,7 @@
       "properties": {
         "smartorch.apiUrl": {
           "type": "string",
+          "scope": "machine",
           "default": "http://localhost:8080/v1",
           "description": "URL del servidor SmartOrch."
         },
@@ -414,6 +420,7 @@
         },
         "smartorch.runtime": {
           "type": "string",
+          "scope": "machine",
           "enum": [
             "auto",
             "native",
@@ -431,16 +438,25 @@
         },
         "smartorch.serverPath": {
           "type": "string",
+          "scope": "machine",
           "default": "",
           "description": "Opcional: ruta a run.py del servidor. Vacío = se busca el comando `smartorch`, la carpeta del workspace o el paquete Python instalado."
         },
         "smartorch.ollamaModelsPath": {
           "type": "string",
+          "scope": "machine",
           "default": "",
           "description": "Carpeta donde Ollama guarda los modelos (OLLAMA_MODELS). Vacío = la de por defecto. Se cambia desde la configuración inicial."
         },
+        "smartorch.ollamaUrl": {
+          "type": "string",
+          "scope": "machine",
+          "default": "",
+          "description": "Dirección del Ollama que usa SmartOrch, vista desde la máquina donde corre (por SSH, la remota). Vacío = OLLAMA_URL, smartorch.conf o localhost. Se cambia con 'SmartOrch: Elegir equipo con Ollama'."
+        },
         "smartorch.ollamaPath": {
           "type": "string",
+          "scope": "machine",
           "default": "",
           "description": "Ruta al ejecutable de Ollama. Vacío = el que está en el PATH."
         },

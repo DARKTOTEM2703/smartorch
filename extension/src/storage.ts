@@ -7,7 +7,17 @@ import * as vscode from "vscode";
 
 import { apiFetch } from "./bridge";
 import {
+  isLocalUrl,
+  machineLabel,
+  needsOllamaChoice,
+  ollamaTarget,
+  pickOllama,
+  probeOllama,
+  saveOllamaUrl,
+} from "./ollama-host";
+import {
   currentRuntime,
+  isServerRunning,
   runSmartorchCli,
   startSmartOrchServer,
   stopSmartOrchServer,
@@ -100,8 +110,8 @@ function stopOllama() {
 }
 
 /** Terminal integrada con OLLAMA_MODELS ya aplicado, sin sintaxis de shell. */
-export function ollamaTerminal(name: string): vscode.Terminal {
-  const env: Record<string, string> = {};
+export function ollamaTerminal(name: string, extraEnv: Record<string, string> = {}): vscode.Terminal {
+  const env: Record<string, string> = { ...extraEnv };
   if (isCustomModelsPath()) env.OLLAMA_MODELS = modelsPath();
   return vscode.window.createTerminal({
     name,
@@ -246,6 +256,104 @@ export async function installOllama(): Promise<void> {
   }
 }
 
+async function confirmInstallOllama(): Promise<boolean> {
+  const ok = await vscode.window.showWarningMessage(
+    `¿Instalar Ollama en ${machineLabel()}?`,
+    { modal: true, detail: "Los modelos se descargarán y ejecutarán en esa máquina." },
+    "Instalar",
+  );
+  if (!ok) return false;
+  await installOllama();
+  return true;
+}
+
+/** Botón "Instalar Ollama": siempre confirma en qué máquina se va a instalar. */
+export async function installOllamaHere(): Promise<void> {
+  await confirmInstallOllama();
+}
+
+/** Abre Ollama en esta máquina, o lo instala si el usuario acepta. */
+async function startLocalOllama(): Promise<boolean> {
+  if (!isOllamaInstalled()) return confirmInstallOllama();
+  const term = ollamaTerminal("SmartOrch — Ollama");
+  term.sendText(withOllamaExe("ollama serve"));
+  term.show(true);
+  return true;
+}
+
+async function serverOllamaUrl(): Promise<string | undefined> {
+  try {
+    return ((await (await apiFetch("/smartorch/ollama")).json()) as { url?: string }).url;
+  } catch {
+    return undefined;
+  }
+}
+
+/** El servidor lee OLLAMA_URL solo al arrancar: se reinicia y se comprueba que tomó la nueva. */
+async function applyToRunningServer(url: string): Promise<boolean> {
+  if (!(await isServerRunning()) || (await serverOllamaUrl()) === url) return true;
+  const applied = await vscode.window.withProgress(
+    { location: vscode.ProgressLocation.Notification, title: `SmartOrch: conectando con ${url}…` },
+    async () => {
+      if (!(await stopSmartOrchServer())) return false;
+      await startSmartOrchServer(undefined, true);
+      for (let i = 0; i < 60; i++) {
+        if (await isServerRunning()) return (await serverOllamaUrl()) === url;
+        await new Promise((r) => setTimeout(r, 1000));
+      }
+      return false;
+    },
+  );
+  if (!applied) {
+    void vscode.window.showWarningMessage(
+      `SmartOrch: guardé ${url}, pero el servidor todavía no lo usa. Si lo abriste en otra terminal, deténlo (Ctrl+C) e inícialo desde aquí.`,
+    );
+  }
+  return applied;
+}
+
+/** Elegir Ollama, guardarlo para esta máquina y aplicarlo. False si se cancela o no se pudo aplicar. */
+export async function connectOllama(): Promise<boolean> {
+  const runtime = currentRuntime();
+  if (runtime === "remote") {
+    void vscode.window.showInformationMessage(
+      "SmartOrch corre en otro servidor: Ollama se configura en ese equipo.",
+    );
+    return false;
+  }
+  if (runtime !== "native") return startLocalOllama();
+
+  const url = await pickOllama();
+  if (!url) return false;
+  if (isLocalUrl(url) && !(await probeOllama(url)) && !(await startLocalOllama())) return false;
+  await saveOllamaUrl(url);
+  return applyToRunningServer(url);
+}
+
+/** Arranque pedido por el usuario: si hay otro equipo configurado y aún no eligió, pregunta antes. */
+export async function startServerAskingOllama(): Promise<boolean> {
+  const ask = currentRuntime() === "native" && needsOllamaChoice() && !(await isServerRunning());
+  if (ask && !(await connectOllama())) return false;
+  await startSmartOrchServer(undefined, true);
+  return true;
+}
+
+/** Descarga modelos en el Ollama elegido, que puede estar en otro equipo. */
+export function pullModels(name: string, cmds: string[]): void {
+  const { url } = ollamaTarget();
+  const remote = currentRuntime() === "native" && !isLocalUrl(url);
+  if (remote && !isOllamaInstalled()) {
+    void vscode.window.showInformationMessage("Descarga los modelos en el equipo que tiene Ollama", {
+      modal: true,
+      detail: `Ollama está en ${url}. Ejecuta allí:\n\n${cmds.join("\n")}`,
+    });
+    return;
+  }
+  const term = ollamaTerminal(name, remote ? { OLLAMA_HOST: url } : {});
+  for (const cmd of cmds) term.sendText(withOllamaExe(cmd));
+  term.show();
+}
+
 export async function pickModelsFolder(): Promise<boolean> {
   const picked = await vscode.window.showOpenDialog({
     canSelectFolders: true,
@@ -324,6 +432,7 @@ export async function pickOllamaExecutable(): Promise<boolean> {
 export async function resetStorage() {
   await cfg().update("ollamaModelsPath", undefined, GLOBAL);
   await cfg().update("ollamaPath", undefined, GLOBAL);
+  await cfg().update("ollamaUrl", undefined, GLOBAL);
 }
 
 // ── Carpeta de datos de SmartOrch (historial, indice, RAG) ───────────────────

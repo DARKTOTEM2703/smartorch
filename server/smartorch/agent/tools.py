@@ -13,6 +13,7 @@ import fnmatch
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -118,6 +119,14 @@ class Sandbox:
         if ".git" in path.parts:
             raise SandboxError("el agente no modifica ni lee el interior de .git")
 
+    def check_not_protected(self, path: Path) -> None:
+        try:
+            rel = str(path.relative_to(self.root)).replace("\\", "/")
+        except ValueError:
+            return
+        if rel.lower().startswith(".smartorch/") or rel.lower() == ".smartorch":
+            raise SandboxError("el agente no puede escribir en .smartorch/ del proyecto")
+
 
 def check_command(command: str) -> Optional[str]:
     """Devuelve el motivo si el comando se rechaza siempre, o None si puede pasar a aprobacion."""
@@ -148,12 +157,14 @@ def is_safe_command(command: str) -> bool:
 
 def is_mutating(tool: str) -> bool:
     """Herramientas que modifican archivos o ejecutan codigo: piden aprobacion y no corren en solo lectura."""
-    return tool in ("write_file", "edit_file", "multi_replace", "append_file", "add_to_class", "add_test", "edit_function", "replace_in_files", "apply_patch", "run_command", "run_tests", "process_stop", "security_report")
+    return tool in ("write_file", "edit_file", "multi_replace", "append_file", "add_to_class", "add_test", "edit_function", "replace_in_files", "apply_patch", "run_command", "run_tests", "process_stop", "security_report",
+                    "nmap_scan", "gobuster_scan", "ffuf_scan", "sqlmap_scan", "nikto_scan", "diagnostics_exec")
 
 
 def is_network(tool: str) -> bool:
     """Herramientas que salen a internet: siempre piden aprobacion (se muestra la consulta o la URL)."""
-    return tool in ("web_search", "web_fetch", "platform_audit", "trivy_scan", "nuclei_scan")
+    return tool in ("web_search", "web_fetch", "platform_audit", "trivy_scan", "nuclei_scan",
+                    "nmap_scan", "gobuster_scan", "ffuf_scan", "sqlmap_scan", "nikto_scan")
 
 
 # ── Implementaciones ─────────────────────────────────────────────────────────
@@ -267,6 +278,7 @@ def preview_write(sb: Sandbox, path: str, content: str, overwrite: bool = False)
 def write_file(sb: Sandbox, path: str, content: str, overwrite: bool = False) -> ToolOutcome:
     p = sb.resolve(path)
     sb.check_not_sensitive(p)
+    sb.check_not_protected(p)
     if p.is_dir():
         return ToolOutcome(False, f"'{path}' es una carpeta")
     _check_overwrite(p, sb.rel(p), content, overwrite)
@@ -313,7 +325,31 @@ def _closest_hint(current: str, old_text: str) -> str:
     return f"\nTexto parecido en el archivo (copia exactamente, sin los números de línea):\n{shown}"
 
 
-def _replace_unique(current: str, old_text: str, new_text: str) -> str:
+def _compiles(code: str) -> bool:
+    import warnings
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            compile(code, "<edit>", "exec")
+        return True
+    except (SyntaxError, ValueError):
+        return False
+
+
+def _swap(current: str, old: str, new: str, python: bool) -> str:
+    """Reemplaza `old` (único). Si se copió sin su sangría, solo la primera línea nueva la conserva:
+    en Python, cuando eso rompe el archivo y sangrar el resto lo arregla, se sangra."""
+    raw = current.replace(old, new, 1)
+    at = current.index(old)
+    lead = current[current.rfind("\n", 0, at) + 1: at]
+    if not python or not lead or lead.strip() or "\n" not in new or _compiles(raw):
+        return raw
+    first, *rest = new.split("\n")
+    shifted = current.replace(old, "\n".join([first] + [lead + l if l.strip() else l for l in rest]), 1)
+    return shifted if _compiles(shifted) else raw
+
+
+def _replace_unique(current: str, old_text: str, new_text: str, python: bool = False) -> str:
     if not old_text or not old_text.strip():
         raise SandboxError("old_text no puede estar vacío")
 
@@ -322,7 +358,7 @@ def _replace_unique(current: str, old_text: str, new_text: str) -> str:
         count = current.count(candidate)
         if count == 1:
             replacement = new_text if candidate == old_text else _strip_line_numbers(new_text)
-            return current.replace(candidate, replacement, 1)
+            return _swap(current, candidate, replacement, python)
         if count > 1:
             raise SandboxError(f"old_text aparece {count} veces; incluye más contexto para que sea único")
 
@@ -349,13 +385,14 @@ def _replace_unique(current: str, old_text: str, new_text: str) -> str:
 def _edited(sb: Sandbox, path: str, old_text: str, new_text: str) -> tuple[Path, str, str]:
     p = sb.resolve(path)
     sb.check_not_sensitive(p)
+    sb.check_not_protected(p)
     if p.is_dir():
         raise SandboxError(f"'{path}' es una carpeta; edit_file necesita la ruta de un archivo. Usa search_text para ver en qué "
                            "archivos aparece el texto, o replace_in_files para cambiarlo en todo el proyecto.")
     if not p.is_file():
         raise SandboxError(f"'{path}' no existe")
     current = p.read_text(encoding="utf-8", errors="replace")
-    return p, current, _replace_unique(current, old_text, new_text)
+    return p, current, _replace_unique(current, old_text, new_text, p.suffix == ".py")
 
 
 def preview_edit(sb: Sandbox, path: str, old_text: str, new_text: str) -> str:
@@ -372,6 +409,7 @@ def edit_file(sb: Sandbox, path: str, old_text: str, new_text: str) -> ToolOutco
 def _multi_edited(sb: Sandbox, path: str, replacements: list[dict]) -> tuple[Path, str, str]:
     p = sb.resolve(path)
     sb.check_not_sensitive(p)
+    sb.check_not_protected(p)
     if p.is_dir():
         raise SandboxError(f"'{path}' es una carpeta; multi_replace necesita la ruta de un archivo.")
     if not p.is_file():
@@ -383,7 +421,7 @@ def _multi_edited(sb: Sandbox, path: str, replacements: list[dict]) -> tuple[Pat
     for item in replacements:
         old_text = item.get("old_text", "")
         new_text = item.get("new_text", "")
-        updated = _replace_unique(updated, old_text, new_text)
+        updated = _replace_unique(updated, old_text, new_text, p.suffix == ".py")
     return p, current, updated
 
 
@@ -476,6 +514,7 @@ def _refuse_duplicate_append(path: str, current: str, content: str) -> None:
 def _appended(sb: Sandbox, path: str, content: str) -> tuple[Path, str, str]:
     p = sb.resolve(path)
     sb.check_not_sensitive(p)
+    sb.check_not_protected(p)
     if p.is_dir():
         raise SandboxError(f"'{path}' es una carpeta; indica la ruta de un archivo.")
     if not content or not content.strip():
@@ -521,6 +560,7 @@ def _into_class(sb: Sandbox, path: str, class_name: str, content: str) -> tuple[
     """Inserta `content` al final del cuerpo de una clase Python (AST), con la sangria correcta."""
     p = sb.resolve(path)
     sb.check_not_sensitive(p)
+    sb.check_not_protected(p)
     if not p.is_file() or p.suffix != ".py":
         raise SandboxError(f"'{path}' no es un archivo Python existente; add_to_class solo funciona con clases de Python.")
     if not content or not content.strip():
@@ -583,6 +623,7 @@ def _function_edited(sb: Sandbox, path: str, name: str, new_code: str) -> tuple[
     from smartorch.agent import symbols_edit
     p = sb.resolve(path)
     sb.check_not_sensitive(p)
+    sb.check_not_protected(p)
     try:
         current, updated = symbols_edit.replace_function(p, sb.rel(p), name, new_code)
     except symbols_edit.SymbolEditError as e:
@@ -680,8 +721,10 @@ def diagnostics(sb: Sandbox, path: str = ".") -> ToolOutcome:
 
     Es el "LSP-lite" del agente: se llama despues de editar para cerrar el bucle sin
     ejecutar toda la suite. Si la extension de VS Code empujo diagnosticos frescos (Pylance,
-    tsc, ESLint...), se usan esos; si no, revisa hasta 80 archivos y, en TypeScript con
-    `node_modules/.bin/tsc`, corre `tsc --noEmit`.
+    tsc, ESLint...), se usan esos; si no, revisa hasta 80 archivos con check_syntax.
+
+    Ejecutar tsc del repo o mypy (que carga plugins) requiere aprobación, así que
+    eso lo hace diagnostics_exec, que está marcada como mutating.
     """
     try:
         from smartorch.core import diagnostics_store
@@ -696,26 +739,36 @@ def diagnostics(sb: Sandbox, path: str = ".") -> ToolOutcome:
         problem = check_syntax(target)
         if problem:
             problems.append(f"{sb.rel(target)}: {problem}")
-        elif target.suffix.lower() == ".py":
-            for exe_name, args in (("pyright", ["--outputjson", str(target)]),
-                                   ("mypy", ["--no-error-summary", str(target)])):
-                exe = shutil.which(exe_name)
-                if not exe:
-                    continue
-                try:
-                    r = subprocess.run([exe, *args], cwd=str(sb.root), capture_output=True, text=True,
-                                       timeout=60, encoding="utf-8", errors="replace")
-                except (OSError, subprocess.TimeoutExpired):
-                    break
-                if r.returncode != 0 and (r.stdout.strip() or r.stderr.strip()):
-                    problems.append(_truncate((r.stdout + r.stderr).strip(), 3000))
-                break
     else:
         files = [p for p in _iter_files(target)][:80]
         for p in files:
             problem = check_syntax(p)
             if problem:
                 problems.append(f"{sb.rel(p)}: {problem}")
+    if not problems:
+        return ToolOutcome(True, "Sin errores de sintaxis detectados.")
+    return ToolOutcome(False, "Errores detectados:\n\n" + "\n\n".join(problems))
+
+
+def diagnostics_exec(sb: Sandbox, path: str = ".") -> ToolOutcome:
+    """Ejecuta checkers de tipos (tsc del repo, pyright, mypy) que requieren aprobación."""
+    target = sb.resolve(path)
+    problems: list[str] = []
+    if target.is_file() and target.suffix.lower() == ".py":
+        for exe_name, args in (("pyright", ["--outputjson", str(target)]),
+                               ("mypy", ["--no-error-summary", str(target)])):
+            exe = shutil.which(exe_name)
+            if not exe:
+                continue
+            try:
+                r = subprocess.run([exe, *args], cwd=str(sb.root), capture_output=True, text=True,
+                                   timeout=60, encoding="utf-8", errors="replace")
+            except (OSError, subprocess.TimeoutExpired):
+                break
+            if r.returncode != 0 and (r.stdout.strip() or r.stderr.strip()):
+                problems.append(_truncate((r.stdout + r.stderr).strip(), 3000))
+            break
+    elif target.is_dir():
         tsc_name = "tsc.cmd" if os.name == "nt" else "tsc"
         tsc = sb.root / "node_modules" / ".bin" / tsc_name
         if (sb.root / "tsconfig.json").is_file() and tsc.exists():
@@ -726,10 +779,10 @@ def diagnostics(sb: Sandbox, path: str = ".") -> ToolOutcome:
                 if r.returncode != 0:
                     problems.append(_truncate((r.stdout + r.stderr).strip(), 4000))
             except (OSError, subprocess.TimeoutExpired):
-                problems.append("tsc no termino a tiempo")
+                problems.append("tsc no terminó a tiempo")
     if not problems:
-        return ToolOutcome(True, "Sin errores de sintaxis detectados.")
-    return ToolOutcome(False, "Errores detectados:\n\n" + "\n\n".join(problems))
+        return ToolOutcome(True, "Sin errores de tipos detectados.")
+    return ToolOutcome(False, "Errores de tipos:\n\n" + "\n\n".join(problems))
 
 
 # ── apply_patch: crear/editar/borrar varios archivos con un solo patch de texto ──
@@ -1092,7 +1145,10 @@ TOOL_SPECS = [
           "Sin numeros de linea. Requiere aprobacion.",
           {"patch": {"type": "string"}}, ["patch"]),
     _spec("diagnostics",
-          "Revisa errores de sintaxis/tipos tras editar (archivo o carpeta). Mas rapido que correr toda la suite.",
+          "Revisa errores de sintaxis tras editar (archivo o carpeta). Mas rapido que correr toda la suite.",
+          {"path": {"type": "string"}}, []),
+    _spec("diagnostics_exec",
+          "Ejecuta checkers de tipos (tsc del repo, pypy, mypy) sobre un archivo o carpeta. Requiere aprobación.",
           {"path": {"type": "string"}}, []),
 ]
 
@@ -1232,9 +1288,9 @@ EDIT_TOOLS = ["write_file", "edit_file", "multi_replace", "edit_function", "appe
 
 
 def specs_for(plan: bool = False, explore: bool = False, web: bool = False, edits: bool = True,
-              pentest: bool = False, root: str = "", agents: bool = False,
+              pentest: bool = False, agents: bool = False,
               security: bool = False) -> list[dict]:
-    """Herramientas ofrecidas al modelo segun el modo (plan = solo investigar), esfuerzo, si hay web y MCPs."""
+    """Herramientas ofrecidas al modelo segun el modo (plan = solo investigar), esfuerzo y si hay web. Las MCP las añade execute.mcp_tools."""
     by_name = {s["function"]["name"]: s for s in TOOL_SPECS}
     by_name.update(EXTRA_SPECS)
     # ask_user solo en modo plan: en modo agente un modelo chico lo usa para esquivar el trabajo
@@ -1251,14 +1307,46 @@ def specs_for(plan: bool = False, explore: bool = False, web: bool = False, edit
         names += list(SECURITY_ANALYSIS_TOOLS)
     if pentest:
         names += list(PENTEST_TOOLS)
-    tools_list = [by_name[n] for n in names]
-    if root:
-        try:
-            from smartorch.agent.mcp_client import MCPManager
-            tools_list.extend(MCPManager.for_root(root).get_tool_specs())
-        except Exception:
-            pass
-    return tools_list
+    return [by_name[n] for n in names]
+
+
+# Herramientas que solo se ofrecen si la petición da pie a ellas. Cada definición cuesta ~100 tokens en
+# CADA paso y un modelo chico elige peor entre 27 opciones que entre 11. Lo que no está aquí va siempre.
+_ON_DEMAND: dict[str, str] = {
+    "add_to_class": r"clase|class\b|metodo|method",
+    "replace_in_files": r"renombr|rename|reemplaz|replace|todo el (proyecto|codigo|repo)|todos los|en todas",
+    "apply_patch": r"patch|parche|diff\b",
+    "multi_replace": r"varios (cambios|bloques)|multi",
+    "todo_write": r"\bplan|pasos|luego|despues|primero|ademas|tareas",
+    "process_status": r"servidor|server|watch|background|segundo plano|proceso|build|compil|arranc|levant",
+    "process_stop": r"servidor|server|watch|background|segundo plano|proceso|build|compil|arranc|levant",
+    "diagnostics": r"diagnost|sintaxis|syntax|tipos|types?\b|lint|mypy|tsc|compil",
+    "spawn_agents": r"subagent|agentes|paralelo|parallel|audit|a fondo",
+    "web_inspect": r"https?://|\bweb\b|pagina|sitio|\burl|cabecera|header",
+    "ioc_extract": r"\bioc|indicador|malware|amenaza|threat|forens|phish",
+    "log_triage": r"\blogs?\b|bitacora|registros|incidente|siem|eventos",
+    "security_report": r"segurid|security|vulnerab|pentest|audit|informe|hallazgo",
+    "platform_audit": r"segurid|security|audit|plataforma|https?://|\btls|certificado|\bdns|cabecera|header",
+    "trivy_scan": r"trivy|segurid|security|vulnerab|contenedor|container|docker|imagen|terraform|\biac|dependenc|\bcve",
+}
+
+
+def slim_specs(specs: list[dict], text: str, keep: tuple[str, ...] = ()) -> tuple[list[dict], dict[str, dict]]:
+    """Separa las herramientas que la petición necesita de las que se guardan. Devuelve (ofrecidas, guardadas).
+
+    No es un permiso: si el modelo pide una guardada, el bucle se la entrega. El permiso lo da specs_for.
+    """
+    import unicodedata
+    plain = "".join(c for c in unicodedata.normalize("NFD", (text or "").lower()) if unicodedata.category(c) != "Mn")
+    offered, stashed = [], {}
+    for spec in specs:
+        name = spec["function"]["name"]
+        pattern = _ON_DEMAND.get(name)
+        if pattern is None or name in keep or re.search(pattern, plain):
+            offered.append(spec)
+        else:
+            stashed[name] = spec
+    return offered, stashed
 
 
 _graph_built: dict[str, float] = {}
@@ -1313,16 +1401,12 @@ def web_fetch(sb: Sandbox, url: str) -> ToolOutcome:
 
 # ── Herramientas de pentesting ───────────────────────────────────────────────
 
-def _pentest_cmd(tool: str, args_str: str, timeout: int = 60) -> ToolOutcome:
+def _pentest_cmd(tool: str, args_list: list[str], timeout: int = 60) -> ToolOutcome:
     if not shutil.which(tool):
         hint = INSTALL_HINTS.get(tool, "Instálalo y reinicia el servidor.")
         return ToolOutcome(False, f"'{tool}' no está instalado. {hint}")
-    cmd = f"{tool} {args_str}"
-    reason = check_command(cmd)
-    if reason:
-        return ToolOutcome(False, reason)
     try:
-        r = subprocess.run(cmd, shell=True, capture_output=True, text=True,
+        r = subprocess.run([tool, *args_list], shell=False, capture_output=True, text=True,
                            timeout=min(timeout, MAX_COMMAND_SECONDS), encoding="utf-8", errors="replace")
     except subprocess.TimeoutExpired:
         return ToolOutcome(False, f"{tool} excedió {timeout}s")
@@ -1336,7 +1420,7 @@ def nmap_scan(sb: Sandbox, target: str, flags: str = "-sV -T4 --top-ports 1000")
     if not target or not target.strip():
         return ToolOutcome(False, "target no puede estar vacío")
     safe_target = re.sub(r"[^a-zA-Z0-9./:_-]", "", target.strip())
-    return _pentest_cmd("nmap", f"{flags} {safe_target}", timeout=120)
+    return _pentest_cmd("nmap", shlex.split(flags) + [safe_target], timeout=120)
 
 
 def gobuster_scan(sb: Sandbox, url: str, wordlist: str = "/usr/share/wordlists/dirb/common.txt",
@@ -1347,7 +1431,7 @@ def gobuster_scan(sb: Sandbox, url: str, wordlist: str = "/usr/share/wordlists/d
     if not url.startswith(("http://", "https://")):
         return ToolOutcome(False, "url debe empezar con http:// o https://")
     wl = wordlist if os.path.isfile(wordlist) else "common.txt"
-    return _pentest_cmd("gobuster", f"dir -u {url} -w {wl} {flags}", timeout=120)
+    return _pentest_cmd("gobuster", ["dir", "-u", url, "-w", wl] + shlex.split(flags), timeout=120)
 
 
 def ffuf_scan(sb: Sandbox, url: str, wordlist: str = "/usr/share/wordlists/dirb/common.txt",
@@ -1356,7 +1440,7 @@ def ffuf_scan(sb: Sandbox, url: str, wordlist: str = "/usr/share/wordlists/dirb/
     if not url or "FUZZ" not in url:
         return ToolOutcome(False, "url debe contener el marcador FUZZ (p. ej. http://target/FUZZ)")
     wl = wordlist if os.path.isfile(wordlist) else "common.txt"
-    return _pentest_cmd("ffuf", f"-u {url} -w {wl} {flags}", timeout=120)
+    return _pentest_cmd("ffuf", ["-u", url, "-w", wl] + shlex.split(flags), timeout=120)
 
 
 def sqlmap_scan(sb: Sandbox, url: str, flags: str = "--batch --level=2 --risk=1") -> ToolOutcome:
@@ -1365,14 +1449,14 @@ def sqlmap_scan(sb: Sandbox, url: str, flags: str = "--batch --level=2 --risk=1"
         return ToolOutcome(False, "url no puede estar vacío")
     if not url.startswith(("http://", "https://")):
         return ToolOutcome(False, "url debe empezar con http:// o https://")
-    return _pentest_cmd("sqlmap", f"-u {url} {flags}", timeout=120)
+    return _pentest_cmd("sqlmap", ["-u", url] + shlex.split(flags), timeout=120)
 
 
 def nikto_scan(sb: Sandbox, target: str, flags: str = "-nointeractive") -> ToolOutcome:
     """Escaneo de vulnerabilidades web con nikto."""
     if not target or not target.strip():
         return ToolOutcome(False, "target no puede estar vacío")
-    return _pentest_cmd("nikto", f"-h {target} {flags}", timeout=120)
+    return _pentest_cmd("nikto", ["-h", target.strip()] + shlex.split(flags), timeout=120)
 
 
 PENTEST_TOOLS = {"nmap_scan", "gobuster_scan", "ffuf_scan", "sqlmap_scan", "nikto_scan", "nuclei_scan"}
@@ -1677,7 +1761,7 @@ def nuclei_scan(sb: Sandbox, url: str, flags: str = "-severity critical,high") -
     if not url or not url.startswith(("http://", "https://")):
         return ToolOutcome(False, "url debe empezar con http:// o https://")
     safe_url = re.sub(r"[^a-zA-Z0-9:/?&=._~%+-]", "", url)
-    return _pentest_cmd("nuclei", f"-u {safe_url} {flags}", timeout=180)
+    return _pentest_cmd("nuclei", ["-u", safe_url] + shlex.split(flags), timeout=180)
 
 
 TOOLS = {
@@ -1685,7 +1769,7 @@ TOOLS = {
     "list_files": list_files, "read_file": read_file, "search_text": search_text,
     "write_file": write_file, "edit_file": edit_file, "multi_replace": multi_replace, "run_command": run_command,
     "process_status": process_status, "process_stop": process_stop, "apply_patch": apply_patch,
-    "diagnostics": diagnostics,
+    "diagnostics": diagnostics, "diagnostics_exec": diagnostics_exec,
     "glob": glob_files, "run_tests": run_tests, "replace_in_files": replace_in_files, "append_file": append_file, "add_to_class": add_to_class, "add_test": add_test, "edit_function": edit_function,
     "web_inspect": web_inspect, "web_search": web_search, "web_fetch": web_fetch,
     "nmap_scan": nmap_scan, "gobuster_scan": gobuster_scan, "ffuf_scan": ffuf_scan,

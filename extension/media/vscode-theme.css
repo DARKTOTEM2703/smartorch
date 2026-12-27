@@ -1,12 +1,74 @@
-/* Panel nativo de VS Code: la paleta es la de la marca SmartOrch (navy + cyan/azul);
-   solo heredamos la fuente del editor/terminal de VS Code para que se sienta nativa. */
-body {
-  font-family: var(--vscode-font-family, ui-sans-serif, -apple-system, "Segoe UI", Roboto, sans-serif);
-  font-size: var(--vscode-font-size, 13px);
-  line-height: 1.5;
+/* Tema de VS Code: mismas variables que app.css, con los colores y la fuente del tema activo.
+   Van en body para ganar a los valores de :root, también a los del modo claro. */
+body{
+  --bg:transparent;
+  --panel:transparent;
+  --fg:var(--vscode-foreground);
+  --dim:var(--vscode-descriptionForeground);
+  --icon:var(--vscode-icon-foreground,var(--vscode-foreground));
+  --line:var(--vscode-widget-border,var(--vscode-panel-border,rgba(128,128,128,.35)));
+  --hover:var(--vscode-toolbar-hoverBackground,rgba(128,128,128,.2));
+  --row-hover:var(--vscode-list-hoverBackground,rgba(128,128,128,.12));
+  --raised:var(--vscode-editorWidget-background);
+  --code:var(--vscode-textCodeBlock-background);
+  --code-fg:var(--vscode-editor-foreground,var(--vscode-foreground));
+  --inline:var(--vscode-textPreformat-background,var(--vscode-textCodeBlock-background));
+  --inline-fg:var(--vscode-textPreformat-foreground);
+  --input:var(--vscode-input-background);
+  --input-fg:var(--vscode-input-foreground);
+  --input-line:var(--vscode-input-border,var(--vscode-widget-border,rgba(128,128,128,.35)));
+  --placeholder:var(--vscode-input-placeholderForeground);
+  --select:var(--vscode-dropdown-background);
+  --select-fg:var(--vscode-dropdown-foreground);
+  --select-line:var(--vscode-dropdown-border,var(--vscode-widget-border,transparent));
+  --focus:var(--vscode-focusBorder);
+  --link:var(--vscode-textLink-foreground);
+  --btn:var(--vscode-button-background);
+  --btn-hover:var(--vscode-button-hoverBackground);
+  --btn-fg:var(--vscode-button-foreground);
+  --btn-line:var(--vscode-button-border,transparent);
+  --btn2:var(--vscode-button-secondaryBackground);
+  --btn2-hover:var(--vscode-button-secondaryHoverBackground);
+  --btn2-fg:var(--vscode-button-secondaryForeground);
+  --ok:var(--vscode-testing-iconPassed,#3fb950);
+  --warn:var(--vscode-editorWarning-foreground,#cca700);
+  --bad:var(--vscode-errorForeground);
+  --warn-bg:var(--vscode-inputValidation-warningBackground,transparent);
+  --warn-line:var(--vscode-inputValidation-warningBorder,var(--vscode-editorWarning-foreground));
+  --warn-fg:var(--vscode-inputValidation-warningForeground,var(--vscode-foreground));
+  --bad-bg:var(--vscode-inputValidation-errorBackground,transparent);
+  --bad-line:var(--vscode-inputValidation-errorBorder,var(--vscode-errorForeground));
+  --bad-fg:var(--vscode-inputValidation-errorForeground,var(--vscode-foreground));
+  --add:var(--vscode-gitDecoration-addedResourceForeground,#3fb950);
+  --del:var(--vscode-gitDecoration-deletedResourceForeground,var(--vscode-errorForeground));
+  --add-bg:var(--vscode-diffEditor-insertedLineBackground,var(--vscode-diffEditor-insertedTextBackground));
+  --del-bg:var(--vscode-diffEditor-removedLineBackground,var(--vscode-diffEditor-removedTextBackground));
+  --menu:var(--vscode-menu-background,var(--vscode-editorWidget-background));
+  --menu-fg:var(--vscode-menu-foreground,var(--vscode-foreground));
+  --menu-line:var(--vscode-menu-border,var(--vscode-widget-border,transparent));
+  --menu-sel:var(--vscode-menu-selectionBackground);
+  --menu-sel-fg:var(--vscode-menu-selectionForeground);
+  --menu-sel-line:var(--vscode-menu-selectionBorder,transparent);
+  --quote:var(--vscode-textBlockQuote-border,var(--vscode-widget-border));
+  --badge:var(--vscode-badge-background);
+  --badge-fg:var(--vscode-badge-foreground);
+  --bar:var(--vscode-progressBar-background);
+  --shadow:var(--vscode-widget-shadow,transparent);
+  --toast:var(--vscode-notifications-background,var(--vscode-editorWidget-background));
+  --toast-fg:var(--vscode-notifications-foreground,var(--vscode-foreground));
+  --sans:var(--vscode-font-family,sans-serif);
+  --mono:var(--vscode-editor-font-family,monospace);
+  --size:var(--vscode-font-size,13px);
+  --code-size:var(--vscode-editor-font-size,.95em);
+  --small:.92em;
+  --r:4px;
+  --r2:6px;
 }
-.bubble code, .codeblock pre, .tool-arg, .tool-out pre, .diff, .file-chip {
-  font-family: var(--vscode-editor-font-family, ui-monospace, Consolas, monospace);
-}
-.btn, .icon-btn { transition: background .15s, color .15s, border-color .15s; }
-.app { height: 100vh; }
+body.vscode-dark,body.vscode-high-contrast{color-scheme:dark}
+body.vscode-light,body.vscode-high-contrast-light{color-scheme:light}
+
+/* Alto contraste: el estado no puede depender solo del fondo */
+body.vscode-high-contrast,body.vscode-high-contrast-light{--line:var(--vscode-contrastBorder);--input-line:var(--vscode-contrastBorder);--hover:transparent}
+.vscode-high-contrast button:hover,.vscode-high-contrast-light button:hover{outline:1px dashed var(--vscode-contrastActiveBorder);outline-offset:-1px}
+.vscode-high-contrast .diff .add,.vscode-high-contrast-light .diff .add{outline:1px solid var(--add);outline-offset:-1px}
+.vscode-high-contrast .diff .del,.vscode-high-contrast-light .diff .del{outline:1px dashed var(--del);outline-offset:-1px}

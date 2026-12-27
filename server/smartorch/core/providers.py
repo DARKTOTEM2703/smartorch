@@ -203,9 +203,9 @@ CLOUD_CONTEXT_FALLBACK = int(os.environ.get("CLOUD_CONTEXT_TOKENS", "65536"))
 CLOUD_CONTEXT_CAP = CLOUD_CONTEXT_FALLBACK  # alias explícito para /smartorch/usage
 
 
-def active_context_window() -> int | None:
+def active_context_window(force: bool = False) -> int | None:
     """Tokens de contexto del proveedor cloud activo, o None si esta petición va a Ollama."""
-    if not _use_cloud():
+    if not force and not _use_cloud():
         return None
     found = _active_entry()
     if not found:
@@ -509,9 +509,23 @@ def chat_stream(
 # El bucle del agente habla el formato de Ollama (argumentos como dict, mensajes `tool` sin id).
 # Aqui se traduce en el borde con la nube; el bucle no cambia.
 
-def cloud_target(effort: str | None = None) -> tuple[str, str, str, str] | None:
-    """(proveedor, base_url, api_key, modelo) si esta peticion debe ir a la nube; None = local."""
-    if not _use_cloud():
+def cloud_on_fail() -> bool:
+    """SMARTORCH_CLOUD_ON_FAIL=1: en modo híbrido, usar la nube si el agente local agota intentos con tests en rojo."""
+    if os.environ.get("SMARTORCH_CLOUD_ON_FAIL", "0").strip().lower() not in ("1", "true", "yes", "si", "sí"):
+        return False
+    from smartorch.core import cloud_settings
+    cfg = cloud_settings.load()
+    if cfg.get("cloud_mode", "auto") != "auto":
+        return False  # "ollama": nada sale del equipo; proveedor fijo: ya se usó la nube
+    target = _cloud_config(cfg)
+    return bool(target and target[3])
+
+
+def cloud_target(effort: str | None = None, force: bool = False) -> tuple[str, str, str, str] | None:
+    """(proveedor, base_url, api_key, modelo) si esta peticion debe ir a la nube; None = local.
+
+    `force` se salta la comprobación de carga, nunca el modo local."""
+    if not force and not _use_cloud():
         return None
     return _cloud_config(effort=effort)  # type: ignore[return-value]
 

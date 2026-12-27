@@ -2,6 +2,53 @@
 
 All notable changes to SmartOrch are documented here.
 
+## [Sin publicar]
+
+### Fixed
+- El servidor usa el modelo que eligió `install.py` (antes pedía siempre el 14B) y, sin instalador, uno que cabe en la RAM
+- Mismo `num_ctx` en chat, agente y crítico: Ollama ya no recarga el modelo entre ellos ni recorta el chat a su contexto por defecto
+- La caché de respuestas distingue proyecto, esfuerzo e historial, y caduca (`CACHE_TTL`)
+- El timeout de lectura del agente se maneja como error, con mensaje claro; también el modelo no instalado (`OLLAMA_TIMEOUT`)
+
+- El agente detecta cuando el modelo repite pasos sin avanzar: tras 3 pasos lo reorienta con el error y el archivo real, y si sigue igual 2 más, se detiene y lo dice. Si los tests que fallaban ya pasan, termina
+- Al agotar los pasos se comprueban los tests antes de escalar: el escalado ya no deshace un arreglo correcto
+- Repetir `run_tests` o una lectura después de editar ya no se bloquea como llamada repetida
+- `edit_file` y `multi_replace` corrigen la sangría del reemplazo cuando el modelo la escribe mal en archivos Python
+- `add_test` encuentra el módulo que define la función cuando el modelo indica uno equivocado
+- `pip install server/` (también `-e`) vuelve a funcionar: el paquete apuntaba a un README y una licencia fuera de su carpeta y setuptools lo rechaza
+- `smartorch serve` funciona instalado con pip: el arranque vive en `smartorch/serve.py` y `run.py` solo lo llama
+- `smartorch status` muestra uptime, modelos, tokens y caché reales (leía campos que la API no devuelve) y sale con código 1 si el servidor no responde
+- CI: el VSIX no se empaquetaba porque `dist/` no existe en una copia limpia
+
+### Changed
+- **Chat rediseñado** (web y VS Code, mismo código): cabecera de una línea con conexión, modelo y tokens; pasos del agente en una línea que se despliega; lista de archivos cambiados con su diff; controles en una sola fila
+- En VS Code el chat usa los colores del tema activo (oscuro, claro y alto contraste); la web conserva su paleta
+- Si el servidor se apaga, el chat lo dice, ofrece iniciarlo y conserva la conversación
+- Las aprobaciones muestran cuánto tiempo queda y avisan si vencen; el diff ya no se abre solo
+- Panel de métricas rediseñado: seis tarjetas en 3×2, un solo color de acento y aviso cuando no hay conexión
+
+### Added
+- **Aprovecha lo que el modelo ya acertó** (`agent/repair.py`): corrige rutas inexactas, módulos sin `.py` y comprobaciones mal citadas cuando solo hay un candidato posible; «editar» una función nueva que el usuario pidió la crea
+- En preguntas, si el modelo repite búsquedas, se queda en blanco o agota los pasos, responde con lo que ya encontró
+- Tras editar con tests en rojo, los tests se ejecutan de inmediato
+- **Escalado a la nube por tests en rojo** (`SMARTORCH_CLOUD_ON_FAIL=1`, apagado): en modo híbrido, solo si el agente local agota sus intentos. Avisa antes de enviar código y nunca actúa en modo `local`
+- **Herramientas MCP en el agente**: estaban configurables pero el bucle no se las daba al modelo. Cada llamada pide aprobación
+- `evals/run.py`: 4 tareas de contraste (`HELD_OUT`) para comprobar si una mejora generaliza
+
+### Security
+- El servidor no arranca fuera de localhost con la API key por defecto o vacía. `docker compose` publica el puerto solo en este equipo (`SMARTORCH_BIND` para cambiarlo)
+- `docker compose` publica Ollama (11434) solo en este equipo: antes quedaba abierto a la red y Ollama no pide contraseña
+- `/smartorch/metrics`, `/smartorch/usage` y `/smartorch/cache` piden la API key; el panel de métricas la envía
+- Un `mcp.json` incluido en un proyecto ya no ejecuta su comando sin aprobación (antes bastaba con listar los servidores)
+- El cliente MCP tiene tiempo máximo (`SMARTORCH_MCP_TIMEOUT`): un servidor mudo ya no cuelga el agente
+
+### Changed
+- Las llamadas que el modelo escribe como JSON en el texto se guardan como llamadas y no se muestran al usuario
+- El agente local ofrece solo las herramientas que la petición necesita (12 en vez de 27 para un bugfix simple)
+- Scratchpad, ensemble y borrador previos pasan a ser opcionales (`SMARTORCH_EXTRA_PASSES=1`); no se escribe un test TDD si ya hay uno que falla, ni se pide autocrítica con los tests en verde
+- El borrador + reescritura del chat (`SPECULATIVE`) viene apagado: no era speculative decoding y costaba más
+- `install.py` recomienda modelos más conservadores según la RAM
+
 ## [3.0.2] — 2026-11-03
 
 ### Added

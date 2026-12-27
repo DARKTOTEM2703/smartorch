@@ -59,11 +59,12 @@ def _detect_ram_gb() -> float:
 
 def _recommend_model(ram_gb: float) -> str:
     """Elige el modelo más capaz que cabe en la RAM/VRAM disponible."""
-    if ram_gb >= 20:
+    # Mismos umbrales que hardware.MODEL_TIERS del servidor (hay un test que los compara).
+    if ram_gb >= 46:
         return "qwen2.5-coder:32b"
-    if ram_gb >= 9:
+    if ram_gb >= 15:
         return "qwen2.5-coder:14b"
-    if ram_gb >= 6:
+    if ram_gb >= 10 or ram_gb <= 0:
         return "qwen2.5-coder:7b"
     return "qwen2.5-coder:1.5b"
 
@@ -203,6 +204,21 @@ def step_model(model: str, auto: bool):
     return model
 
 
+def save_model(model: str):
+    """Deja el modelo elegido donde el servidor lo lee (config.MODEL_FILE), sea como sea que arranque."""
+    import json
+    code = "from smartorch.core import datadir; print(datadir.DATA_DIR)"
+    out = _run([_python(), "-c", code], cwd=SERVER_DIR, capture_output=True, text=True)
+    if out.returncode != 0 or not out.stdout.strip():
+        _warn(f"No pude guardar el modelo; arranca el servidor con MODEL_AGENT={model} MODEL_CODE={model} MODEL_CHAT={model}")
+        return
+    data_dir = out.stdout.strip().splitlines()[-1]
+    os.makedirs(data_dir, exist_ok=True)
+    with open(os.path.join(data_dir, "models.json"), "w", encoding="utf-8") as f:
+        json.dump({"main": model}, f)
+    _ok(f"SmartOrch usará '{model}'")
+
+
 def step_extension(skip: bool):
     print(_c("\n[6/7] Extension VS Code", "bold"))
     if skip:
@@ -331,13 +347,14 @@ def main():
     print(_c("\nSmartOrch — Asistente de programacion local con IA", "bold"))
     print(_c("=" * 52, "blue"))
     if _RAM_GB:
-        print(f"  RAM detectada: {_RAM_GB:.1f} GB  →  modelo recomendado: {_c('bold', DEFAULT_MODEL)}")
+        print(f"  RAM detectada: {_RAM_GB:.1f} GB  →  modelo recomendado: {_c(DEFAULT_MODEL, 'bold')}")
 
     step_python()
     step_venv()
     step_deps()
     step_ollama()
     model = step_model(args.model, args.auto)
+    save_model(model)
     step_extension(args.no_vscode)
     if not args.no_server:
         step_server()

@@ -3,7 +3,27 @@ import json
 import urllib.request
 import urllib.error
 from typing import Generator, Union
-from smartorch.config import OLLAMA_URL, MAX_TOKENS_OUT, NUM_GPU, KEEP_ALIVE
+from smartorch.config import OLLAMA_URL, MAX_TOKENS_OUT, NUM_CTX, NUM_GPU, KEEP_ALIVE, OLLAMA_TIMEOUT
+
+
+def base_options(**extra) -> dict:
+    """Opciones comunes a TODA llamada local. Si una difiere en num_ctx o num_gpu, Ollama recarga el modelo."""
+    options = {"num_ctx": NUM_CTX, **extra}
+    if NUM_GPU >= 0:
+        options["num_gpu"] = NUM_GPU
+    return options
+
+
+def connection_error(e: OSError, model: str) -> ConnectionError:
+    """Traduce el fallo a algo accionable: modelo sin instalar, espera agotada u Ollama apagado."""
+    if isinstance(e, urllib.error.HTTPError):
+        if e.code == 404:
+            return ConnectionError(f"El modelo «{model}» no está instalado en Ollama. Ejecuta: ollama pull {model}")
+        return ConnectionError(f"Ollama respondió con error {e.code} al usar «{model}».")
+    if isinstance(e, TimeoutError) or isinstance(getattr(e, "reason", None), TimeoutError):
+        return ConnectionError(f"«{model}» no respondió en {OLLAMA_TIMEOUT} s. Usa un modelo más pequeño "
+                               "o sube OLLAMA_TIMEOUT.")
+    return ConnectionError(f"Ollama no disponible en {OLLAMA_URL}. ¿Está corriendo?")
 
 
 def chat(
@@ -23,9 +43,7 @@ def chat(
         "total_duration_ms": int,   # duración total en ms
       }
     """
-    options: dict = {"temperature": temperature, "num_predict": max_tokens}
-    if NUM_GPU >= 0:
-        options["num_gpu"] = NUM_GPU
+    options = base_options(temperature=temperature, num_predict=max_tokens)
 
     payload = json.dumps({
         "model":      model,
@@ -42,7 +60,7 @@ def chat(
         method="POST"
     )
     try:
-        with urllib.request.urlopen(req, timeout=180) as resp:
+        with urllib.request.urlopen(req, timeout=OLLAMA_TIMEOUT) as resp:
             data = json.loads(resp.read().decode())
 
         content         = data.get("message", {}).get("content", "").strip()
@@ -59,8 +77,8 @@ def chat(
             "tokens_per_sec":    tok_per_sec,
             "total_duration_ms": round(total_dur_ns / 1e6),
         }
-    except urllib.error.URLError as e:
-        raise ConnectionError(f"Ollama no disponible en {OLLAMA_URL}. ¿Está corriendo?")
+    except OSError as e:  # URLError, TimeoutError y conexión cortada
+        raise connection_error(e, model) from e
 
 
 def chat_text(
@@ -86,9 +104,7 @@ def chat_stream(
       - dict {"type":"token_stats", "prompt_tokens": int, "completion_tokens": int,
                "tokens_per_sec": float} como último evento al finalizar
     """
-    stream_options: dict = {"temperature": temperature, "num_predict": max_tokens}
-    if NUM_GPU >= 0:
-        stream_options["num_gpu"] = NUM_GPU
+    stream_options = base_options(temperature=temperature, num_predict=max_tokens)
 
     payload = json.dumps({
         "model":      model,
@@ -105,7 +121,7 @@ def chat_stream(
         method="POST",
     )
     try:
-        with urllib.request.urlopen(req, timeout=300) as resp:
+        with urllib.request.urlopen(req, timeout=OLLAMA_TIMEOUT) as resp:
             for raw_line in resp:
                 line = raw_line.decode().strip()
                 if not line:
@@ -129,8 +145,8 @@ def chat_stream(
                         break
                 except json.JSONDecodeError:
                     continue
-    except urllib.error.URLError as e:
-        raise ConnectionError(f"Ollama no disponible en {OLLAMA_URL}. ¿Está corriendo?")
+    except OSError as e:  # URLError, TimeoutError y conexión cortada
+        raise connection_error(e, model) from e
 
 
 def generate(model: str, prompt: str, max_tokens: int = 128, temperature: float = 0.1,
@@ -140,9 +156,7 @@ def generate(model: str, prompt: str, max_tokens: int = 128, temperature: float 
     Con `suffix` el modelo rellena el hueco entre prompt y suffix (FIM) si lo soporta.
     strip=False conserva la indentacion exacta, necesaria para completar en linea.
     """
-    gen_options: dict = {"temperature": temperature, "num_predict": max_tokens}
-    if NUM_GPU >= 0:
-        gen_options["num_gpu"] = NUM_GPU
+    gen_options = base_options(temperature=temperature, num_predict=max_tokens)
 
     body = {
         "model":      model,
@@ -162,11 +176,11 @@ def generate(model: str, prompt: str, max_tokens: int = 128, temperature: float 
         method="POST",
     )
     try:
-        with urllib.request.urlopen(req, timeout=180) as resp:
+        with urllib.request.urlopen(req, timeout=OLLAMA_TIMEOUT) as resp:
             text = json.loads(resp.read().decode()).get("response", "")
             return text.strip() if strip else text
-    except urllib.error.URLError as e:
-        raise ConnectionError(f"Ollama no disponible en {OLLAMA_URL}. ¿Está corriendo?")
+    except OSError as e:  # URLError, TimeoutError y conexión cortada
+        raise connection_error(e, model) from e
 
 
 def list_models() -> list[str]:

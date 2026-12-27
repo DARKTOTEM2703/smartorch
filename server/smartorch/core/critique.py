@@ -16,7 +16,8 @@ import json
 import re
 from typing import Optional
 
-from smartorch.config import MODELS, OLLAMA_URL
+from smartorch.config import KEEP_ALIVE, MODELS, OLLAMA_URL
+from smartorch.core.ollama_client import base_options
 
 _CRITIC_MODEL = MODELS.get("draft", "qwen2.5-coder:1.5b")
 
@@ -88,7 +89,8 @@ def _ollama_chat(prompt: str, system: str = "", temperature: float = 0.0) -> str
         "model": _CRITIC_MODEL,
         "messages": ([{"role": "system", "content": system}] if system else []) + [{"role": "user", "content": prompt}],
         "stream": False,
-        "options": {"temperature": temperature, "num_predict": 300},
+        "keep_alive": KEEP_ALIVE,
+        "options": base_options(temperature=temperature, num_predict=300),
     }).encode()
     req = urllib.request.Request(
         OLLAMA_URL + "/api/chat",

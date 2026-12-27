@@ -17,6 +17,8 @@ MEMORY_CHARS = 2500
 EXPLORE_MIN_FILES = 30
 MAX_REPEATS = 2
 MAX_CALLS_PER_STEP = 4
+STUCK_STEPS = 3          # pasos seguidos sin avance antes de reorientar al modelo
+STUCK_STEPS_AFTER = 2    # y los que se toleran después, antes de parar
 FORCE_AFTER = {"rapido": 0, "normal": 1, "maximo": 1}
 SNAPSHOT_MAX_BYTES = 200_000
 
@@ -88,6 +90,7 @@ class RunState:
     created: set = field(default_factory=set)            # archivos que creó el agente (para borrarlos al deshacer)
     rolled_back: int = 0
     errored: bool = False
+    stuck: bool = False      # se detuvo por repetir fallos: reintentar igual con el mismo modelo no ayuda
     preloaded: set = field(default_factory=set)
     last_tests_ok: Optional[bool] = None
     repairs: int = 0
@@ -96,6 +99,9 @@ class RunState:
     task_type: str = "general"
     provider: str = "ollama"   # de donde vino la ultima respuesta; si cambia a una API remota se avisa
     session_id: Optional[str] = None  # x-opencode-session estable por conversación (OpenCode Go)
+    force_cloud: bool = False         # escalado por tests en rojo (SMARTORCH_CLOUD_ON_FAIL): sin vuelta a local
     role: Optional[str] = None        # "deep" (arquitecto/crítico) o "fast" (editor)
     cancelled: threading.Event = field(default_factory=threading.Event)  # el usuario pulsó detener
+    request: str = ""         # lo que pidió el usuario, sin adjuntos
+    stashed: dict = field(default_factory=dict)  # herramientas permitidas pero no ofrecidas (T.slim_specs)
     budget: Optional[object] = None  # core.budget.TaskBudget compartido con subagentes
