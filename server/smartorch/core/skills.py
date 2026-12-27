@@ -4,15 +4,19 @@ Sistema de Habilidades (Skills) para SmartOrch.
 Descubre y carga habilidades definidas en `.smartorch/skills/`, `.agents/skills/` o `skills/`.
 Permite al agente seguir guías paso a paso para tareas complejas.
 """
+import logging
 import re
 from pathlib import Path
 from typing import Dict, List, Optional
+
+logger = logging.getLogger(__name__)
 
 
 def _parse_skill_file(filepath: Path) -> Optional[Dict[str, str]]:
     try:
         text = filepath.read_text(encoding="utf-8", errors="replace")
-    except Exception:
+    except Exception as exc:
+        logger.warning("[SKILLS] _parse_skill_file: %s: %s", type(exc).__name__, exc)
         return None
 
     name = filepath.parent.name

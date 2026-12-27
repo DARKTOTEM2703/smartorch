@@ -1,5 +1,6 @@
 """Ejecución de herramientas del agente."""
 import json
+import logging
 import re
 import uuid
 from pathlib import Path
@@ -11,9 +12,12 @@ from smartorch.agent import failure as F
 from smartorch.agent import mcp_client as M
 from smartorch.agent.state import RunState, registry, APPROVAL_TIMEOUT
 from smartorch.agent.agent_context import _norm, _mentioned_files, _plain, _TEST_PATH
+from smartorch.agent.parsing import args_error
 from smartorch.agent.snapshot import _snapshot_file, _take_snapshot
 from smartorch.core import learning as LN
 from smartorch.core import permissions
+
+logger = logging.getLogger(__name__)
 
 MAX_PREVIEW_FILE = 8000
 
@@ -30,7 +34,8 @@ def _preflight_symbol(st: RunState, tool_name: str, args: dict) -> Optional[str]
             return (f"El archivo '{path}' no existe. "
                     "Usa glob o read_file para encontrar la ruta exacta antes de editar.")
         text = p.read_text(encoding="utf-8", errors="replace")
-    except Exception:
+    except Exception as exc:
+        logger.warning("[EXECUTE] _preflight_symbol: %s: %s", type(exc).__name__, exc)
         return None
     if tool_name == "edit_function":
         target = args.get("name", "")
@@ -215,6 +220,13 @@ def _execute(st: RunState, specs: list[dict], name: str, args: dict, tag, depth:
         yield result(False, msg)
         return {"ok": False, "output": msg}
 
+    problem = "" if name.startswith("mcp__") else args_error(name, args, specs)  # las MCP las valida su servidor
+    if problem:
+        msg = f"Error: argumentos inválidos para {name}: {problem}. {_usage(name, specs)}"
+        yield call_event(mutating=T.is_mutating(name), needs_approval=False, preview="")
+        yield result(False, msg)
+        return {"ok": False, "output": msg}
+
     if name == "todo_write":
         todos = [{"text": str(t.get("text", ""))[:200], "done": bool(t.get("done"))}
                  for t in (args.get("todos") or []) if isinstance(t, dict) and t.get("text")][:30]
@@ -335,14 +347,14 @@ def _execute(st: RunState, specs: list[dict], name: str, args: dict, tag, depth:
             reason = T.check_command(args.get("command", "")) if name == "run_command" else None
             if reason:
                 raise T.SandboxError(reason)
-        except T.SandboxError as e:
+        except (T.SandboxError, OSError, ValueError) as e:
             yield call_event(mutating=True, needs_approval=False, preview="")
             yield result(False, str(e))
             return {"ok": False, "output": f"Error: {e}"}
 
     blocked = mutating and (st.approval == "readonly" or st.plan)
     edit_tools = ("write_file", "edit_file", "multi_replace", "edit_function", "append_file", "add_to_class", "add_test", "replace_in_files", "apply_patch", "security_report")
-    exec_tools = ("run_command", "run_tests")
+    exec_tools = ("run_command", "run_tests", "diagnostics_exec")
     # "auto_edits" auto-aprueba solo ediciones de archivos. "auto" es autopiloto total:
     # ediciones, comandos (run_command/run_tests) y consultas web van sin preguntar;
     # los comandos destructivos o de ejecución remota los bloquea check_command antes.
@@ -392,17 +404,18 @@ def _execute(st: RunState, specs: list[dict], name: str, args: dict, tag, depth:
     try:
         if name in ("web_search", "web_fetch"):
             outcome = _run_web(name, args)
-        elif name == "platform_audit" and not W.enabled():
+        elif name in ("platform_audit", "dep_audit") and not W.enabled():
             outcome = T.ToolOutcome(False, "El acceso web está desactivado en este servidor (SMARTORCH_WEB=0).")
         else:
             fn = T.TOOLS[name]
             outcome = fn(st.sandbox, **args)
             if network and outcome.ok:  # banners y cabeceras los escribe el objetivo
                 outcome = T.ToolOutcome(True, W.wrap_untrusted(outcome.output, name))
-    except TypeError:
-        outcome = T.ToolOutcome(False, f"Error: argumentos inválidos para {name}. {_usage(name, specs)}")
     except (T.SandboxError, W.WebError, ValueError, OSError) as e:
         outcome = T.ToolOutcome(False, f"Error: {e}")
+    except Exception as e:  # un fallo de una herramienta no debe tumbar la tarea, pero sí quedar en el log
+        logger.exception("[AGENT] %s falló", name)
+        outcome = T.ToolOutcome(False, f"Error interno en {name}: {type(e).__name__}: {e}")
 
     if mutating:
         from smartorch.agent.loop import _audit
@@ -418,7 +431,7 @@ def _execute(st: RunState, specs: list[dict], name: str, args: dict, tag, depth:
         if name == "add_test" and outcome.ok:
             st.edited.add("test:" + _norm(args.get("module", "")))
             st.tests_fresh = False
-        if name in ("write_file", "edit_file", "edit_function", "append_file", "add_to_class") and outcome.ok:
+        if name in ("write_file", "edit_file", "multi_replace", "edit_function", "append_file", "add_to_class") and outcome.ok:
             st.edited.add(_norm(args.get("path", "")))
             st.tests_fresh = False
             if st.eff.syntax_check:
@@ -452,15 +465,16 @@ def _execute(st: RunState, specs: list[dict], name: str, args: dict, tag, depth:
                         continue
         elif name == "run_tests":
             st.tests_fresh = True
-            st.last_tests_ok = outcome.ok
-            if not outcome.ok:
+            ran = not outcome.output.startswith(T.TESTS_NOT_RUN)
+            st.last_tests_ok = outcome.ok if ran else None
+            if ran and not outcome.ok:
                 st.last_failure = " ".join(outcome.output.split())[:300]
                 st.first_failure = st.first_failure or st.last_failure
                 try:
                     m2 = re.search(r"(\w*Error|\w*Exception|AssertionError)", outcome.output)
                     if m2:
                         LN.record_error_pattern(m2.group(), st.task_type, "pendiente")
-                except Exception:
-                    pass
+                except Exception as exc:
+                    logger.warning("[EXECUTE] _execute: %s: %s", type(exc).__name__, exc)
     yield result(outcome.ok, outcome.output, file=outcome.file)
     return {"ok": outcome.ok, "output": outcome.output}

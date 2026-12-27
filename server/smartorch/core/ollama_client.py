@@ -1,9 +1,12 @@
 """Cliente Ollama — wrapper sync con soporte de streaming y conteo real de tokens"""
 import json
+import logging
 import urllib.request
 import urllib.error
 from typing import Generator, Union
 from smartorch.config import OLLAMA_URL, MAX_TOKENS_OUT, NUM_CTX, NUM_GPU, KEEP_ALIVE, OLLAMA_TIMEOUT
+
+logger = logging.getLogger(__name__)
 
 
 def base_options(**extra) -> dict:
@@ -190,8 +193,8 @@ def list_models() -> list[str]:
         with urllib.request.urlopen(req, timeout=10) as resp:
             data = json.loads(resp.read().decode())
             return [m["name"] for m in data.get("models", [])]
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.debug("[OLLAMA_CLIENT] list_models: %s: %s", type(exc).__name__, exc)
     # Fallback: llamar al ejecutable directamente
     try:
         import subprocess
@@ -199,5 +202,6 @@ def list_models() -> list[str]:
         result = subprocess.run([OLLAMA_EXE, "list"], capture_output=True, text=True, timeout=10)
         lines = result.stdout.strip().split("\n")[1:]  # skip header
         return [line.split()[0] for line in lines if line.strip()]
-    except Exception:
+    except Exception as exc:
+        logger.debug("[OLLAMA_CLIENT] list_models: %s: %s", type(exc).__name__, exc)
         return []

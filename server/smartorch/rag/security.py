@@ -80,14 +80,16 @@ def needs_index() -> bool:
     """True si la coleccion esta vacia (nunca se indexo o fue borrada)."""
     try:
         return _collection().count() == 0
-    except Exception:
+    except Exception as exc:
+        logger.warning("[SECURITY] needs_index: %s: %s", type(exc).__name__, exc)
         return True
 
 
 def chunk_count() -> int:
     try:
         return _collection().count()
-    except Exception:
+    except Exception as exc:
+        logger.warning("[SECURITY] chunk_count: %s: %s", type(exc).__name__, exc)
         return 0
 
 

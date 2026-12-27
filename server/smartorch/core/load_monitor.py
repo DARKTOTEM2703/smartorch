@@ -40,7 +40,8 @@ def _thresholds() -> tuple[float, float, float]:
         from smartorch.core import cloud_settings
         c = cloud_settings.load()
         return float(c["offload_cpu_pct"]), float(c["offload_ram_pct"]), float(c["offload_vram_pct"])
-    except Exception:
+    except Exception as exc:
+        logger.debug("[LOAD_MONITOR] _thresholds: %s: %s", type(exc).__name__, exc)
         return 90.0, 90.0, 101.0
 
 
@@ -53,8 +54,8 @@ def _poll_vram() -> tuple[float, int, int]:
         if r.returncode == 0 and r.stdout.strip():
             used, total = (int(x.strip()) for x in r.stdout.strip().splitlines()[0].split(","))
             return (round(used / total * 100, 1) if total else 0.0), used, total
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.debug("[LOAD_MONITOR] _poll_vram: %s: %s", type(exc).__name__, exc)
     return 0.0, 0, 0
 
 

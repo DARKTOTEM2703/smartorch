@@ -88,7 +88,7 @@ def _ast_hash(node: ast.AST) -> str:
 def _signature(node) -> str:
     try:
         args = ast.unparse(node.args)
-    except Exception:  # noqa: BLE001
+    except Exception:  # noqa: BLE001 - firma o código que no se puede leer: se omite ese dato
         args = "..."
     prefix = "async def" if isinstance(node, ast.AsyncFunctionDef) else "def"
     returns = f" -> {ast.unparse(node.returns)}" if getattr(node, "returns", None) else ""
@@ -133,7 +133,7 @@ def _parse_python(rel: str, text: str) -> tuple[list[dict], list[dict]]:
                 end = getattr(node, "end_lineno", node.lineno)
                 try:
                     h = _ast_hash(node) if end - node.lineno + 1 >= DUP_MIN_LINES else ""
-                except Exception:  # noqa: BLE001
+                except Exception:  # noqa: BLE001 - firma o código que no se puede leer: se omite ese dato
                     h = ""
                 symbols.append({"name": node.name, "qual": qual, "kind": "method" if parent else "function",
                                 "line": node.lineno, "end": end, "sig": _signature(node),

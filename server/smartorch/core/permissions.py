@@ -31,12 +31,13 @@ DEFAULTS: dict[str, str] = {"read": "allow", "edit": "ask", "bash": "ask", "web"
 _RANK = {"allow": 0, "ask": 1, "deny": 2}
 
 _READ = {"list_files", "glob", "read_file", "search_text", "symbol_context", "todo_write",
-         "process_status", "diagnostics", "web_inspect", "ask_user"}
+         "process_status", "diagnostics", "web_inspect", "ask_user", "explore", "spawn_agents",
+         "sast_scan", "secret_scan", "ioc_extract", "log_triage", "yara_scan", "binary_info", "binary_strings"}
 _EDIT = {"write_file", "edit_file", "multi_replace", "edit_function", "append_file",
-         "add_to_class", "add_test", "replace_in_files", "apply_patch"}
+         "add_to_class", "add_test", "replace_in_files", "apply_patch", "security_report"}
 _BASH = {"run_command", "run_tests", "process_stop", "nmap_scan", "gobuster_scan", "ffuf_scan",
          "sqlmap_scan", "nikto_scan", "nuclei_scan", "trivy_scan", "diagnostics_exec"}
-_WEB = {"web_search", "web_fetch", "platform_audit"}
+_WEB = {"web_search", "web_fetch", "platform_audit", "dep_audit"}
 
 _cache: dict[str, tuple[float, dict]] = {}
 

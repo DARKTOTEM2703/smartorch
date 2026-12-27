@@ -1,14 +1,13 @@
 """Verificación automática de calidad tras edición."""
-import os
-import subprocess
-import sys
-from pathlib import Path
-from typing import Optional
-
+import logging
 from smartorch.agent import tools as T
+from smartorch.agent.execute import _execute
+from smartorch.agent.parsing import _describe
 from smartorch.agent.state import RunState
 from smartorch.agent.agent_context import _targeted_test_files
 from smartorch.core import experience
+
+logger = logging.getLogger(__name__)
 
 
 def _auto_verify(st: RunState, specs: list[dict], convo: list[dict], tag):
@@ -18,47 +17,13 @@ def _auto_verify(st: RunState, specs: list[dict], convo: list[dict], tag):
     if "run_tests" not in {s["function"]["name"] for s in specs} or T.detect_test_command(st.root) is None:
         return False
 
+    # Por _execute, como cualquier otra ejecución: respeta el permiso, la aprobación y deja registro.
     targeted = _targeted_test_files(st.edited, st.root)
-    ok = False
-    output = ""
-    if targeted:
-        import uuid
-        call_id = uuid.uuid4().hex[:10]
-        ev_extra = {"agent": tag} if tag else {}
-        yield {"type": "tool_call", "id": call_id, "name": "run_tests",
-               "args": {"targeted": targeted}, "mutating": False, "needs_approval": False,
-               "preview": f"pytest {' '.join(targeted)}", **ev_extra}
-        env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
-        try:
-            r = subprocess.run(
-                [sys.executable, "-m", "pytest", *targeted, "-x", "-q", "--tb=short"],
-                cwd=str(st.root), capture_output=True, text=True, timeout=60,
-                encoding="utf-8", errors="replace", env=env,
-            )
-            ok = r.returncode == 0
-            text = (r.stdout + ("\n" + r.stderr if r.stderr.strip() else "")).strip()
-            if len(text) > 3000:
-                text = "[... recortado]\n" + text[-3000:]
-            verdict = "TESTS OK" if ok else "TESTS FALLARON"
-            output = f"{verdict} — {' '.join(targeted)}\n{text or '(sin salida)'}"
-            st.last_tests_ok = ok
-            st.tests_fresh = True
-        except Exception:
-            targeted = []
-            output = ""
-        if targeted:
-            yield {"type": "tool_result", "id": call_id, "name": "run_tests", "ok": ok, "output": output, **ev_extra}
-
-    if not targeted:
-        from smartorch.agent.execute import _execute
-        result = yield from _execute(st, specs, "run_tests", {}, tag, 0)
-        from smartorch.agent.parsing import _describe
-        st.log.append(_describe("run_tests", {}) + ("" if result["ok"] else " — falló"))
-        output = result["output"]
-        ok = result["ok"]
-    else:
-        from smartorch.agent.parsing import _describe
-        st.log.append(f"targeted_tests({', '.join(targeted)})" + ("" if ok else " — falló"))
+    args = {"targeted": targeted} if targeted else {}
+    result = yield from _execute(st, specs, "run_tests", args, tag, 0)
+    label = f"targeted_tests({', '.join(targeted)})" if targeted else _describe("run_tests", {})
+    st.log.append(label + ("" if result["ok"] else " — falló"))
+    output, ok = result["output"], result["ok"]
 
     must_fix = (not ok) and st.last_tests_ok is False and st.repairs < st.eff.repair_attempts
     if must_fix:
@@ -150,5 +115,6 @@ def verify_edit_sanity(original: str, edited: str, intent: str = "") -> list[str
 def _safe(fn, *args):
     try:
         return fn(*args)
-    except Exception:
+    except Exception as exc:
+        logger.warning("[QUALITY] %s: %s: %s", getattr(fn, "__name__", fn), type(exc).__name__, exc)
         return None

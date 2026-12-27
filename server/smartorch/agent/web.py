@@ -12,6 +12,7 @@ Principios:
 import html as htmllib
 import ipaddress
 import json
+import logging
 import os
 import re
 import socket
@@ -25,6 +26,8 @@ from html.parser import HTMLParser
 from typing import Optional
 
 from smartorch.core import datadir
+
+logger = logging.getLogger(__name__)
 
 TTL_SEARCH = 3600          # 1 h
 TTL_PAGE = 86400           # 24 h
@@ -243,8 +246,8 @@ def extract_text(page: str) -> tuple[str, str]:
     parser = _TextExtractor()
     try:
         parser.feed(page)
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.warning("[WEB] extract_text: %s: %s", type(exc).__name__, exc)
     lines = [" ".join(line.split()) for line in "".join(parser.parts).splitlines()]
     text = "\n".join(l for l in lines if len(l) > 1)
     return " ".join(parser.title.split())[:200], re.sub(r"\n{3,}", "\n\n", text)

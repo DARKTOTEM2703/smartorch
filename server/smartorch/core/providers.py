@@ -46,7 +46,8 @@ def _client_version() -> str:
     try:
         from importlib.metadata import version
         return version("smartorch")
-    except Exception:
+    except Exception as exc:
+        logger.warning("[PROVIDERS] _client_version: %s: %s", type(exc).__name__, exc)
         from smartorch import __version__
         return __version__
 
@@ -112,7 +113,8 @@ def _effort_name() -> str:
     try:
         from smartorch.core import effort as effort_mod
         return effort_mod.current().name
-    except Exception:
+    except Exception as exc:
+        logger.warning("[PROVIDERS] _effort_name: %s: %s", type(exc).__name__, exc)
         return "normal"
 
 
@@ -162,7 +164,8 @@ def _use_cloud() -> bool:
     try:
         from smartorch.core import load_monitor
         return load_monitor.is_overloaded()
-    except Exception:
+    except Exception as exc:
+        logger.warning("[PROVIDERS] _use_cloud: %s: %s", type(exc).__name__, exc)
         return False
 
 
@@ -393,24 +396,24 @@ def record_call(provider: str, model: str, result: dict | None = None, error: st
             cached_tokens=result.get("cached_tokens", 0) if result else 0,
             error=error,
         )
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.warning("[PROVIDERS] record_call: %s: %s", type(exc).__name__, exc)
     try:
         from smartorch.core import budget
         budget.add_usage(
             result.get("prompt_tokens", 0) if result else 0,
             result.get("completion_tokens", 0) if result else 0,
         )
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.warning("[PROVIDERS] record_call: %s: %s", type(exc).__name__, exc)
 
 
 def _note_latency(ms: float):
     try:
         from smartorch.core import load_monitor
         load_monitor.record_response(ms)
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.warning("[PROVIDERS] _note_latency: %s: %s", type(exc).__name__, exc)
 
 
 def chat(

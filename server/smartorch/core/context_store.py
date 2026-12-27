@@ -2,11 +2,14 @@
 from __future__ import annotations
 
 import json
+import logging
 import sqlite3
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
+
+logger = logging.getLogger(__name__)
 
 DATA_DIR = Path(__file__).parent.parent.parent / "data" / "context"
 NEVER_EVICT_ROLES = {"system"}
@@ -65,7 +68,8 @@ def _embed(text: str) -> Optional[list[float]]:
             _model = SentenceTransformer("all-MiniLM-L6-v2")
             _embed._cache["model"] = _model
         return _model.encode(text[:512], show_progress_bar=False).tolist()
-    except Exception:
+    except Exception as exc:
+        logger.warning("[CONTEXT_STORE] _embed: %s: %s", type(exc).__name__, exc)
         return None
 
 
@@ -108,7 +112,8 @@ class ContextStore:
             if summarize_with:
                 try:
                     summary = summarize_with(row[0])
-                except Exception:
+                except Exception as exc:
+                    logger.warning("[CONTEXT_STORE] evict: %s: %s", type(exc).__name__, exc)
                     summary = row[0][:200] + "…"
             self._conn.execute(
                 "UPDATE segments SET evicted=1, summary=? WHERE id=?",

@@ -2,11 +2,14 @@
 Retriever — interfaz unificada de búsqueda RAG.
 Usa ChromaDB semántico si está disponible, TF-IDF como fallback.
 """
+import logging
 from .store import search as semantic_search, collection_ready
 import re
 
 from smartorch.core import workspaces
 from smartorch.core.gating import MIN_RAG_SCORE
+
+logger = logging.getLogger(__name__)
 
 PATH_BOOST   = 0.15
 SYMBOL_BOOST = 0.2
@@ -57,7 +60,8 @@ def _defining_files(query: str, roots: list[str]) -> set[str]:
         for root in roots[:2]:
             files.update(analysis.symbol_files(analysis.get_profile(root), query))
         return files
-    except Exception:
+    except Exception as exc:
+        logger.warning("[RETRIEVER] _defining_files: %s: %s", type(exc).__name__, exc)
         return set()
 
 
@@ -76,8 +80,8 @@ def _caller_files(query: str, defining: set[str], roots: list[str]) -> set[str]:
                 for sym in symbols:
                     for caller in codegraph.callers_of(root, sym):
                         callers.add(caller)
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.warning("[RETRIEVER] _caller_files: %s: %s", type(exc).__name__, exc)
     except ImportError:
         pass
     # si el codegraph no tiene datos, buscar por texto: archivos que importan los modulos implicados
@@ -94,8 +98,8 @@ def _caller_files(query: str, defining: set[str], roots: list[str]) -> set[str]:
                 for chunk in idx.chunks:
                     if (mod in chunk.get("content", "") or f"import {stem}" in chunk.get("content", "")):
                         callers.add(chunk["path"])
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning("[RETRIEVER] _caller_files: %s: %s", type(exc).__name__, exc)
     return callers - defining  # no contarse a si misma
 
 

@@ -160,9 +160,75 @@ def _calls_from_python_syntax(content: str) -> list[dict]:
     return calls[:MAX_CALLS_PER_STEP]
 
 
+def _spec_of(name: str, specs: list[dict]) -> dict:
+    return next((s["function"]["parameters"] for s in specs if s["function"]["name"] == name), {"properties": {}})
+
+
+_BOOLS = {"true": True, "false": False, "1": True, "0": False, "si": True, "sí": True, "no": False}
+
+
+def _coerce(value, schema: dict):
+    """Convierte lo que no deja dudas («"10"» a 10, «"false"» a False, una lista escrita como texto JSON)."""
+    kind = schema.get("type")
+    if kind == "string" and isinstance(value, (int, float)) and not isinstance(value, bool):
+        return str(value)
+    if kind == "integer":
+        if isinstance(value, float) and value.is_integer():
+            return int(value)
+        if isinstance(value, str) and re.fullmatch(r"\s*-?\d+\s*", value):
+            return int(value)
+    if kind == "boolean":
+        if isinstance(value, str):
+            return _BOOLS.get(value.strip().lower(), value)
+        if value in (0, 1):
+            return bool(value)
+    if kind in ("array", "object") and isinstance(value, str):
+        try:
+            parsed = json.loads(value)
+        except ValueError:
+            return value
+        return _coerce(parsed, schema) if isinstance(parsed, (list, dict)) else value
+    if kind == "array" and isinstance(value, dict):
+        value = [value]
+    if kind == "array" and isinstance(value, list) and "items" in schema:
+        return [_coerce(v, schema["items"]) for v in value]
+    if kind == "object" and isinstance(value, dict):
+        props = schema.get("properties", {})
+        return {k: _coerce(v, props[k]) if k in props else v for k, v in value.items()}
+    return value
+
+
 def _clean_args(name: str, args: dict, specs: list[dict]) -> dict:
-    allowed = next((set(s["function"]["parameters"]["properties"]) for s in specs if s["function"]["name"] == name), set())
-    return {k: v for k, v in args.items() if k in allowed}
+    """Solo parámetros que existen y con valor; los tipos se convierten cuando es inequívoco."""
+    props = _spec_of(name, specs).get("properties", {})
+    return {k: _coerce(v, props[k]) for k, v in args.items()
+            if k in props and (v is not None or not isinstance(props[k].get("type"), str))}  # MCP admite tipos con null
+
+
+_KINDS = {"string": (str, "texto"), "integer": (int, "un número entero"), "boolean": (bool, "true o false"),
+          "array": (list, "una lista"), "object": (dict, "un objeto")}
+
+
+def _type_error(value, schema: dict, where: str) -> str:
+    expected, label = _KINDS.get(schema.get("type"), (object, ""))
+    if not isinstance(value, expected) or (expected is int and isinstance(value, bool)):
+        return f"«{where}» debe ser {label}"
+    if expected is list:
+        checks = ((v, schema.get("items", {}), f"{where}[{i}]") for i, v in enumerate(value))
+    elif expected is dict:
+        checks = ((value[k], sub, f"{where}.{k}") for k, sub in schema.get("properties", {}).items() if k in value)
+    else:
+        return ""
+    return next((e for e in (_type_error(*c) for c in checks) if e), "")
+
+
+def args_error(name: str, args: dict, specs: list[dict]) -> str:
+    """Qué está mal en los argumentos, para decírselo al modelo; '' si se puede ejecutar."""
+    params = _spec_of(name, specs)
+    missing = [k for k in params.get("required", []) if k not in args]
+    if missing:
+        return "falta " + ", ".join(missing)
+    return next((e for e in (_type_error(args[k], sub, k) for k, sub in params["properties"].items() if k in args) if e), "")
 
 
 def _describe(name: str, args: dict) -> str:

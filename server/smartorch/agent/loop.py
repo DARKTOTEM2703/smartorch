@@ -18,6 +18,7 @@ Los eventos del explorador llevan "agent": "explorer".
 """
 import json
 import contextvars
+import logging
 import os
 import re
 import threading
@@ -55,6 +56,8 @@ from smartorch.core import critique as CR
 from smartorch.core import learning as LN
 from smartorch.rag import security as SEC_RAG
 
+logger = logging.getLogger(__name__)
+
 
 def check_workspace(path: Optional[str]) -> Path:
     """El agente solo trabaja en la carpeta de un proyecto, nunca en toda la máquina."""
@@ -82,7 +85,8 @@ def _safe(fn, *args):
     """La memoria nunca debe tumbar una tarea: si falla, se sigue sin ella."""
     try:
         return fn(*args)
-    except Exception:
+    except Exception as exc:
+        logger.warning("[LOOP] %s: %s: %s", getattr(fn, "__name__", fn), type(exc).__name__, exc)
         return None
 
 
@@ -156,7 +160,8 @@ def _explorer(st: RunState, question: str):
     yield {"type": "text", "content": f"Explorador: {question[:120]}", "agent": "explorer"}
     try:
         overview = analysis.overview(analysis.get_profile(str(st.root)), 1200)
-    except Exception:
+    except Exception as exc:
+        logger.warning("[LOOP] _explorer: %s: %s", type(exc).__name__, exc)
         overview = "(sin análisis disponible)"
     sub = RunState(root=st.root, sandbox=st.sandbox, eff=effort_mod.get("rapido"), approval="readonly", plan=True,
                    web=False, model=st.model, read_paths=set(), listing=st.listing, session_id=st.session_id,
@@ -498,7 +503,8 @@ def _strong_cloud() -> bool:
     try:
         from smartorch.core import cloud_settings
         return cloud_settings.load().get("cloud_mode", "auto") not in ("auto", "ollama")
-    except Exception:
+    except Exception as exc:
+        logger.debug("[LOOP] _strong_cloud: %s: %s", type(exc).__name__, exc)
         return False
 
 
@@ -562,11 +568,13 @@ def _run(root: Path, messages: list[dict], model: Optional[str] = None, approval
         # visión general más ricos. En local se mantiene el presupuesto pequeño de siempre.
         try:
             big_ctx = (providers.active_context_window() or 0) >= 200_000
-        except Exception:
+        except Exception as exc:
+            logger.warning("[LOOP] _run: %s: %s", type(exc).__name__, exc)
             big_ctx = False
         try:
             overview = analysis.overview(analysis.get_profile(str(root)), 8000 if big_ctx else 1800)
-        except Exception:
+        except Exception as exc:
+            logger.warning("[LOOP] _run: %s: %s", type(exc).__name__, exc)
             overview = "(sin análisis disponible)"
         summary = ""
         if big_ctx or len(_project_files_cached(st)) >= 20:
@@ -589,7 +597,8 @@ def _run(root: Path, messages: list[dict], model: Optional[str] = None, approval
         try:
             from smartorch.core import skills as skills_mod
             skills_text = skills_mod.format_skills_for_prompt(skills_mod.find_skills(str(root)), user_text)
-        except Exception:
+        except Exception as exc:
+            logger.warning("[LOOP] _run: %s: %s", type(exc).__name__, exc)
             skills_text = ""
     memory_block = _memory_text(root) + (("\n\n" + skills_text[:6000]) if skills_text else "")
     strong_cloud = _strong_cloud()
@@ -662,7 +671,8 @@ def _run(root: Path, messages: list[dict], model: Optional[str] = None, approval
         try:
             plan_msg = yield from _chat_with_progress(st, architect_msgs, [], "architect")
             architect_plan = (plan_msg.get("content") or "").strip()
-        except Exception:
+        except Exception as exc:
+            logger.warning("[LOOP] _run: %s: %s", type(exc).__name__, exc)
             architect_plan = ""
         if architect_plan:
             yield {"type": "text", "content": f"🗺️ Plan del arquitecto:\n{architect_plan[:1200]}"}
@@ -734,8 +744,8 @@ def _run(root: Path, messages: list[dict], model: Optional[str] = None, approval
                     convo[-1] = {**convo[-1],
                                  "content": convo[-1]["content"]
                                  + f"\n\n[Análisis previo del problema:]\n{scratch_text[:1200]}"}
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning("[LOOP] _run: %s: %s", type(exc).__name__, exc)
 
     # ── Ensemble voting ─────────────────────────────────────────────────────────
     if (extra_passes and not plan and not casual and eff.name == "maximo" and not strong_cloud
@@ -763,8 +773,8 @@ def _run(root: Path, messages: list[dict], model: Optional[str] = None, approval
                     convo[-1] = {**convo[-1],
                                  "content": convo[-1]["content"]
                                  + f"\n\n[Borrador especulativo del modelo draft — verifica que es correcto antes de aplicar:]\n{draft_code[:800]}"}
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning("[LOOP] _run: %s: %s", type(exc).__name__, exc)
 
     base_convo = list(convo)
     _set_active(+1)
@@ -903,8 +913,8 @@ def _run(root: Path, messages: list[dict], model: Optional[str] = None, approval
                     files_str = ", ".join(files_changed[:3]) or "desconocido"
                     strategy = f"Modificar {files_str} ({final[:120]})"
                     LN.record_error_pattern(m3.group(), task_type, strategy)
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.warning("[LOOP] _run: %s: %s", type(exc).__name__, exc)
 
     learned = _learn(st, user_text, final)
     checkpoint_id = ""
@@ -912,7 +922,8 @@ def _run(root: Path, messages: list[dict], model: Optional[str] = None, approval
         try:
             from smartorch.agent import checkpoints as CK
             checkpoint_id = CK.save(root, st) or ""
-        except Exception:
+        except Exception as exc:
+            logger.warning("[LOOP] _run: %s: %s", type(exc).__name__, exc)
             checkpoint_id = ""
     yield {"type": "done", "steps": steps, "model": model, "provider": st.provider, "elapsed": round(time.time() - started, 1),
            "tool_log": st.log, "final": final, "plan": plan, "effort": eff.name, "learned": learned,

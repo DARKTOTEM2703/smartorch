@@ -44,12 +44,12 @@ import threading
 for _stream in (sys.stdout, sys.stderr):
     try:
         _stream.reconfigure(encoding="utf-8", errors="replace")
-    except Exception:
+    except Exception:  # salida redirigida a algo que no es una terminal: se queda como está
         pass
 
 # ── Constantes ───────────────────────────────────────────────────────────────
 
-SERVER_URL   = os.environ.get("SMARTORCH_URL", "http://localhost:8080")
+SERVER_URL   = os.environ.get("SMARTORCH_URL") or f"http://localhost:{os.environ.get('SMARTORCH_PORT') or 8080}"
 API_KEY      = os.environ.get("SMARTORCH_API_KEY", "smartorch-local-key")
 SERVER_DIR   = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SERVE_CMD    = [sys.executable, "-m", "smartorch.serve"]  # se lanza desde SERVER_DIR
@@ -96,7 +96,7 @@ def _win_ansi_enabled() -> bool:
         kernel32 = ctypes.windll.kernel32
         kernel32.SetConsoleMode(kernel32.GetStdHandle(-11), 7)
         return True
-    except Exception:
+    except Exception:  # consola sin colores
         return False
 
 
@@ -145,7 +145,7 @@ def _request(method: str, path: str, body: dict | None = None, timeout: int = 12
     except urllib.error.HTTPError as e:
         try:
             body_txt = e.read().decode()
-        except Exception:
+        except Exception:  # el código HTTP basta para el mensaje
             body_txt = ""
         raise RuntimeError(f"HTTP {e.code}: {body_txt[:300]}")
 
@@ -220,7 +220,7 @@ def _server_alive() -> bool:
     try:
         _request("GET", "/health", timeout=3)
         return True
-    except Exception:
+    except Exception:  # nada escucha: es justo lo que se pregunta
         return False
 
 
@@ -293,13 +293,15 @@ def _auto_start_server() -> bool:
             creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if os.name == 'nt' else 0,
         )
         print(_c(C.GRAY, f"  PID {proc.pid} — esperando arranque..."), end="", flush=True)
-        for _ in range(20):
+        for _ in range(120):  # el primer arranque carga librerías pesadas y puede pasar de 10 s
             time.sleep(0.5)
             print(".", end="", flush=True)
             if _server_alive():
                 print(_c(C.GREEN, " listo!"))
                 return True
-        print(_c(C.RED, "\n  Timeout al iniciar el servidor"))
+            if proc.poll() is not None:
+                break
+        print(_c(C.RED, "\n  El servidor no arrancó. Ejecuta 'smartorch serve' para ver el error."))
         return False
     except Exception as e:
         print(_c(C.RED, f"  Error al iniciar servidor: {e}"))
@@ -534,7 +536,8 @@ def _load_conversation(conv_id: str) -> list[dict] | None:
         conv_id = convs[0]["id"]
     try:
         conv = _request("GET", f"/smartorch/conversations/{conv_id}", timeout=10)
-    except Exception:
+    except Exception as e:
+        print(_c(C.RED, f"  No pude abrir la conversación: {e}"))
         return None
     _conv_id = conv["id"]
     print(_c(C.GREEN, f"  Retomando: {conv['title']}"), _c(C.GRAY, f"({conv.get('message_count', 0)} mensajes)"))
@@ -1100,7 +1103,7 @@ def _cloud_cfg():
     """Config de proveedores cloud enmascarada, o None si el servidor no responde / está desactualizado."""
     try:
         return _request("GET", "/smartorch/cloud-config", timeout=8)
-    except Exception:
+    except Exception:  # quien llama avisa: None = no disponible
         return None
 
 

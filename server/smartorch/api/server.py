@@ -77,8 +77,8 @@ async def _auto_index_workspace(root: str):
         try:
             m = await asyncio.to_thread(_build_rag_index, root)
             logger.info(f"[AUTO-INDEX] RAG: {m} chunks desde {root}")
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning("[SERVER] _auto_index_workspace: %s: %s", type(exc).__name__, exc)
     except Exception as e:
         logger.warning(f"[AUTO-INDEX] Falló: {e}")
 

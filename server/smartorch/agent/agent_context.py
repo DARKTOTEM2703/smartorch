@@ -1,4 +1,5 @@
 """Contexto del agente: preload, compactación, detección de intención."""
+import logging
 import os
 import re
 import unicodedata
@@ -8,6 +9,8 @@ from typing import Optional
 from smartorch.agent import tools as T
 from smartorch.agent.state import RunState, MEMORY_FILES, MEMORY_CHARS
 from smartorch.core import analysis, codegraph
+
+logger = logging.getLogger(__name__)
 
 PRELOAD_FILE_CHARS = 6000
 PRELOAD_README_CHARS = 3000
@@ -136,8 +139,8 @@ def _project_files(st: RunState) -> dict:
         try:
             for p in analysis._walk(st.root):
                 st.listing["files"][p.relative_to(st.root).as_posix()] = p.name.lower()
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning("[AGENT_CONTEXT] _project_files: %s: %s", type(exc).__name__, exc)
     return st.listing["files"]
 
 
@@ -188,7 +191,8 @@ def _preload(user_text: str, st: RunState) -> str:
     try:
         from smartorch.core import providers
         big = (providers.active_context_window() or 0) >= 200_000
-    except Exception:
+    except Exception as exc:
+        logger.warning("[AGENT_CONTEXT] _preload: %s: %s", type(exc).__name__, exc)
         big = False
     max_files = 6 if big else MAX_PRELOAD_FILES
     file_chars = 12000 if big else PRELOAD_FILE_CHARS
@@ -217,8 +221,8 @@ def _preload(user_text: str, st: RunState) -> str:
     try:
         overview = analysis.overview(analysis.get_profile(str(st.root)), 1400)
         blocks.append("[Mapa del proyecto: módulos con sus clases y funciones]\n" + overview)
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.warning("[AGENT_CONTEXT] _preload: %s: %s", type(exc).__name__, exc)
     if not blocks:
         return ""
     return "Contexto ya cargado (los archivos de abajo ya están cargados; no hace falta volver a abrirlos):\n\n" + "\n\n".join(blocks)
@@ -244,8 +248,8 @@ def _failure_context(st: RunState, specs: list[dict], tag=None):
         codegraph.build(root)
         for name in F.implicated_symbols(result["output"], st.root, codegraph.names(root)):
             block += f"\n\n[Código implicado: {name}]\n" + codegraph.slice_for(root, name, 2200)
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.warning("[AGENT_CONTEXT] _failure_context: %s: %s", type(exc).__name__, exc)
     return block + "\n\nEl fallo está en el código fuente de arriba, no en los tests: corrígelo con edit_function."
 
 

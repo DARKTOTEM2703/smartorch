@@ -10,8 +10,10 @@ Seguridad (por diseno):
 import ast
 import difflib
 import fnmatch
+import importlib.util
 import inspect
 import json
+import logging
 import os
 import re
 import shlex
@@ -27,6 +29,8 @@ from typing import Optional
 
 from smartorch.agent import processes as P
 from smartorch.security.secrets import is_sensitive_name
+
+logger = logging.getLogger(__name__)
 
 MAX_READ_BYTES = 200_000
 MAX_OUTPUT_CHARS = 8_000
@@ -171,7 +175,7 @@ def is_mutating(tool: str) -> bool:
 
 def is_network(tool: str) -> bool:
     """Herramientas que salen a internet: siempre piden aprobacion (se muestra la consulta o la URL)."""
-    return tool in ("web_search", "web_fetch", "platform_audit", "trivy_scan", "nuclei_scan",
+    return tool in ("web_search", "web_fetch", "platform_audit", "trivy_scan", "dep_audit", "nuclei_scan",
                     "nmap_scan", "gobuster_scan", "ffuf_scan", "sqlmap_scan", "nikto_scan")
 
 
@@ -740,7 +744,8 @@ def diagnostics(sb: Sandbox, path: str = ".") -> ToolOutcome:
     try:
         from smartorch.core import diagnostics_store
         pushed = diagnostics_store.format_for(sb.root, path)
-    except Exception:
+    except Exception as exc:
+        logger.warning("[TOOLS] diagnostics: %s: %s", type(exc).__name__, exc)
         pushed = None
     if pushed is not None:
         return ToolOutcome("ERROR " not in pushed, "LSP (VS Code): " + pushed)
@@ -765,16 +770,19 @@ def diagnostics_exec(sb: Sandbox, path: str = ".") -> ToolOutcome:
     """Ejecuta checkers de tipos (tsc del repo, pyright, mypy) que requieren aprobación."""
     target = sb.resolve(path)
     problems: list[str] = []
+    checker = ""
     if target.is_file() and target.suffix.lower() == ".py":
         for exe_name, args in (("pyright", ["--outputjson", str(target)]),
                                ("mypy", ["--no-error-summary", str(target)])):
             exe = shutil.which(exe_name)
             if not exe:
                 continue
+            checker = exe_name
             try:
                 r = subprocess.run([exe, *args], cwd=str(sb.root), capture_output=True, text=True,
                                    timeout=60, encoding="utf-8", errors="replace")
-            except (OSError, subprocess.TimeoutExpired):
+            except (OSError, subprocess.TimeoutExpired) as e:
+                problems.append(f"{exe_name} no terminó: {e}")
                 break
             if r.returncode != 0 and (r.stdout.strip() or r.stderr.strip()):
                 problems.append(_truncate((r.stdout + r.stderr).strip(), 3000))
@@ -783,6 +791,7 @@ def diagnostics_exec(sb: Sandbox, path: str = ".") -> ToolOutcome:
         tsc_name = "tsc.cmd" if os.name == "nt" else "tsc"
         tsc = sb.root / "node_modules" / ".bin" / tsc_name
         if (sb.root / "tsconfig.json").is_file() and tsc.exists():
+            checker = "tsc"
             try:
                 r = subprocess.run([str(tsc), "--noEmit", "--pretty", "false"], cwd=str(sb.root),
                                    capture_output=True, text=True, timeout=120, encoding="utf-8",
@@ -791,8 +800,11 @@ def diagnostics_exec(sb: Sandbox, path: str = ".") -> ToolOutcome:
                     problems.append(_truncate((r.stdout + r.stderr).strip(), 4000))
             except (OSError, subprocess.TimeoutExpired):
                 problems.append("tsc no terminó a tiempo")
+    if not checker:
+        return ToolOutcome(False, "No se revisaron los tipos: hace falta pyright o mypy (archivo .py), o tsc con "
+                                  "tsconfig.json en el proyecto (carpeta).")
     if not problems:
-        return ToolOutcome(True, "Sin errores de tipos detectados.")
+        return ToolOutcome(True, f"Sin errores de tipos detectados ({checker}).")
     return ToolOutcome(False, "Errores de tipos:\n\n" + "\n\n".join(problems))
 
 
@@ -1016,53 +1028,73 @@ def glob_files(sb: Sandbox, pattern: str) -> ToolOutcome:
     return ToolOutcome(True, "\n".join(sorted(hits)))
 
 
-def detect_test_command(root: Path) -> Optional[list[str]]:
-    """Comando de tests del proyecto, o None. No se acepta ninguno que el modelo invente."""
+def _project_python(root: Path) -> tuple[str, bool]:
+    """(intérprete, tiene pytest). El del entorno virtual del proyecto, que es donde están sus dependencias."""
+    for name in (".venv", "venv", "env"):
+        venv = root / name
+        python = venv / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+        if (venv / "pyvenv.cfg").is_file() and python.exists():
+            packages = [venv / "Lib" / "site-packages", *venv.glob("lib/python*/site-packages")]
+            return str(python), any((p / "pytest").is_dir() for p in packages)
+    return sys.executable, importlib.util.find_spec("pytest") is not None
+
+
+def detect_test_command(root: Path, targeted: Optional[list[str]] = None) -> Optional[list[str]]:
+    """Comando de tests del proyecto, o None. No se acepta ninguno que el modelo invente.
+
+    `targeted`: solo esos archivos de pytest (los relacionados con lo que se editó).
+    """
     pkg = root / "package.json"
-    if pkg.is_file():
+    if pkg.is_file() and not targeted:
         try:
             if "test" in (json.loads(pkg.read_text(encoding="utf-8", errors="ignore")).get("scripts") or {}):
                 return ["npm", "test", "--silent"]
         except ValueError:
             pass
-    if (root / "go.mod").is_file():
+    if (root / "go.mod").is_file() and not targeted:
         return ["go", "test", "./..."]
     has_py_tests = any(
         (root / d).is_dir() for d in ("tests", "test")
     ) or any(root.glob("test_*.py")) or any(root.glob("*_test.py"))
     if has_py_tests or (root / "pytest.ini").is_file() or (root / "pyproject.toml").is_file() and "pytest" in (root / "pyproject.toml").read_text(encoding="utf-8", errors="ignore"):
-        try:
-            __import__("pytest")
-            return [sys.executable, "-m", "pytest", "-q", "-x", "--no-header"]
-        except ImportError:
-            return [sys.executable, "-m", "unittest", "discover", "-q"]
+        python, has_pytest = _project_python(root)
+        if has_pytest:
+            return [python, "-m", "pytest", "-q", "-x", "--no-header", *(["--tb=short", *targeted] if targeted else [])]
+        return [python, "-m", "unittest", "discover", "-q"]
     return None
 
 
-def preview_tests(sb: Sandbox) -> str:
-    cmd = detect_test_command(sb.root)
+def preview_tests(sb: Sandbox, targeted: Optional[list[str]] = None) -> str:
+    cmd = detect_test_command(sb.root, targeted)
     return " ".join(cmd) if cmd else "(este proyecto no tiene tests detectables)"
 
 
-def run_tests(sb: Sandbox) -> ToolOutcome:
-    cmd = detect_test_command(sb.root)
+TESTS_NOT_RUN = "TESTS NO EJECUTADOS"  # ni verde ni rojo: el agente no debe «corregir» código por esto
+_NOTHING_RAN = re.compile(r"No module named '?pytest|^Ran 0 tests|^NO TESTS RAN|^no tests ran", re.MULTILINE)
+
+
+def run_tests(sb: Sandbox, targeted: Optional[list[str]] = None) -> ToolOutcome:
+    cmd = detect_test_command(sb.root, targeted)
     if not cmd:
-        return ToolOutcome(False, "No detecté tests en este proyecto (ni carpeta tests/, ni script npm test, ni go.mod).")
-    if shutil.which(cmd[0]) is None and cmd[0] != sys.executable:
-        return ToolOutcome(False, f"No encuentro '{cmd[0]}' para correr los tests.")
+        return ToolOutcome(False, f"{TESTS_NOT_RUN}: no detecté tests en este proyecto (ni carpeta tests/, ni script npm test, ni go.mod).")
+    exe = shutil.which(cmd[0])  # ruta completa: en Windows npm es npm.cmd y por nombre no se encuentra
+    if exe is None:
+        return ToolOutcome(False, f"{TESTS_NOT_RUN}: no encuentro '{cmd[0]}' para correr los tests.")
     try:
         # sin bytecode: una edicion y su prueba en el mismo segundo y con igual tamano reutilizarian un .pyc viejo
         env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
-        r = subprocess.run(cmd, cwd=str(sb.root), capture_output=True, text=True, timeout=MAX_COMMAND_SECONDS,
-                           encoding="utf-8", errors="replace", env=env, shell=(os.name == "nt" and cmd[0] == "npm"))
+        r = subprocess.run([exe, *cmd[1:]], cwd=str(sb.root), capture_output=True, text=True, timeout=MAX_COMMAND_SECONDS,
+                           encoding="utf-8", errors="replace", env=env)
     except subprocess.TimeoutExpired:
         return ToolOutcome(False, f"los tests excedieron {MAX_COMMAND_SECONDS}s y se detuvieron")
     text = (r.stdout + ("\n" + r.stderr if r.stderr.strip() else "")).strip()
+    nothing = r.returncode == 5 or bool(_NOTHING_RAN.search(text))
     # lo importante de una falla suele estar al final
     if len(text) > MAX_OUTPUT_CHARS:
         text = "[... recortado al inicio]\n" + text[-MAX_OUTPUT_CHARS:]
-    verdict = "TESTS OK" if r.returncode == 0 else "TESTS FALLARON"
-    return ToolOutcome(r.returncode == 0, f"{verdict} (codigo {r.returncode}) — {' '.join(cmd)}\n{text or '(sin salida)'}")
+    verdict = TESTS_NOT_RUN if nothing else "TESTS OK" if r.returncode == 0 else "TESTS FALLARON"
+    return ToolOutcome(r.returncode == 0 and not nothing,
+                       f"{verdict} (codigo {r.returncode}) — {' '.join(cmd)}\n{text or '(sin salida)'}")
 
 
 def check_syntax(path: Path) -> Optional[str]:
@@ -1159,7 +1191,7 @@ TOOL_SPECS = [
           "Revisa errores de sintaxis tras editar (archivo o carpeta). Mas rapido que correr toda la suite.",
           {"path": {"type": "string"}}, []),
     _spec("diagnostics_exec",
-          "Ejecuta checkers de tipos (tsc del repo, pypy, mypy) sobre un archivo o carpeta. Requiere aprobación.",
+          "Ejecuta checkers de tipos (tsc del repo, pyright, mypy) sobre un archivo o carpeta. Requiere aprobación.",
           {"path": {"type": "string"}}, []),
 ]
 
@@ -1295,7 +1327,7 @@ EXTRA_SPECS = {
 }
 
 READ_TOOLS = ["list_files", "glob", "read_file", "search_text", "symbol_context", "todo_write", "process_status", "diagnostics", "ioc_extract", "log_triage", "web_inspect"]
-EDIT_TOOLS = ["write_file", "edit_file", "multi_replace", "edit_function", "append_file", "add_to_class", "add_test", "replace_in_files", "apply_patch", "security_report", "run_command", "run_tests", "process_stop"]
+EDIT_TOOLS = ["write_file", "edit_file", "multi_replace", "edit_function", "append_file", "add_to_class", "add_test", "replace_in_files", "apply_patch", "security_report", "run_command", "run_tests", "process_stop", "diagnostics_exec"]
 
 
 def specs_for(plan: bool = False, explore: bool = False, web: bool = False, edits: bool = True,
@@ -1332,6 +1364,7 @@ _ON_DEMAND: dict[str, str] = {
     "process_status": r"servidor|server|watch|background|segundo plano|proceso|build|compil|arranc|levant",
     "process_stop": r"servidor|server|watch|background|segundo plano|proceso|build|compil|arranc|levant",
     "diagnostics": r"diagnost|sintaxis|syntax|tipos|types?\b|lint|mypy|tsc|compil",
+    "diagnostics_exec": r"\btipos\b|\btypes?\b|mypy|pyright|\btsc\b|typescript",
     "spawn_agents": r"subagent|agentes|paralelo|parallel|audit|a fondo",
     "web_inspect": r"https?://|\bweb\b|pagina|sitio|\burl|cabecera|header",
     "ioc_extract": r"\bioc|indicador|malware|amenaza|threat|forens|phish",
@@ -1824,6 +1857,10 @@ def preview(sb: Sandbox, name: str, args: dict) -> str:
         return str(args.get("command", "")) + ("  [segundo plano]" if args.get("background") else "")
     if name == "platform_audit":
         return f"Auditar plataforma: {args.get('url', '')}"
+    if name == "dep_audit":
+        return "Consultar en internet las vulnerabilidades de las dependencias (envía nombres y versiones, no código)"
+    if name == "diagnostics_exec":
+        return f"Ejecutar el verificador de tipos del proyecto (tsc, pyright o mypy) en {args.get('path') or '.'}"
     if name in PENTEST_BINARIES or name in SECURITY_BINARIES:
         return _scan_preview(name, args)
     if name == "process_status":
@@ -1835,7 +1872,7 @@ def preview(sb: Sandbox, name: str, args: dict) -> str:
     if name == "security_report":
         return f"Informe de seguridad: {args.get('title', '')} -> {args.get('path') or 'security-reports/…'}"
     if name == "run_tests":
-        return preview_tests(sb)
+        return preview_tests(sb, args.get("targeted"))
     if name == "append_file":
         return preview_append(sb, args.get("path", ""), args.get("content", ""))
     if name == "edit_function":

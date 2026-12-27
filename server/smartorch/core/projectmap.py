@@ -9,12 +9,15 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 import threading
 from pathlib import Path
 from typing import Callable, Optional
 
 from smartorch.core import analysis, datadir
+
+logger = logging.getLogger(__name__)
 
 MAX_FILE_CHARS = 5000        # lo que ve el modelo de cada archivo
 MAX_FILE_BYTES = 200_000     # archivos mayores se resumen por nombre y simbolos, no por contenido
@@ -132,7 +135,8 @@ def build(root: str, model: Optional[str] = None, summarize: Optional[Summarizer
                     summary = _clean(summarize(_file_prompt(rel, text or f"(archivo grande de {size} bytes)")))
                 except ConnectionError:
                     raise
-                except Exception:
+                except Exception as exc:
+                    logger.warning("[PROJECTMAP] build: %s: %s", type(exc).__name__, exc)
                     summary, stats["failed"] = "", stats["failed"] + 1
                 if summary:
                     files[rel] = {"hash": sig, "summary": summary}
@@ -189,7 +193,8 @@ def _summarize_dirs(files: dict, old_dirs: dict, summarize: Summarizer, state: d
                 summary = _clean(summarize(_dir_prompt(d, lines)), 400)
             except ConnectionError:
                 raise
-            except Exception:
+            except Exception as exc:
+                logger.warning("[PROJECTMAP] _summarize_dirs: %s: %s", type(exc).__name__, exc)
                 summary = ""
             if summary:
                 dirs[d] = {"hash": sig, "summary": summary}
@@ -209,7 +214,8 @@ def _summarize_project(name: str, dirs: dict, files: dict, data: dict, summarize
         return _clean(summarize(_project_prompt(name, top)), 600), sig
     except ConnectionError:
         raise
-    except Exception:
+    except Exception as exc:
+        logger.warning("[PROJECTMAP] _summarize_project: %s: %s", type(exc).__name__, exc)
         return "", sig
 
 

@@ -10,6 +10,7 @@ para que un prompt malicioso no pueda leer credenciales del entorno.
 from __future__ import annotations
 
 import ipaddress
+import logging
 import re
 import socket
 import ssl
@@ -19,6 +20,8 @@ import urllib.request
 from datetime import datetime, timezone
 from typing import Optional
 from urllib.parse import urlparse
+
+logger = logging.getLogger(__name__)
 
 SECURITY_HEADERS = {
     "strict-transport-security": "HSTS",
@@ -39,7 +42,8 @@ def _ssl_context() -> ssl.SSLContext:
     try:
         import certifi
         return ssl.create_default_context(cafile=certifi.where())
-    except Exception:
+    except Exception as exc:
+        logger.debug("[PLATFORM] _ssl_context: %s: %s", type(exc).__name__, exc)
         return ssl.create_default_context()
 
 

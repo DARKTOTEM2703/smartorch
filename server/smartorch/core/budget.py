@@ -20,12 +20,15 @@ pricing.json (precios por 1M de tokens; ajusta a tu tarifa real):
 from __future__ import annotations
 
 import json
+import logging
 import os
 import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
+
+logger = logging.getLogger(__name__)
 
 _LOCK = threading.Lock()
 
@@ -66,7 +69,10 @@ def _today() -> str:
 def _load() -> dict:
     try:
         data = json.loads(_usage_file().read_text(encoding="utf-8"))
-    except Exception:
+    except FileNotFoundError:  # primer uso
+        data = {}
+    except Exception as exc:
+        logger.warning("[BUDGET] _load: %s: %s", type(exc).__name__, exc)
         data = {}
     if data.get("date") != _today():
         data = {"date": _today(), "prompt_tokens": 0, "completion_tokens": 0, "calls": 0}
@@ -80,8 +86,8 @@ def _save(data: dict) -> None:
         tmp = path.with_suffix(".tmp")
         tmp.write_text(json.dumps(data), encoding="utf-8")
         tmp.replace(path)
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.warning("[BUDGET] _save: %s: %s", type(exc).__name__, exc)
 
 
 def add_usage(prompt_tokens: int = 0, completion_tokens: int = 0) -> dict:
@@ -145,7 +151,8 @@ def pricing() -> dict:
     try:
         data = json.loads(_pricing_file().read_text(encoding="utf-8"))
         return data if isinstance(data, dict) else {}
-    except Exception:
+    except Exception as exc:
+        logger.warning("[BUDGET] pricing: %s: %s", type(exc).__name__, exc)
         return {}
 
 

@@ -33,14 +33,16 @@ def collection_ready() -> bool:
     """True si ChromaDB está disponible y tiene datos."""
     try:
         return _get_collection().count() > 0
-    except Exception:
+    except Exception as exc:
+        logger.warning("[STORE] collection_ready: %s: %s", type(exc).__name__, exc)
         return False
 
 
 def chunk_count() -> int:
     try:
         return _get_collection().count()
-    except Exception:
+    except Exception as exc:
+        logger.warning("[STORE] chunk_count: %s: %s", type(exc).__name__, exc)
         return 0
 
 

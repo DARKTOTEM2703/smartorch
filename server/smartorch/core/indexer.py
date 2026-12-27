@@ -7,6 +7,7 @@ import math
 import os
 import re
 import hashlib
+import logging
 from pathlib import Path
 from smartorch.config import AGENT_WORK_DIR
 
@@ -15,6 +16,8 @@ from smartorch.core.datadir import INDEX_FILE, migrate_legacy
 migrate_legacy()
 
 from smartorch.rag.chunker import SKIP_DIRS as _CHUNKER_SKIP_DIRS, IgnoreRules, is_indexable, skip_dir
+
+logger = logging.getLogger(__name__)
 
 # Mismas reglas que el RAG semantico: una sola fuente de verdad sobre que se indexa
 SKIP_DIRS = _CHUNKER_SKIP_DIRS | {'.build', '.dist', 'compilados', 'onefile-build'}
@@ -166,7 +169,8 @@ class CodeIndex:
             self.chunks = data.get("chunks", [])
             self.idf    = data.get("idf", {})
             return True
-        except Exception:
+        except Exception as exc:
+            logger.warning("[INDEXER] load: %s: %s", type(exc).__name__, exc)
             return False
 
     @property

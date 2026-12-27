@@ -15,6 +15,8 @@ from smartorch.config import COMPRESS_THRESHOLD, MAX_CONTEXT_CHARS, MAX_TOKENS_O
 
 logger = logging.getLogger(__name__)
 
+RAG_MARK = "[CONTEXTO DEL PROYECTO"  # así empieza el bloque de código que se añade a la pregunta
+
 # Cuántos turnos recientes conservar intactos (un turno = user + assistant)
 _KEEP_TURNS = 3
 
@@ -37,8 +39,7 @@ def _summarize(turns_to_compress: list[dict], model: str) -> str:
             continue  # no resumir system prompts internos
         content = m.get("content", "")
         # Quitar bloques RAG para no inflar el resumen
-        if "[CONTEXTO DEL PROYECTO]" in content:
-            content = content.split("[CONTEXTO DEL PROYECTO]")[0].strip()
+        content = content.split(RAG_MARK)[0].strip()
         if content:
             history_lines.append(f"{role.upper()}: {content[:600]}")
 
@@ -161,19 +162,27 @@ def fit_context(messages: list[dict], max_chars: int | None = None, model: str |
     return messages
 
 
+_CUT_MARK = "\n[... compactado ...]\n"
+_MIN_KEEP = 200
+
+
+def _shorten(text: str, size: int) -> str:
+    """Conserva el principio y el final: en un mensaje pegado, la petición suele ir en uno de los dos."""
+    room = max(size - len(_CUT_MARK), 0)
+    head = room * 2 // 3
+    return text[:head] + _CUT_MARK + text[len(text) - (room - head):]
+
+
 def _hard_truncate(messages: list[dict], max_chars: int = MAX_CONTEXT_CHARS) -> list[dict]:
-    """Truncación de último recurso — corta el mensaje más largo (no el último)."""
+    """Último recurso: recorta los mensajes más largos hasta que quepan; el último, solo si no basta con los demás."""
     messages = list(messages)
-    while total_chars(messages) > max_chars and len(messages) > 2:
-        # Truncar el mensaje más largo excepto el último
-        longest_idx = max(
-            range(len(messages) - 1),
-            key=lambda i: len(messages[i].get("content", ""))
-        )
-        content = messages[longest_idx]["content"]
-        cut = max(max_chars // 4, 200)
-        messages[longest_idx] = {
-            **messages[longest_idx],
-            "content": content[:cut] + "\n[... compactado ...]",
-        }
+    for candidates in (range(len(messages) - 1), range(len(messages))):
+        while (excess := total_chars(messages) - max_chars) > 0:
+            longest = max(candidates, key=lambda i: len(messages[i].get("content", "")), default=None)
+            size = len(messages[longest].get("content", "")) if longest is not None else 0
+            if size <= _MIN_KEEP:  # nada más que recortar aquí
+                break
+            # cada vuelta reduce al menos a la mitad o lo que sobra: siempre termina
+            target = max(size - excess, size // 2, _MIN_KEEP)
+            messages[longest] = {**messages[longest], "content": _shorten(messages[longest]["content"], target)}
     return messages
