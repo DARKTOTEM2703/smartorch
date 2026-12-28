@@ -35,8 +35,8 @@ async function listen(t, answer) {
 }
 
 /** Abre el panel contra un Ollama y un servidor que contestan HTML en cada campo. */
-async function openOnboarding(t) {
-  const ollama = await listen(t, (url) => (url === "/api/version" ? { version: EVIL } : { models: [] }));
+async function openOnboarding(t, models = []) {
+  const ollama = await listen(t, (url) => (url === "/api/version" ? { version: EVIL } : { models }));
   const server = await listen(t, (url) => (url === "/smartorch/data-dir"
     ? { data_dir: EVIL, custom: false, free_gb: EVIL, total_mb: EVIL, items: [{ name: "x", label: EVIL, exists: true, mb: EVIL }] }
     : url === "/health" ? {} : undefined));
@@ -49,6 +49,15 @@ async function openOnboarding(t) {
   await until(() => panel.webview.html.includes("Stack recomendado"), "que cargue la configuración");
   return panel;
 }
+
+test("onboarding: tener el 7b no marca el 1.5b como instalado", async (t) => {
+  const missing = await openOnboarding(t, [{ name: "qwen2.5-coder:7b" }]);
+  assert.match(missing.webview.html, /data-model="qwen2\.5-coder:1\.5b"/);
+  missing.close();
+  const ready = await openOnboarding(t, [{ name: "qwen2.5-coder:1.5b" }]);
+  t.after(() => ready.close());
+  assert.doesNotMatch(ready.webview.html, /data-model="qwen2\.5-coder:1\.5b"/);
+});
 
 test("onboarding: datos hostiles de Ollama o del servidor no se vuelven HTML, y hay CSP", async (t) => {
   const panel = await openOnboarding(t);

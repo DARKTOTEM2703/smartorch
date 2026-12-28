@@ -1,5 +1,9 @@
 # Changelog
 
+## [Sin publicar]
+- Los modelos recomendados son los que el servidor va a pedir según la RAM de tu equipo; ya no se sugiere descargar `nomic-embed-text`, `hermes3` ni `deepseek-r1`
+- La configuración inicial ya no da por instalado un modelo cuando solo tienes otro tamaño del mismo
+
 ## [3.1.0] — 2026-12-27
 - Seguridad: el panel de configuración usa CSP y escapa lo que responden Ollama y el servidor; las rutas con caracteres de shell ya no se ejecutan; el instalador de Ollama solo se descarga por https
 - `smartorch.autoStart` se guarda por máquina: un proyecto ya no puede activarlo en su `.vscode/settings.json`. Si lo tenías por proyecto, actívalo en los ajustes de usuario

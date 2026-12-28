@@ -39,8 +39,8 @@ Servidor FastAPI de SmartOrch: convierte modelos locales pequeños (1.5B–14B) 
 
 ### Modelos recomendados
 ```bash
-ollama pull qwen2.5-coder:14b   # default del servidor (RTX 2070 8GB)
-ollama pull nomic-embed-text    # embeddings del RAG
+ollama pull qwen2.5-coder:14b    # 15 GB de RAM o más; con 10–14 GB usa :7b, con menos :1.5b
+ollama pull qwen2.5-coder:1.5b   # autocompletado
 ```
 
 ### Instalar SmartOrch
@@ -54,7 +54,7 @@ pip install -e .                  # instala smartorch + dependencias
 # o: pip install -r requirements.txt
 ```
 
-> El servidor **sí tiene dependencias** (FastAPI, Uvicorn, ChromaDB, sentence-transformers, scikit-learn, numpy). El CLI es ligero (solo stdlib), pero el servidor no.
+> El servidor **sí tiene dependencias** (FastAPI, Uvicorn, ChromaDB, ONNX Runtime, scikit-learn, numpy). No usa PyTorch. La primera vez que indexa descarga el modelo de embeddings (~80 MB). El CLI es ligero (solo stdlib), pero el servidor no.
 
 ---
 

@@ -29,7 +29,7 @@ from pydantic import BaseModel
 from typing import Optional
 import asyncio
 
-from smartorch.config import HOST, PORT, API_KEY, MODELS, AGENT_WORK_DIR, exposure_error, model_context_window
+from smartorch.config import HOST, PORT, API_KEY, DEFAULT_API_KEY, MODELS, AGENT_WORK_DIR, exposure_error, model_context_window
 from smartorch import __version__
 from smartorch.core import ollama_client as ollama, indexer
 from smartorch.agent import loop as agent_loop
@@ -85,6 +85,10 @@ async def _auto_index_workspace(root: str):
 
 def _try_load_rag():
     """Intenta cargar el módulo RAG semántico; si no hay deps, usa TF-IDF."""
+    from smartorch.rag import embedder
+    if not embedder.enabled:
+        logger.info("[RAG] desactivado con --no-rag — usando TF-IDF")
+        return
     try:
         from smartorch.rag.store import collection_ready
         if collection_ready():
@@ -92,7 +96,7 @@ def _try_load_rag():
         else:
             logger.info("[RAG] ChromaDB vacío — indexa con: python index_project.py <ruta>")
     except ImportError:
-        logger.info("[RAG] sentence-transformers/chromadb no instalados — usando TF-IDF")
+        logger.info("[RAG] chromadb no instalado — usando TF-IDF")
 
 
 app = FastAPI(title="SmartOrch", version=__version__, lifespan=lifespan)
@@ -1196,8 +1200,9 @@ def _ensure_indexed(workspace: Optional[str]) -> None:
     import threading
     if not workspace or not os.path.isdir(workspace):
         return
+    from smartorch.rag import embedder
     key = workspaces.canonical(workspace)
-    if workspaces.is_registered(workspace) or key in _indexing:
+    if workspaces.is_registered(workspace, indexed=embedder.enabled) or key in _indexing:
         return
     _indexing.add(key)
 
@@ -1214,6 +1219,10 @@ def _ensure_indexed(workspace: Optional[str]) -> None:
 
 def _build_rag_index(root: str) -> int:
     from smartorch.core import workspaces
+    from smartorch.rag import embedder
+    if not embedder.enabled:
+        workspaces.register(root, indexed=False)
+        return 0
     from smartorch.rag.chunker import index_directory
     from smartorch.rag.store import sync_root
     canonical = workspaces.register(root)
@@ -1392,6 +1401,8 @@ def start():
     uvicorn.run(app, host=HOST, port=PORT, log_level="warning")
 
 def _print_banner():
+    # Lo que se imprime acaba en registros: la clave propia no se muestra, la de fábrica es pública.
+    key = API_KEY if API_KEY == DEFAULT_API_KEY else "la de SMARTORCH_API_KEY" if API_KEY else "sin clave"
     print(f"""
   SmartOrch v{__version__} -- Local AI Orchestrator [FastAPI]
   Modelos pequenos. RAG semantico. Sin pagar.
@@ -1399,8 +1410,8 @@ def _print_banner():
   API (OpenAI):  http://{HOST}:{PORT}/v1/chat/completions
   Web UI:        http://localhost:{PORT}/
   Docs:          http://localhost:{PORT}/docs
-  API Key:       {API_KEY[:24]}...
-""")
+  API Key:       {key}
+""", flush=True)
 
 if __name__ == "__main__":
     start()

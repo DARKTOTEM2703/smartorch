@@ -222,9 +222,7 @@ function _buildHtml(
 
   const modelRows = stack.models
     .map((m) => {
-      const isPulled = [...pulled].some((p) =>
-        p.startsWith(m.name.split(":")[0]),
-      );
+      const isPulled = pulled.has(m.name); // con etiqueta: tener el 7b no es tener el 1.5b
       const badge = isPulled
         ? `<span style="color:#3fb950;font-size:.75rem">✔ instalado</span>`
         : `<button data-cmd="pull" data-model="${_esc(m.name)}" style="${BTN_STYLE}background:#1f6feb">Pull ${_esc(m.name)}</button>`;
@@ -250,8 +248,7 @@ function _buildHtml(
 
   const tierColors: Record<string, string> = {
     minimal: "#f0883e",
-    standard: "#d29922",
-    full: "#3fb950",
+    standard: "#3fb950",
     pro: "#00d4ff",
   };
   const tierColor = tierColors[stack.tier] ?? "#e6edf3";

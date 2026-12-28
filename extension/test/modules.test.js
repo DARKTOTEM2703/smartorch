@@ -4,6 +4,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const http = require("node:http");
+const fs = require("node:fs");
 const path = require("node:path");
 
 const { state, vscodeMock, makeUri, Position } = require("./helpers/vscode-mock.js");
@@ -160,8 +161,16 @@ test("completion: pide el relleno, respeta la cancelación y el ajuste", async (
   assert.deepEqual(seen, [], "cancelado o apagado no llega al servidor");
 });
 
-test("recommendStack: el modelo cabe en el equipo", () => {
-  const tier = (vramGb, ramGb) => recommendStack({ gpu: vramGb ? { vramMb: vramGb * 1024 } : null, ramGb }).tier;
-  assert.deepEqual([tier(0, 4), tier(0, 8), tier(0, 16), tier(0, 32)], ["minimal", "standard", "full", "pro"]);
-  assert.deepEqual([tier(2, 64), tier(4, 64), tier(8, 8), tier(24, 8)], ["minimal", "standard", "full", "pro"]);
+test("recommendStack: recomienda los modelos que el servidor va a pedir", () => {
+  const py = fs.readFileSync(path.join(__dirname, "../../server/smartorch/core/hardware.py"), "utf8");
+  const tiers = [...py.match(/^MODEL_TIERS = (.*)$/m)[1].matchAll(/\((\d+), "([^"]+)"\)/g)]
+    .map((m) => [Number(m[1]), m[2]])
+    .filter(([, name]) => !name.endsWith(":32b")); // el servidor lo limita a 14B
+  assert.equal(tiers.length, 3);
+  for (const ramGb of [4, 7, 9.9, 10, 14.9, 15, 32, 64]) {
+    const names = recommendStack({ ramGb }).models.map((m) => m.name);
+    assert.equal(names[0], tiers.find(([gb]) => ramGb >= gb)[1], `${ramGb} GB`);
+    assert.ok(names.includes("qwen2.5-coder:1.5b"), "autocompletado");
+    assert.equal(new Set(names).size, names.length);
+  }
 });

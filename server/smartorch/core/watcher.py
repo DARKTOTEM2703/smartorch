@@ -69,11 +69,13 @@ class WorkspaceWatcher:
 
         # Reindexar también ChromaDB semántico
         try:
+            from smartorch.rag import embedder
             from smartorch.rag.chunker import index_directory
             from smartorch.rag.store import sync_root
-            chunks = index_directory(self.root)
-            removed = sync_root(workspaces.canonical(self.root), chunks)
-            logger.info(f"[WATCHER] RAG semántico actualizado: {len(chunks)} chunks ({removed} obsoletos eliminados)")
+            if embedder.enabled:
+                chunks = index_directory(self.root)
+                removed = sync_root(workspaces.canonical(self.root), chunks)
+                logger.info(f"[WATCHER] RAG semántico actualizado: {len(chunks)} chunks ({removed} obsoletos eliminados)")
         except Exception as e:
             logger.warning(f"[WATCHER] RAG semántico no actualizado: {e}")
 

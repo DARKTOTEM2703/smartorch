@@ -31,6 +31,9 @@ def _get_collection():
 
 def collection_ready() -> bool:
     """True si ChromaDB está disponible y tiene datos."""
+    from . import embedder
+    if not embedder.enabled:
+        return False
     try:
         return _get_collection().count() > 0
     except Exception as exc:

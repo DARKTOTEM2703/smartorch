@@ -2,6 +2,22 @@
 
 All notable changes to SmartOrch are documented here.
 
+## [Sin publicar]
+
+### Changed
+- El servidor ya no usa PyTorch: los embeddings corren en ONNX Runtime con el mismo modelo y los índices existentes siguen sirviendo. Una instalación limpia en Linux ocupa unos 700 MB y, con un proyecto indexado, el servidor usa unos 290 MB de RAM (antes unos 830). La primera vez que indexa descarga el modelo (~80 MB)
+- Resumir una conversación larga usa el modelo ya cargado, en lugar de cargar además el 7B
+- La extensión recomienda los modelos que el servidor va a pedir según la RAM del equipo, y ya no sugiere `nomic-embed-text`, `hermes3` ni `deepseek-r1`
+
+### Fixed
+- `psutil` no se instalaba: sin él, el monitor de carga leía siempre 0 % y el modo híbrido nunca detectaba un equipo saturado
+- `--no-rag` seguía generando embeddings al abrir un proyecto nuevo
+- La configuración inicial daba por instalado un modelo si había otro del mismo nombre con distinta etiqueta
+- En Docker faltaba `pytest`, con el que el agente verifica sus cambios
+
+### Security
+- El servidor ya no imprime la API key propia al arrancar
+
 ## [3.1.0] — 2026-12-27
 
 ### Al actualizar

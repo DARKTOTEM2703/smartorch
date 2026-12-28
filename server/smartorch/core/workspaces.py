@@ -39,12 +39,12 @@ def canonical(root: str) -> str:
     return str(Path(os.path.expanduser(root)).resolve())
 
 
-def register(root: str) -> str:
-    """Marca un workspace como activo y devuelve su ruta canonica."""
+def register(root: str, indexed: bool = True) -> str:
+    """Marca un workspace como activo y devuelve su ruta canonica. `indexed=False`: queda pendiente de indexar."""
     key = normalize(root)
     with _lock:
         data = _load()
-        data[key] = {"root": canonical(root), "last_used": time.time()}
+        data[key] = {"root": canonical(root), "last_used": time.time(), "indexed": indexed}
         os.makedirs(datadir.DATA_DIR, exist_ok=True)
         with open(_file(), "w", encoding="utf-8") as f:
             json.dump(data, f, ensure_ascii=False, indent=2)
@@ -60,9 +60,11 @@ def active_roots(limit: int = 5) -> list[str]:
     return [v["root"] for v in items[:limit]]
 
 
-def is_registered(root: str) -> bool:
+def is_registered(root: str, indexed: bool = False) -> bool:
+    """Con `indexed` exige ademas que no quedara pendiente de indexar (servidor con --no-rag)."""
     with _lock:
-        return normalize(root) in _load()
+        entry = _load().get(normalize(root))
+    return entry is not None and (not indexed or entry.get("indexed", True))
 
 
 def use_root(root: str | None) -> None:

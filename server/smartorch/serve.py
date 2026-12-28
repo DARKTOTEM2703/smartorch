@@ -46,6 +46,9 @@ def main():
     no_rag        = "--no-rag"   in args
 
     workspace  = next((a for a in args if not a.startswith("--")), None)
+    if no_rag:
+        from smartorch.rag import embedder
+        embedder.enabled = False
 
     # ── Una sola instancia: si ya hay un servidor, se reutiliza en vez de arrancar otro ───────
     from smartorch import singleton
@@ -143,7 +146,7 @@ def _build_rag(workspace: str, force: bool = False):
             return
 
         logger.info(f"[RAG] Construyendo índice semántico para {workspace}...")
-        logger.info("[RAG] Cargando sentence-transformers (primera vez: ~10s)...")
+        logger.info("[RAG] Cargando el modelo de embeddings (la primera vez se descargan ~80 MB)...")
 
         chunks = index_directory(workspace)
         removed = sync_root(root, chunks)
@@ -153,9 +156,9 @@ def _build_rag(workspace: str, force: bool = False):
             logger.info("[RAG] Sin archivos para indexar")
 
     except ImportError:
-        logger.info("[RAG] sentence-transformers/chromadb no instalados — solo TF-IDF")
+        logger.info("[RAG] chromadb no instalado — solo TF-IDF")
         logger.info("      Para activar RAG semántico:")
-        logger.info("      pip install sentence-transformers chromadb")
+        logger.info("      pip install chromadb")
     except Exception as e:
         logger.warning(f"[RAG] Error al indexar: {e} — usando TF-IDF")
 
