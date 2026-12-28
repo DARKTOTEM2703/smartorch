@@ -8,7 +8,7 @@ código para sumar un proveedor nuevo (igual que OpenCode/OpenRouter).
 Lógica de selección (core/cloud_settings.cloud_mode):
   1. "ollama"        → Ollama local siempre
   2. "<provider_id>" → siempre ese proveedor (ignora la carga)
-  3. "auto" (default) → Ollama normal; el `active_provider` configurado cuando la carga supera el umbral
+  3. "auto" → Ollama normal; el `active_provider` configurado cuando la carga supera el umbral
 
 OpenCode Go (opencode.ai) exige a los coding agents un User-Agent propio y un header
 `x-opencode-session` estable por conversación; ambos se añaden automáticamente cuando
