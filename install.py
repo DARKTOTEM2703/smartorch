@@ -72,8 +72,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 SERVER_DIR = os.path.join(HERE, "server")
 VENV_DIR = os.path.join(SERVER_DIR, ".venv")
 PORT = int(os.environ.get("SMARTORCH_PORT", "8080"))
-OLLAMA_URL = f"http://localhost:11434"
-SERVER_URL = f"http://localhost:{PORT}/smartorch/health"
+OLLAMA_URL = os.environ.get("OLLAMA_URL", "http://localhost:11434").rstrip("/")
+SERVER_URL = f"http://localhost:{PORT}/health"  # sin clave: /smartorch/health responde 401
 
 # Modelos disponibles por VRAM (en GB)
 MODELS = [
@@ -113,8 +113,11 @@ def _run(cmd, **kwargs):
 
 
 def _pip(*args):
-    return _run([_python(), "-m", "pip", *args], cwd=SERVER_DIR, check=True,
-                capture_output=True, text=True)
+    r = _run([_python(), "-m", "pip", *args], cwd=SERVER_DIR, capture_output=True, text=True)
+    if r.returncode != 0:
+        _err("pip no pudo instalar las dependencias (¿hay internet?):")
+        print("\n".join((r.stderr or r.stdout).strip().splitlines()[-5:]))
+        sys.exit(1)
 
 
 def _python():
@@ -138,7 +141,9 @@ def step_venv():
         _ok(f"venv ya existe en {VENV_DIR}")
     else:
         _info(f"Creando venv en {VENV_DIR} ...")
-        _run([sys.executable, "-m", "venv", VENV_DIR], check=True)
+        if _run([sys.executable, "-m", "venv", VENV_DIR]).returncode != 0:
+            _err("No se pudo crear el venv. En Debian/Ubuntu: sudo apt install python3-venv")
+            sys.exit(1)
         _ok("venv creado")
     _pip("install", "--upgrade", "pip", "-q")
 
@@ -150,17 +155,19 @@ def step_deps():
     _ok("Dependencias instaladas")
 
 
-def step_ollama():
+def step_ollama(auto: bool = False) -> bool:
+    """True si Ollama está listo para descargar el modelo."""
     print(_c("\n[4/7] Verificando Ollama", "bold"))
     if not shutil.which("ollama"):
         _warn("'ollama' no encontrado en PATH.")
         _info("Descarga Ollama en: https://ollama.com/download")
-        if not _ask("Continuar de todas formas?", default=False):
+        if not auto and not _ask("Continuar de todas formas?", default=False):
             sys.exit(0)
-        return
+        return False
     try:
         urllib.request.urlopen(OLLAMA_URL + "/api/tags", timeout=3)
-        _ok("Ollama corriendo en localhost:11434")
+        _ok(f"Ollama corriendo en {OLLAMA_URL}")
+        return True
     except Exception:
         _warn("Ollama no responde. Intentando iniciar...")
         if IS_WIN:
@@ -173,15 +180,19 @@ def step_ollama():
         try:
             urllib.request.urlopen(OLLAMA_URL + "/api/tags", timeout=5)
             _ok("Ollama iniciado")
+            return True
         except Exception:
             _err("No se pudo iniciar Ollama. Inicialo manualmente con: ollama serve")
             sys.exit(1)
 
 
-def step_model(model: str, auto: bool):
+def step_model(model: str, auto: bool, ollama_ready: bool = True):
     print(_c("\n[5/7] Modelo de lenguaje", "bold"))
     if not auto:
         model = _choose_model(model)
+    if not ollama_ready:
+        _warn(f"Cuando instales Ollama, descarga el modelo con: ollama pull {model}")
+        return model
 
     try:
         data = urllib.request.urlopen(OLLAMA_URL + "/api/tags", timeout=5).read()
@@ -352,8 +363,8 @@ def main():
     step_python()
     step_venv()
     step_deps()
-    step_ollama()
-    model = step_model(args.model, args.auto)
+    ollama_ready = step_ollama(args.auto)
+    model = step_model(args.model, args.auto, ollama_ready)
     save_model(model)
     step_extension(args.no_vscode)
     if not args.no_server:

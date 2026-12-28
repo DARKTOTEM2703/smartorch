@@ -13,6 +13,7 @@ All notable changes to SmartOrch are documented here.
 - `psutil` no se instalaba: sin él, el monitor de carga leía siempre 0 % y el modo híbrido nunca detectaba un equipo saturado
 - `--no-rag` seguía generando embeddings al abrir un proyecto nuevo
 - La configuración inicial daba por instalado un modelo si había otro del mismo nombre con distinta etiqueta
+- El instalador decía «El servidor no respondió» aunque hubiera arrancado bien, y fallaba si aún no tenías Ollama. Ahora también respeta `OLLAMA_URL`
 - En Docker faltaba `pytest`, con el que el agente verifica sus cambios
 - Un historial o un índice dañados (por ejemplo, tras un apagón) ya no dejan el servidor a medias: se apartan con el sufijo `.dañado` y se empieza de nuevo
 - Si el indexado de un proyecto falla o se interrumpe, se completa más tarde; antes el proyecto se quedaba sin búsqueda semántica
