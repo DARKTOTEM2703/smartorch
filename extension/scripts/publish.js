@@ -13,6 +13,7 @@
  *   --dry-run                 muestra lo que haria sin publicar
  *   --verify                  verifica token/namespace al terminar
  *   --allow-missing           no falla si falta un token
+ *   --oidc                    Marketplace sin token (Trusted Publishing, solo en GitHub Actions)
  *   --help
  *
  * Tokens (nunca se imprimen):
@@ -30,7 +31,7 @@ const extensionId = `${pkg.publisher}.${pkg.name}`;
 const version = pkg.version;
 const vsix = path.join(root, "dist", `smartorch-${version}.vsix`);
 
-const opts = { target: "both", build: true, dryRun: false, verify: false, allowMissing: false };
+const opts = { target: "both", build: true, dryRun: false, verify: false, allowMissing: false, oidc: false };
 
 const argv = process.argv.slice(2);
 for (let i = 0; i < argv.length; i++) {
@@ -46,6 +47,8 @@ for (let i = 0; i < argv.length; i++) {
     opts.verify = true;
   } else if (arg === "--allow-missing") {
     opts.allowMissing = true;
+  } else if (arg === "--oidc") {
+    opts.oidc = true;
   } else if (arg === "--target") {
     opts.target = (argv[++i] || "").toLowerCase();
   } else if (arg.startsWith("--target=")) {
@@ -85,6 +88,7 @@ Opciones:
   --dry-run         no publica, solo muestra el plan
   --verify          verifica token/namespace al final
   --allow-missing   no falla si falta un token
+  --oidc            Marketplace sin token (Trusted Publishing, solo en GitHub Actions)
 
 Tokens:
   $env:VSCE_PAT = "..."     # Azure DevOps PAT (Marketplace -> Manage)
@@ -173,7 +177,7 @@ function publish(target) {
     return run(cmd, [...base, "publish", vsix], { OVSX_PAT: tokens.ovsx });
   }
   const [cmd, ...base] = vsce();
-  return run(cmd, [...base, "publish", "--packagePath", vsix, "-p", tokens.vsce]);
+  return run(cmd, [...base, "publish", "--packagePath", vsix, ...(opts.oidc ? ["--oidc"] : ["-p", tokens.vsce])]);
 }
 
 function verify(target) {
@@ -245,7 +249,8 @@ function ensureNamespace() {
 
   for (const target of targets) {
     const label = target === "vsce" ? "VS Code Marketplace" : "Open VSX";
-    if (!tokens[target]) {
+    const tokenless = target === "vsce" && opts.oidc;
+    if (!tokens[target] && !tokenless) {
       console.log(`\n[SKIP] ${label}: falta ${target === "vsce" ? "VSCE_PAT" : "OVSX_PAT"}.`);
       missing++;
       continue;
@@ -270,7 +275,7 @@ function ensureNamespace() {
     }
     published++;
     console.log(`[OK] ${label}`);
-    if (opts.verify && !verify(target)) {
+    if (opts.verify && !tokenless && !verify(target)) {
       console.warn(`[WARN] no se pudo verificar el token de ${label}.`);
     }
   }

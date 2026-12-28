@@ -15,7 +15,7 @@ SmartOrch convierte tu máquina en un asistente de IA completo usando modelos Ol
 | **Chat con streaming** | Respuestas en tiempo real con tarjetas colapsables para herramientas y aprobaciones |
 | **Agente con herramientas** | Lee, edita, ejecuta comandos, corre tests y navega la web — con aprobación del usuario |
 | **Subagentes** | Explorer, security auditor y más — se coordinan para tareas complejas |
-| **Dashboard web** | Panel de métricas, historial y estado del agente en `http://localhost:7777` |
+| **Dashboard web** | Panel de métricas, historial y estado del agente en `http://localhost:8080` |
 | **Autocompletado inline** | Sugerencias mientras escribes (como Copilot) |
 | **RAG automático** | Indexa tu workspace y recupera contexto relevante |
 | **Modos Local / Híbrido / Proveedor** | 100% local, cloud solo al saturarse, o siempre cloud |
@@ -109,9 +109,13 @@ Si prefieres conectarla directo por la red, permite el puerto 11434 en el firewa
 ## Requisitos
 
 - Python 3.10+
-- [Ollama](https://ollama.com) instalado y corriendo
+- [Ollama](https://ollama.com) instalado y corriendo, en este equipo o en otro
 - Al menos un modelo: `ollama pull qwen2.5-coder:7b`
-- El servidor SmartOrch: `cd server && pip install -e . && smartorch serve`
+- Unos 700 MB de disco para el servidor
+
+El servidor viene con la extensión. La primera vez que lo inicies, SmartOrch te pide permiso y lo instala en `~/.smartorch-server`, con su propio entorno de Python: no cambia el que ya tienes. Descarga sus dependencias de pypi.org y tarda unos minutos.
+
+Si algo falla, ejecuta **SmartOrch: Instalar o reparar el servidor**. Para desinstalarlo, borra la carpeta `~/.smartorch-server`; tus conversaciones y ajustes están en `~/.smartorch`.
 
 ---
 
@@ -148,7 +152,7 @@ SmartOrch también se publica en [Open VSX](https://open-vsx.org/extension/smart
   windsurf --install-extension smartorch.smartorch
   ```
 - **Manual**: descarga el `.vsix` y usa «Install from VSIX…».
-- **Requisitos**: Python 3.10+, Ollama y el servidor SmartOrch; el onboarding te guía paso a paso.
+- **Requisitos**: Python 3.10+ y Ollama; el servidor viene incluido y se instala desde la extensión.
 
 ---
 
@@ -165,7 +169,7 @@ npm run publish:ovsx   # solo Open VSX
 ```
 
 - Sube `version` en `package.json` antes de una release nueva.
-- En CI: define `VSCE_PAT` y `OVSX_PAT` en GitHub Secrets; `release.yml` publica al empujar un tag `v*`.
+- En CI: `release.yml` publica al empujar un tag `v*`. Open VSX usa el secreto `OVSX_PAT`; el Marketplace no necesita token, sino una política de [Trusted Publishing](https://marketplace.visualstudio.com/manage) para `release.yml`.
 
 ### Open VSX: Publisher Agreement (obligatorio, una sola vez)
 

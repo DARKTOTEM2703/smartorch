@@ -238,6 +238,16 @@ def gives_up(content: str) -> bool:
     return denies(content) or any(_DELEGATES.search(s) for s in _prose_sentences(content))
 
 
+# «He corregido la función»: en primera persona y ya hecho. Lo que hizo otro («Ana corrigió…») no cuenta.
+_CLAIMS_EDIT = re.compile(
+    r"\b(?:he|hemos) (?:ya )?(?:corregido|modificado|cambiado|actualizado|agregado|anadido|arreglado|editado|reemplazado|eliminado|renombrado)\b"
+    r"|\bi(?:'ve| have)? (?:already )?(?:fixed|corrected|modified|changed|updated|added|edited|replaced|removed|renamed)\b")
+
+
+def claims_edit(content: str) -> bool:
+    return any(_CLAIMS_EDIT.search(s) for s in _prose_sentences(content))
+
+
 def announces_step(content: str, edits: bool = False) -> bool:
     """True si el mensaje termina prometiendo un paso que no dio («Vamos a usar glob para buscar…»).
 
@@ -264,6 +274,10 @@ def announces_step(content: str, edits: bool = False) -> bool:
 
 def lists_steps(content: str) -> bool:
     return bool(_NUMBERED.search(content or ""))
+
+
+def mentions_tests(content: str) -> bool:
+    return bool(re.search(r"\b(?:tests?|pytest|pruebas?)\b", _plain(content).lower()))
 
 
 def is_conversational(user_text: str) -> bool:

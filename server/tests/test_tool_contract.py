@@ -3,6 +3,7 @@ import os
 import sys
 import tempfile
 import unittest
+import venv
 from pathlib import Path
 from unittest import mock
 
@@ -186,6 +187,24 @@ class RunningTests(_Case):
         self.assertEqual(T.detect_test_command(self.root)[:3], [str(python), "-m", "unittest"])
         (venv / "Lib" / "site-packages" / "pytest").mkdir(parents=True)
         self.assertEqual(T.detect_test_command(self.root)[:3], [str(python), "-m", "pytest"])
+
+    def test_without_a_project_environment_uses_the_python_with_the_users_packages(self):
+        (self.root / "test_a.py").write_text("", encoding="utf-8")
+        with mock.patch.object(T.sys, "prefix", "/entorno/del/servidor"), mock.patch.object(T.sys, "_base_executable", "/usr/bin/python3", create=True):
+            with mock.patch.object(T, "_has_pytest", return_value=True):
+                self.assertEqual(T.detect_test_command(self.root)[0], "/usr/bin/python3")
+            with mock.patch.object(T, "_has_pytest", return_value=False):  # sin pytest ahí, sirve el del servidor
+                self.assertEqual(T.detect_test_command(self.root)[0], sys.executable)
+
+    def test_the_servers_own_pytest_is_not_mistaken_for_the_users(self):
+        # el servidor instalado arranca con sus librerías como directorio actual, y ahí hay un pytest
+        env = self.root / "env"
+        venv.create(env, with_pip=False)
+        python = env / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+        (self.root / "pytest.py").write_text("", encoding="utf-8")
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(self.root)
+        self.assertFalse(T._has_pytest(str(python)))
 
     def test_tests_that_could_not_run_are_neither_green_nor_red(self):
         (self.root / "test_a.py").write_text("def test_a():\n    assert False\n", encoding="utf-8")

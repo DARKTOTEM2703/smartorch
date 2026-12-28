@@ -1,13 +1,14 @@
 # Changelog
 
-## [Sin publicar]
+## [3.1.0] — 2026-12-28
+- El servidor viene con la extensión: la primera vez pide permiso y lo instala en `~/.smartorch-server` con su propio entorno de Python (unos 700 MB). Ya no hace falta la terminal ni el repositorio
+- Al actualizar la extensión se actualiza también ese servidor
+- Comando nuevo **SmartOrch: Instalar o reparar el servidor**
 - Elige en qué equipo corre el modelo: si te conectas por SSH, SmartOrch detecta la PC que tienes delante y la ofrece junto al equipo remoto, con los modelos que tenga instalados
 - Si no llega a esa PC, explica cómo conectarla con un túnel SSH, sin abrir Ollama a la red
 - Ajuste nuevo `smartorch.ollamaModel` para fijar el modelo de chat y agente
 - Los modelos recomendados son los que el servidor va a pedir según la RAM de tu equipo; ya no se sugiere descargar `nomic-embed-text`, `hermes3` ni `deepseek-r1`
 - La configuración inicial ya no da por instalado un modelo cuando solo tienes otro tamaño del mismo
-
-## [3.1.0] — 2026-12-27
 - Seguridad: el panel de configuración usa CSP y escapa lo que responden Ollama y el servidor; las rutas con caracteres de shell ya no se ejecutan; el instalador de Ollama solo se descarga por https
 - `smartorch.autoStart` se guarda por máquina: un proyecto ya no puede activarlo en su `.vscode/settings.json`. Si lo tenías por proyecto, actívalo en los ajustes de usuario
 - Al cambiar de servidor, en la configuración de Continue solo se actualizan los modelos de SmartOrch: antes también se cambiaba la URL de otros proveedores

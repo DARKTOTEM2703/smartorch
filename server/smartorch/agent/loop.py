@@ -41,7 +41,7 @@ from smartorch.agent.parsing import _extract_calls, _clean_args, _describe, _pro
 from smartorch.agent.agent_context import (
     compact, _memory_text, _preload, _failure_context, _targeted_test_files,
     ATTACH_PREFIX, is_action, is_conversational, split_request, wants_edits, _protects_tests, _size, _norm,
-    _plain, _mentioned_files, announces_step, denies, gives_up, lists_steps,
+    _plain, _mentioned_files, announces_step, claims_edit, denies, gives_up, lists_steps, mentions_tests,
 )
 from smartorch.agent.repair import new_function_call, repair_args
 from smartorch.agent.execute import _execute, _act_nudge, _preflight_symbol, mcp_tools
@@ -398,10 +398,12 @@ def _loop(convo: list[dict], st: RunState, specs: list[dict], user_text: str, li
             if depth == 0 and not st.plan:
                 if st.tests_fresh and st.last_tests_ok is False:
                     content = "⚠ Los tests siguen fallando.\n\n" + content
+                elif st.tests_fresh and st.last_tests_ok is None and mentions_tests(content):
+                    content = "⚠ Los tests no se ejecutaron: esto está sin comprobar.\n\n" + content
                 elif st.rolled_back and not st.edited:
                     content = (f"⚠ Probé {st.rolled_back + 1} enfoques y ninguno logró que los tests pasen; "
                                "dejé el proyecto como estaba.\n\n") + content
-                elif action and not st.edited and st.approval != "readonly":
+                elif not st.edited and (claims_edit(content) or (action and st.approval != "readonly")):
                     content = "⚠ No modifiqué ningún archivo.\n\n" + content
             if stalled and depth == 0:
                 content = "⚠ Me quedé a medias: el modelo anunció un paso y no lo dio. Pídemelo otra vez o usa un modelo más capaz.\n\n" + content

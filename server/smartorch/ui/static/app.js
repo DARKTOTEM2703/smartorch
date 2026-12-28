@@ -50,7 +50,7 @@ function paintIcons(root) { root.querySelectorAll("[data-icon]").forEach((n) => 
 const state = {
   convs: [], current: null, messages: [], images: [], queue: [], streaming: false, abort: null, lastUpdated: 0,
   key: "", workspace: "", ollamaUrl: "", mode: "agent", effort: "normal", web: false, ctx: true, pentest: false, caps: { web: false },
-  alive: null, server: { url: "", remote: false }, booted: false, starting: 0, ollamaDown: false, failedText: null,
+  alive: null, server: { url: "", remote: false }, booted: false, starting: 0, installing: false, ollamaDown: false, failedText: null,
   provider: { name: "ollama", remote: false }, metrics: null, pendingHost: [],
 };
 
@@ -268,8 +268,9 @@ function updateView() {
   const canStart = NATIVE && (ollama || !state.server.remote);
   $("bannerStart").hidden = !canStart || !!state.starting;
   if (down) {
-    const title = state.starting ? "Iniciando el servidor…" : "El servidor está apagado";
-    const text = state.starting ? "Puede tardar unos segundos. El avance sale en la terminal «SmartOrch Server»."
+    const title = state.installing ? "Instalando el servidor…" : state.starting ? "Iniciando el servidor…" : "El servidor está apagado";
+    const text = state.installing ? "Solo la primera vez. Tarda unos minutos; el avance sale en la notificación de VS Code."
+      : state.starting ? "Puede tardar unos segundos. El avance sale en la terminal «SmartOrch Server»."
       : state.server.failed ? "No respondió a tiempo. Revisa la terminal «SmartOrch Server» y vuelve a intentarlo."
       : state.server.remote ? `No hay respuesta de ${state.server.url}. Revisa que esté encendido en el otro equipo.`
       : NATIVE ? "Inícialo para chatear con tus modelos locales." : "Ejecuta «smartorch serve» en una terminal y vuelve a intentarlo.";
@@ -326,7 +327,7 @@ function setAlive(alive, info, certain) {
   else if (state.alive && !certain && (state.streaming || ++misses < 2)) return;
   const before = state.alive;
   state.alive = alive;
-  if (alive) { if (!state.ollamaDown || before === false) state.starting = 0; state.server.failed = false; }
+  if (alive) { if (!state.ollamaDown || before === false) state.starting = 0; state.server.failed = state.installing = false; }
   else flushHost();
   if (alive && !before) void (state.booted ? refreshAll() : boot());
   if (before && !alive) announce("Se perdió la conexión con el servidor", true);
@@ -340,6 +341,15 @@ async function checkHealth(certain) {
 
 function startServer() {
   toHost({ type: "start" });
+  waitForServer();
+}
+/** Instalar tarda minutos: mientras dure no corre el límite de un minuto para arrancar. */
+function setInstalling(on) {
+  state.installing = on;
+  if (!on) return waitForServer();
+  state.starting = Date.now() + 1; updateView(); // +1: distinto del arranque que ya tiene su límite corriendo
+}
+function waitForServer() {
   state.starting = Date.now(); state.server.failed = false; updateView();
   const mine = state.starting;
   setTimeout(() => { if (state.starting === mine && state.alive === false) { state.starting = 0; state.server.failed = true; updateView(); } }, 60000);
@@ -957,7 +967,8 @@ function onHost(m) {
   else if (m.type === "context") { contextWaiter?.(m); contextWaiter = null; }
   else if (m.type === "server") setAlive(!!m.alive, { url: m.url, remote: !!m.remote }, m.certain);
   else if (m.type === "ollamaStarting") watchOllama();
-  else if (m.type === "startCancelled") { state.starting = 0; updateView(); }
+  else if (m.type === "startCancelled") { state.starting = 0; state.installing = false; updateView(); }
+  else if (m.type === "installing" || m.type === "installed") setInstalling(m.type === "installing");
   else if (["prompt", "newChat", "open"].includes(m.type)) { state.pendingHost.push(m); flushHost(); }
 }
 function flushHost() {

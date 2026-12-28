@@ -380,7 +380,7 @@ ${
 </div>
 
 <div style="color:#8b949e;font-size:.8rem;margin-top:1rem">
-  Una vez instalados los modelos, inicia el servidor con <code style="background:#161b22;padding:.1rem .3rem;border-radius:3px">smartorch serve</code> en cualquier terminal.
+  Una vez instalados los modelos, inicia el servidor desde el chat. La primera vez se instala solo, con tu permiso.
 </div>
 
 <script nonce="${nonce}">

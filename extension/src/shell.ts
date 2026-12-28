@@ -3,6 +3,7 @@
  * `$(comando)` no debe ejecutar nada, ni en un proceso ni en la terminal integrada.
  */
 import * as child_process from "child_process";
+import * as readline from "readline";
 import * as vscode from "vscode";
 
 export type ShellKind = "posix" | "powershell" | "cmd";
@@ -46,6 +47,32 @@ export function runSync(
     shell ? args.map((a) => quoteArg(a, "cmd")) : args,
     { timeout: 8000, ...options, encoding: "utf8", shell },
   );
+}
+
+/** Ejecuta sin bloquear VS Code y entrega la salida línea por línea. `cmd` es la ruta de un ejecutable: no pasa por la shell. */
+export function runLines(
+  cmd: string,
+  args: string[],
+  env: NodeJS.ProcessEnv,
+  token: vscode.CancellationToken,
+  onLine: (line: string) => void,
+): Promise<number> {
+  return new Promise((resolve) => {
+    const child = child_process.spawn(cmd, args, { env, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
+    const stop = token.onCancellationRequested(() => child.kill());
+    const done = (code: number) => {
+      stop.dispose();
+      resolve(code);
+    };
+    for (const stream of [child.stdout, child.stderr]) {
+      readline.createInterface({ input: stream }).on("line", onLine);
+    }
+    child.on("error", (e) => {
+      onLine(e.message);
+      done(-1);
+    });
+    child.on("close", (code) => done(code ?? -1));
+  });
 }
 
 export function hasCommand(cmd: string): boolean {

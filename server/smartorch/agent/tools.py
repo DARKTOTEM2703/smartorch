@@ -10,6 +10,7 @@ Seguridad (por diseno):
 import ast
 import difflib
 import fnmatch
+import functools
 import importlib.util
 import inspect
 import json
@@ -1041,7 +1042,21 @@ def _project_python(root: Path) -> tuple[str, bool]:
         if (venv / "pyvenv.cfg").is_file() and python.exists():
             packages = [venv / "Lib" / "site-packages", *venv.glob("lib/python*/site-packages")]
             return str(python), any((p / "pytest").is_dir() for p in packages)
+    base = getattr(sys, "_base_executable", "") if sys.prefix != sys.base_prefix else ""
+    if base and _has_pytest(base):
+        return base, True
     return sys.executable, importlib.util.find_spec("pytest") is not None
+
+
+@functools.lru_cache(maxsize=None)
+def _has_pytest(python: str) -> bool:
+    """Con el servidor en su propio entorno, las librerías del usuario están en el Python del que salió ese entorno."""
+    try:
+        # `-c` importa también del directorio actual, y el servidor arranca en la carpeta de sus propias librerías
+        return subprocess.run([python, "-c", "import pytest"], capture_output=True, timeout=20,
+                              cwd=os.path.dirname(python)).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
 
 
 def detect_test_command(root: Path, targeted: Optional[list[str]] = None) -> Optional[list[str]]:

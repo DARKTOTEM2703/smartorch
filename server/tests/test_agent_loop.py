@@ -269,6 +269,24 @@ class AgentLoopTests(unittest.TestCase):
         events, fake = self.play([call("read_file", path="app.py"), final("listo")], user="explica app.py")
         self.assertEqual(len(fake.received), 2)
 
+    def test_tests_that_did_not_run_are_never_reported_as_passing(self):
+        # aquí no hay comando de tests: run_tests contesta «TESTS NO EJECUTADOS»
+        for n, (said, warned) in enumerate((("Listo. Los tests se ejecutaron con éxito.", True), ("Agregué la función.", False))):
+            with self.subTest(said):
+                turns = [call("append_file", path="app.py", content=f"def adios{n}():\n    return 'adios'\n"), call("run_tests")]
+                events, _ = self.play([*turns, *[final(said)] * 4], user=f"agrega adios{n}() a app.py y ejecuta los tests", mode="auto")
+                self.assertIn("TESTS NO EJECUTADOS", [e["output"] for e in events if e["type"] == "tool_result"][-1])
+                answer = [e["content"] for e in events if e["type"] == "final"][-1]
+                self.assertEqual(answer.startswith("⚠ Los tests no se ejecutaron"), warned, answer)
+
+    def test_an_edit_that_never_happened_is_not_reported_as_done(self):
+        for said, warned in (("Multiplicaba. He corregido la función:\n```python\nreturn 'x'\n```", True), ("I've fixed the function.", True),
+                             ("Devuelve 'hola'. Si quieres, la corrijo.", False), ("Ana ha corregido esa función en marzo.", False)):
+            with self.subTest(said):
+                events, _ = self.play([final(said)] * 4, user="¿Qué hace la función hola de app.py?", mode="auto")
+                answer = [e["content"] for e in events if e["type"] == "final"][-1]
+                self.assertEqual(answer.startswith("⚠ No modifiqué ningún archivo"), warned, answer)
+
     def test_a_question_does_not_end_on_an_announced_step(self):
         events, fake = self.play([call("search_text", pattern="saludo"), final("Vamos a buscar el término en inglés, como \"greeting\"."),
                                   call("search_text", pattern="hola"), final("Está en app.py.")], user="¿Dónde se define el saludo?")

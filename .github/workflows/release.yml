@@ -3,20 +3,26 @@ name: Release
 on:
   push:
     tags: ["v*"]
-  workflow_dispatch:
 
 permissions:
   contents: read
+  id-token: write  # Trusted Publishing: el Marketplace reconoce este workflow y no hace falta VSCE_PAT
 
 jobs:
   publish:
     name: Tests + publicar extensión
     runs-on: ubuntu-latest
     env:
-      VSCE_PAT: ${{ secrets.VSCE_PAT }}
       OVSX_PAT: ${{ secrets.OVSX_PAT }}
     steps:
       - uses: actions/checkout@v4
+
+      # Una versión publicada no se puede reemplazar: se comprueba antes de gastar minutos.
+      - name: Versión y token
+        run: |
+          python3 scripts/check_versions.py
+          test "$GITHUB_REF_NAME" = "v$(node -p "require('./extension/package.json').version")" || { echo "::error::El tag no coincide con la versión de package.json"; exit 1; }
+          test -n "$OVSX_PAT" || { echo "::error::Falta el secreto OVSX_PAT"; exit 1; }
 
       - uses: actions/setup-python@v5
         with:
@@ -28,13 +34,13 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: "22"
           cache: npm
           cache-dependency-path: extension/package-lock.json
       - name: Compilar y empaquetar
         run: npm ci && npm run package
         working-directory: extension
 
-      - name: Publicar en ambos registros (según tokens)
-        run: npm run publish -- --no-build --verify
+      - name: Publicar en Marketplace y Open VSX
+        run: npm run publish -- --no-build --verify --oidc
         working-directory: extension

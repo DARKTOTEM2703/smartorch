@@ -257,6 +257,21 @@ test("VS Code: servidor apagado conserva el texto y ofrece iniciarlo", async (t)
   assert.ok(chat.posted.some((m) => m.type === "start" && m.smartorch === true));
 });
 
+test("VS Code: instalar el servidor no se confunde con un arranque que no responde", async (t) => {
+  const chat = await openChat(t, { native: true });
+  chat.host({ type: "server", alive: false, certain: true, url: "http://localhost:8080", remote: false });
+  chat.$("startBtn").click();
+  chat.host({ type: "installing" });
+  assert.equal(chat.$("offlineTitle").textContent, "Instalando el servidor…");
+  assert.ok(chat.$("startBtn").hidden);
+  chat.host({ type: "installed" });
+  assert.equal(chat.$("offlineTitle").textContent, "Iniciando el servidor…");
+  chat.host({ type: "installing" });
+  chat.host({ type: "startCancelled" });
+  assert.equal(chat.$("offlineTitle").textContent, "El servidor está apagado");
+  assert.ok(!chat.$("startBtn").hidden);
+});
+
 test("VS Code: adjunta el archivo del editor y abre el diff en el editor", async (t) => {
   const chat = await openChat(t, { native: true });
   chat.write("corrige");

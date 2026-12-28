@@ -2,36 +2,7 @@
 
 All notable changes to SmartOrch are documented here.
 
-## [Sin publicar]
-
-### Added
-- VS Code: al trabajar por SSH se puede elegir si el modelo corre en el equipo remoto o en la PC desde la que te conectas, y cuál de sus modelos usar
-
-### Changed
-- El servidor ya no usa PyTorch: los embeddings corren en ONNX Runtime con el mismo modelo y los índices existentes siguen sirviendo. Una instalación limpia en Linux ocupa unos 700 MB y, con un proyecto indexado, el servidor usa unos 290 MB de RAM (antes unos 830). La primera vez que indexa descarga el modelo (~80 MB)
-- Resumir una conversación larga usa el modelo ya cargado, en lugar de cargar además el 7B
-- La extensión recomienda los modelos que el servidor va a pedir según la RAM del equipo, y ya no sugiere `nomic-embed-text`, `hermes3` ni `deepseek-r1`
-
-### Fixed
-- El agente a veces terminaba con «voy a buscar…» sin hacerlo. Ahora da el paso anunciado; si el modelo insiste en solo anunciarlo, contesta con lo que ya encontró o avisa de que se quedó a medias
-- El agente decía que algo no existe en el proyecto, o te pedía buscarlo, sin haber buscado. Ahora busca primero, y si aun así contesta sin buscar, lo avisa
-- El resultado crudo de una herramienta (`<tool_response>…`) ya no aparece como respuesta
-- Una pregunta como «¿dónde se configura el correo?» o «¿quién edita los precios?» se trataba como tarea de edición, y en modo automático el agente podía modificar archivos. Ahora solo busca y contesta; puede ejecutar comandos con tu aprobación si los necesita para responder
-- `psutil` no se instalaba: sin él, el monitor de carga leía siempre 0 % y el modo híbrido nunca detectaba un equipo saturado
-- `--no-rag` seguía generando embeddings al abrir un proyecto nuevo
-- La configuración inicial daba por instalado un modelo si había otro del mismo nombre con distinta etiqueta
-- El instalador decía «El servidor no respondió» aunque hubiera arrancado bien, y fallaba si aún no tenías Ollama. Ahora también respeta `OLLAMA_URL`
-- En Docker faltaba `pytest`, con el que el agente verifica sus cambios
-- Un historial o un índice dañados (por ejemplo, tras un apagón) ya no dejan el servidor a medias: se apartan con el sufijo `.dañado` y se empieza de nuevo
-- Si el indexado de un proyecto falla o se interrumpe, se completa más tarde; antes el proyecto se quedaba sin búsqueda semántica
-- Con Ollama apagado, el autocompletado responde 503 con el motivo, en lugar de un error 500 por cada tecla
-- El mapa del proyecto no se actualizaba si la carpeta se abría por un enlace simbólico
-
-### Security
-- El servidor ya no imprime la API key propia al arrancar
-- El agente tampoco puede escribir en `.git` ni `.smartorch` con otras grafías (`.GIT`, `.git.`), que en Windows y macOS abren la misma carpeta
-
-## [3.1.0] — 2026-12-27
+## [3.1.0] — 2026-12-28
 
 ### Al actualizar
 - `smartorch.autoStart` se guarda por máquina: si lo tenías en el `.vscode/settings.json` de un proyecto, actívalo en tus ajustes de usuario
@@ -39,6 +10,8 @@ All notable changes to SmartOrch are documented here.
 - Las integraciones que leen `/smartorch/metrics`, `/smartorch/usage` o `/smartorch/cache` deben enviar la API key
 
 ### Security
+- El servidor ya no imprime la API key propia al arrancar
+- El agente tampoco puede escribir en `.git` ni `.smartorch` con otras grafías (`.GIT`, `.git.`), que en Windows y macOS abren la misma carpeta
 - Extensión: el panel de configuración usa CSP, escapa lo que responden Ollama y el servidor, y solo puede descargar los modelos que muestra. Antes, un Ollama remoto malicioso podía ejecutar comandos en la terminal
 - Extensión: las rutas con caracteres de shell (`$(...)`, comillas, `&`) se citan según la terminal en uso y ya no se ejecutan
 - Los identificadores de conversación se codifican: un enlace con `../` ya no consulta otra ruta de la API
@@ -54,6 +27,8 @@ All notable changes to SmartOrch are documented here.
 - El cliente MCP tiene tiempo máximo (`SMARTORCH_MCP_TIMEOUT`): un servidor mudo ya no cuelga el agente
 
 ### Added
+- VS Code: la extensión trae el servidor y lo instala, con permiso, en `~/.smartorch-server`; al actualizar la extensión se actualiza también. Comando **Instalar o reparar el servidor**
+- VS Code: al trabajar por SSH se puede elegir si el modelo corre en el equipo remoto o en la PC desde la que te conectas, y cuál de sus modelos usar
 - Tests de la interfaz web y de los módulos de la extensión (`npm test` en `extension/`), y `scripts/check_versions.py`: el CI falla si la documentación y el código dicen versiones distintas
 - **Aprovecha lo que el modelo ya acertó** (`agent/repair.py`): corrige rutas inexactas, módulos sin `.py` y comprobaciones mal citadas cuando solo hay un candidato posible; «editar» una función nueva que el usuario pidió la crea
 - En preguntas, si el modelo repite búsquedas, se queda en blanco o agota los pasos, responde con lo que ya encontró
@@ -63,6 +38,9 @@ All notable changes to SmartOrch are documented here.
 - `evals/run.py`: 4 tareas de contraste (`HELD_OUT`) para comprobar si una mejora generaliza
 
 ### Changed
+- El servidor ya no usa PyTorch: los embeddings corren en ONNX Runtime con el mismo modelo y los índices existentes siguen sirviendo. Una instalación limpia en Linux ocupa unos 700 MB y, con un proyecto indexado, el servidor usa unos 290 MB de RAM (antes unos 830). La primera vez que indexa descarga el modelo (~80 MB)
+- Resumir una conversación larga usa el modelo ya cargado, en lugar de cargar además el 7B
+- La extensión recomienda los modelos que el servidor va a pedir según la RAM del equipo, y ya no sugiere `nomic-embed-text`, `hermes3` ni `deepseek-r1`
 - **Chat rediseñado** (web y VS Code, mismo código): cabecera de una línea con conexión, modelo y tokens; pasos del agente en una línea que se despliega; lista de archivos cambiados con su diff; controles en una sola fila
 - En VS Code el chat usa los colores del tema activo (oscuro, claro y alto contraste); la web conserva su paleta
 - Si el servidor se apaga, el chat lo dice, ofrece iniciarlo y conserva la conversación
@@ -76,6 +54,21 @@ All notable changes to SmartOrch are documented here.
 - `pytest` se instala con el servidor: el agente verifica sus cambios con los tests del proyecto
 
 ### Fixed
+- El agente podía decir que los tests pasaron cuando no se habían ejecutado (por ejemplo, sin `pytest`), o que corrigió un archivo que no tocó. Ahora lo avisa al principio de la respuesta
+- Si el proyecto no tiene entorno virtual, sus tests corren con el Python del sistema cuando tiene `pytest`: con el del servidor faltaban las librerías del proyecto
+- El agente a veces terminaba con «voy a buscar…» sin hacerlo. Ahora da el paso anunciado; si el modelo insiste en solo anunciarlo, contesta con lo que ya encontró o avisa de que se quedó a medias
+- El agente decía que algo no existe en el proyecto, o te pedía buscarlo, sin haber buscado. Ahora busca primero, y si aun así contesta sin buscar, lo avisa
+- El resultado crudo de una herramienta (`<tool_response>…`) ya no aparece como respuesta
+- Una pregunta como «¿dónde se configura el correo?» o «¿quién edita los precios?» se trataba como tarea de edición, y en modo automático el agente podía modificar archivos. Ahora solo busca y contesta; puede ejecutar comandos con tu aprobación si los necesita para responder
+- `psutil` no se instalaba: sin él, el monitor de carga leía siempre 0 % y el modo híbrido nunca detectaba un equipo saturado
+- `--no-rag` seguía generando embeddings al abrir un proyecto nuevo
+- La configuración inicial daba por instalado un modelo si había otro del mismo nombre con distinta etiqueta
+- El instalador decía «El servidor no respondió» aunque hubiera arrancado bien, y fallaba si aún no tenías Ollama. Ahora también respeta `OLLAMA_URL`
+- En Docker faltaba `pytest`, con el que el agente verifica sus cambios
+- Un historial o un índice dañados (por ejemplo, tras un apagón) ya no dejan el servidor a medias: se apartan con el sufijo `.dañado` y se empieza de nuevo
+- Si el indexado de un proyecto falla o se interrumpe, se completa más tarde; antes el proyecto se quedaba sin búsqueda semántica
+- Con Ollama apagado, el autocompletado responde 503 con el motivo, en lugar de un error 500 por cada tecla
+- El mapa del proyecto no se actualizaba si la carpeta se abría por un enlace simbólico
 - Extensión: al cambiar de servidor, en la configuración de Continue solo se actualizan los modelos de SmartOrch. Antes se reescribía la URL de todos los proveedores, incluido OpenAI
 - `platform_audit`, `trivy_scan` y los escáneres de pentest se ejecutan de verdad, y la aprobación muestra qué se va a correr (SO-10)
 - El servidor usa el modelo que eligió `install.py` (antes pedía siempre el 14B) y, sin instalador, uno que cabe en la RAM

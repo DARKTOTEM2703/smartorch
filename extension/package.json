@@ -108,6 +108,11 @@
         "category": "SmartOrch"
       },
       {
+        "command": "smartorch.installServer",
+        "title": "Instalar o reparar el servidor",
+        "category": "SmartOrch"
+      },
+      {
         "command": "smartorch.selectOllama",
         "title": "Elegir equipo con Ollama",
         "category": "SmartOrch"
@@ -506,7 +511,7 @@
   "devDependencies": {
     "@types/node": "^20.0.0",
     "@types/vscode": "^1.85.0",
-    "@vscode/vsce": "^3.9.2",
+    "@vscode/vsce": "^4.1.1",
     "jsdom": "^26.1.0",
     "ovsx": "^1.1.1",
     "typescript": "^5.3.0"
