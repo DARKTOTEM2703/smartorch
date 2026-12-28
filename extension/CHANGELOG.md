@@ -1,5 +1,11 @@
 # Changelog
 
+## [3.1.1] — 2026-12-28
+- **Privacidad:** el modo que viene puesto es Local. Antes era Híbrido: si ya tenías `OPENAI_API_KEY`, `DEEPSEEK_API_KEY` u `OPENCODE_GO_API_KEY` en el sistema, una petición podía ir a ese proveedor cuando el equipo se saturaba, sin que lo activaras. Si quieres ese comportamiento, elige Híbrido en **SmartOrch: Modo de proveedor**
+- Si quitas el proveedor que usabas siempre, SmartOrch vuelve a Local en vez de pasar a otro
+- Los enlaces para reportar problemas y a la licencia ya funcionan
+- Página de la extensión más corta, con capturas
+
 ## [3.1.0] — 2026-12-28
 - El servidor viene con la extensión: la primera vez pide permiso y lo instala en `~/.smartorch-server` con su propio entorno de Python (unos 700 MB). Ya no hace falta la terminal ni el repositorio
 - Al actualizar la extensión se actualiza también ese servidor

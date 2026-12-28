@@ -6,7 +6,7 @@ Servidor FastAPI de SmartOrch: convierte modelos locales pequeños (1.5B–14B) 
 
 **100% local por defecto. Sin telemetría.**
 
-**Versión del servidor**: 3.1.0
+**Versión del servidor**: 3.1.1
 
 ---
 
@@ -184,7 +184,7 @@ SMARTORCH_PORT=8080
 SMARTORCH_API_KEY=smartorch-local-key
 SMARTORCH_DATA_DIR=~/.smartorch
 MAX_CONTEXT_CHARS=20000
-CLOUD_PROVIDER=auto
+CLOUD_PROVIDER=ollama
 CLOUD_CONTEXT_TOKENS=65536
 AGENT_MAX_STEPS=0
 CLOUD_RETRIES=3
