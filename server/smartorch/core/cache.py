@@ -39,7 +39,7 @@ def _cosine(a: np.ndarray, b: np.ndarray) -> float:
 
 
 def _embed_query(text: str) -> Optional[np.ndarray]:
-    """Intenta generar embedding. Devuelve None si no hay sentence-transformers."""
+    """Intenta generar embedding. Devuelve None si no se puede cargar el modelo."""
     try:
         from smartorch.rag.embedder import embed_one
         return embed_one(text)

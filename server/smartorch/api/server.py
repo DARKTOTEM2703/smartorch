@@ -29,7 +29,7 @@ from pydantic import BaseModel
 from typing import Optional
 import asyncio
 
-from smartorch.config import HOST, PORT, API_KEY, MODELS, AGENT_WORK_DIR, exposure_error, model_context_window
+from smartorch.config import HOST, PORT, API_KEY, DEFAULT_API_KEY, MODELS, AGENT_WORK_DIR, exposure_error, model_context_window
 from smartorch import __version__
 from smartorch.core import ollama_client as ollama, indexer
 from smartorch.agent import loop as agent_loop
@@ -85,6 +85,10 @@ async def _auto_index_workspace(root: str):
 
 def _try_load_rag():
     """Intenta cargar el módulo RAG semántico; si no hay deps, usa TF-IDF."""
+    from smartorch.rag import embedder
+    if not embedder.enabled:
+        logger.info("[RAG] desactivado con --no-rag — usando TF-IDF")
+        return
     try:
         from smartorch.rag.store import collection_ready
         if collection_ready():
@@ -92,7 +96,7 @@ def _try_load_rag():
         else:
             logger.info("[RAG] ChromaDB vacío — indexa con: python index_project.py <ruta>")
     except ImportError:
-        logger.info("[RAG] sentence-transformers/chromadb no instalados — usando TF-IDF")
+        logger.info("[RAG] chromadb no instalado — usando TF-IDF")
 
 
 app = FastAPI(title="SmartOrch", version=__version__, lifespan=lifespan)
@@ -562,12 +566,15 @@ async def complete(req: CompletionRequest):
                                stop=req.stop or ["\n\n", "<|file_sep|>", "<|endoftext|>", "<|fim_pad|>"])
 
     try:
-        result = await asyncio.to_thread(_run, primary)
-    except ConnectionError:
-        if primary == MODELS["code"]:
-            raise
-        used = MODELS["code"]  # el modelo ligero no esta instalado: usar el de codigo
-        result = await asyncio.to_thread(_run, used)
+        try:
+            result = await asyncio.to_thread(_run, primary)
+        except ConnectionError:
+            if primary == MODELS["code"]:
+                raise
+            used = MODELS["code"]  # el modelo ligero no esta instalado: usar el de codigo
+            result = await asyncio.to_thread(_run, used)
+    except ConnectionError as e:  # pasa a cada tecla si Ollama está apagado: respuesta clara y sin traza
+        raise HTTPException(status_code=503, detail=str(e))
     return {
         "id":      f"cmpl-{uuid.uuid4().hex[:8]}",
         "object":  "text_completion",
@@ -1187,7 +1194,8 @@ def _get_rag_context(msgs: list[dict]) -> str:
     )
 
 
-_indexing: set[str] = set()
+_indexing: dict[str, float] = {}  # proyecto -> cuándo se puede volver a intentar (inf: en curso)
+_INDEX_RETRY = 600
 
 
 def _ensure_indexed(workspace: Optional[str]) -> None:
@@ -1196,29 +1204,36 @@ def _ensure_indexed(workspace: Optional[str]) -> None:
     import threading
     if not workspace or not os.path.isdir(workspace):
         return
+    from smartorch.rag import embedder
     key = workspaces.canonical(workspace)
-    if workspaces.is_registered(workspace) or key in _indexing:
+    if workspaces.is_registered(workspace, indexed=embedder.enabled) or time.time() < _indexing.get(key, 0):
         return
-    _indexing.add(key)
+    _indexing[key] = float("inf")
 
     def job():
         try:
             logger.info(f"[AUTO-INDEX] workspace nuevo: {workspace}")
             _build_rag_index(workspace)
+            _indexing.pop(key, None)
         except Exception as e:
-            logger.warning(f"[AUTO-INDEX] fallo: {e}")
-        finally:
-            _indexing.discard(key)
+            _indexing[key] = time.time() + _INDEX_RETRY
+            logger.warning(f"[AUTO-INDEX] fallo: {e}. Se reintenta en {_INDEX_RETRY // 60} min")
 
     threading.Thread(target=job, daemon=True).start()
 
 def _build_rag_index(root: str) -> int:
     from smartorch.core import workspaces
+    from smartorch.rag import embedder
+    if not embedder.enabled:
+        workspaces.register(root, indexed=False)
+        return 0
     from smartorch.rag.chunker import index_directory
     from smartorch.rag.store import sync_root
-    canonical = workspaces.register(root)
+    # Pendiente hasta terminar: si falla la red o se cierra a medias, se completa la próxima vez.
+    canonical = workspaces.register(root, indexed=workspaces.is_registered(root, indexed=True))
     chunks = index_directory(root)
     sync_root(canonical, chunks)
+    workspaces.register(root)
     return len(chunks)
 
 
@@ -1392,6 +1407,8 @@ def start():
     uvicorn.run(app, host=HOST, port=PORT, log_level="warning")
 
 def _print_banner():
+    # Lo que se imprime acaba en registros: la clave propia no se muestra, la de fábrica es pública.
+    key = API_KEY if API_KEY == DEFAULT_API_KEY else "la de SMARTORCH_API_KEY" if API_KEY else "sin clave"
     print(f"""
   SmartOrch v{__version__} -- Local AI Orchestrator [FastAPI]
   Modelos pequenos. RAG semantico. Sin pagar.
@@ -1399,8 +1416,8 @@ def _print_banner():
   API (OpenAI):  http://{HOST}:{PORT}/v1/chat/completions
   Web UI:        http://localhost:{PORT}/
   Docs:          http://localhost:{PORT}/docs
-  API Key:       {API_KEY[:24]}...
-""")
+  API Key:       {key}
+""", flush=True)
 
 if __name__ == "__main__":
     start()

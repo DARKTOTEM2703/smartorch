@@ -41,7 +41,6 @@ _INSTALLED = _installed_model()
 _MAIN = _INSTALLED or hardware.recommended_model(_RAM_MB, cap="qwen2.5-coder:14b")
 # El instalador descarga UN modelo: usarlo en todos los roles evita pedir modelos ausentes
 # y tener dos cargados a la vez.
-_COMPRESS = _INSTALLED or ("qwen2.5-coder:7b" if _MAIN.endswith(":14b") else _MAIN)
 _SMALL = _INSTALLED or "qwen2.5-coder:1.5b"
 
 MODELS = {
@@ -50,7 +49,7 @@ MODELS = {
     "agent":     os.environ.get("MODEL_AGENT",     _MAIN),
     "security":  os.environ.get("MODEL_SECURITY",  _MAIN),
     "chat":      os.environ.get("MODEL_CHAT",      _MAIN),
-    "compress":  os.environ.get("MODEL_COMPRESS",  _COMPRESS),    # compresion: 7b es suficiente
+    "compress":  os.environ.get("MODEL_COMPRESS",  _MAIN),  # el que ya está cargado: otro no cabría a la vez
     "draft":     os.environ.get("MODEL_DRAFT",     _SMALL),
 }
 
@@ -65,7 +64,6 @@ CONTEXT_WINDOWS_BY_MODEL: dict[str, int] = {
     "deepseek-r1:14b":     32768,
     "qwen2.5:32b":         32768,
     "llama3.1:8b":          8192,
-    "nomic-embed-text":     8192,
 }
 
 # Borrador + reescritura completa con el modelo grande. NO es speculative decoding: suma una

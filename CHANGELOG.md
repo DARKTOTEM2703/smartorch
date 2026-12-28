@@ -2,6 +2,28 @@
 
 All notable changes to SmartOrch are documented here.
 
+## [Sin publicar]
+
+### Changed
+- El servidor ya no usa PyTorch: los embeddings corren en ONNX Runtime con el mismo modelo y los índices existentes siguen sirviendo. Una instalación limpia en Linux ocupa unos 700 MB y, con un proyecto indexado, el servidor usa unos 290 MB de RAM (antes unos 830). La primera vez que indexa descarga el modelo (~80 MB)
+- Resumir una conversación larga usa el modelo ya cargado, en lugar de cargar además el 7B
+- La extensión recomienda los modelos que el servidor va a pedir según la RAM del equipo, y ya no sugiere `nomic-embed-text`, `hermes3` ni `deepseek-r1`
+
+### Fixed
+- `psutil` no se instalaba: sin él, el monitor de carga leía siempre 0 % y el modo híbrido nunca detectaba un equipo saturado
+- `--no-rag` seguía generando embeddings al abrir un proyecto nuevo
+- La configuración inicial daba por instalado un modelo si había otro del mismo nombre con distinta etiqueta
+- El instalador decía «El servidor no respondió» aunque hubiera arrancado bien, y fallaba si aún no tenías Ollama. Ahora también respeta `OLLAMA_URL`
+- En Docker faltaba `pytest`, con el que el agente verifica sus cambios
+- Un historial o un índice dañados (por ejemplo, tras un apagón) ya no dejan el servidor a medias: se apartan con el sufijo `.dañado` y se empieza de nuevo
+- Si el indexado de un proyecto falla o se interrumpe, se completa más tarde; antes el proyecto se quedaba sin búsqueda semántica
+- Con Ollama apagado, el autocompletado responde 503 con el motivo, en lugar de un error 500 por cada tecla
+- El mapa del proyecto no se actualizaba si la carpeta se abría por un enlace simbólico
+
+### Security
+- El servidor ya no imprime la API key propia al arrancar
+- El agente tampoco puede escribir en `.git` ni `.smartorch` con otras grafías (`.GIT`, `.git.`), que en Windows y macOS abren la misma carpeta
+
 ## [3.1.0] — 2026-12-27
 
 ### Al actualizar

@@ -5,10 +5,20 @@ on:
     branches: [main]
   pull_request:
 
+# Un push nuevo cancela la corrida anterior del mismo PR: no se pagan minutos de código ya reemplazado.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   server:
-    name: Server (Python)
-    runs-on: ubuntu-latest
+    name: Server (Python, ${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        # Windows cuesta más minutos: se prueba en el PR y no se repite al fusionar.
+        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest","windows-latest"]' || '["ubuntu-latest"]') }}
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -25,13 +35,18 @@ jobs:
         working-directory: server
 
   extension:
-    name: Extension (Node)
-    runs-on: ubuntu-latest
+    name: Extension (Node, ${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        # Windows cuesta más minutos: se prueba en el PR y no se repite al fusionar.
+        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest","windows-latest"]' || '["ubuntu-latest"]') }}
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: "22"  # `node --test` con comodines: en Windows no los expande la terminal
           cache: npm
           cache-dependency-path: extension/package-lock.json
       - name: Dependencias
@@ -44,9 +59,11 @@ jobs:
         run: npm test
         working-directory: extension
       - name: Empaquetar VSIX
+        if: runner.os == 'Linux'
         run: mkdir -p dist && npx --yes @vscode/vsce package --no-dependencies -o dist/smartorch-ci.vsix
         working-directory: extension
       - uses: actions/upload-artifact@v4
+        if: runner.os == 'Linux'
         with:
           name: smartorch-vsix
           path: extension/dist/smartorch-ci.vsix

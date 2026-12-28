@@ -69,11 +69,13 @@ class WorkspaceWatcher:
 
         # Reindexar también ChromaDB semántico
         try:
+            from smartorch.rag import embedder
             from smartorch.rag.chunker import index_directory
             from smartorch.rag.store import sync_root
-            chunks = index_directory(self.root)
-            removed = sync_root(workspaces.canonical(self.root), chunks)
-            logger.info(f"[WATCHER] RAG semántico actualizado: {len(chunks)} chunks ({removed} obsoletos eliminados)")
+            if embedder.enabled:
+                chunks = index_directory(self.root)
+                removed = sync_root(workspaces.canonical(self.root), chunks)
+                logger.info(f"[WATCHER] RAG semántico actualizado: {len(chunks)} chunks ({removed} obsoletos eliminados)")
         except Exception as e:
             logger.warning(f"[WATCHER] RAG semántico no actualizado: {e}")
 
@@ -89,7 +91,7 @@ class WorkspaceWatcher:
         try:
             from smartorch.core import projectmap
             from smartorch.agent import loop
-            if not projectmap.load(os.path.abspath(self.root))["files"]:
+            if not projectmap.load(workspaces.canonical(self.root))["files"]:
                 return  # el usuario nunca construyo el mapa: no se gasta el modelo sin que lo pida
             if loop.busy():
                 self._pending_map = True  # se reintenta cuando el agente termine

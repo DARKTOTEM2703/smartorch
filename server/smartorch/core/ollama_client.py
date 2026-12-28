@@ -26,7 +26,7 @@ def connection_error(e: OSError, model: str) -> ConnectionError:
     if isinstance(e, TimeoutError) or isinstance(getattr(e, "reason", None), TimeoutError):
         return ConnectionError(f"«{model}» no respondió en {OLLAMA_TIMEOUT} s. Usa un modelo más pequeño "
                                "o sube OLLAMA_TIMEOUT.")
-    return ConnectionError(f"Ollama no disponible en {OLLAMA_URL}. ¿Está corriendo?")
+    return ConnectionError(f"Ollama no disponible en {OLLAMA_URL}. ¿Está corriendo? Inícialo con: ollama serve")
 
 
 def chat(

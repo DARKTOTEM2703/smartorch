@@ -1,3 +1,4 @@
+import os
 import tempfile
 import threading
 import unittest
@@ -86,6 +87,17 @@ class WatcherKeepsKnowledgeFreshTests(unittest.TestCase):
             self.watcher._refresh_map()
             build.assert_called_once()
             self.assertFalse(self.watcher._pending_map)
+
+    def test_map_is_refreshed_when_the_project_is_opened_through_a_link(self):
+        link = os.path.join(tempfile.mkdtemp(prefix="so-link-"), "enlace")
+        try:
+            os.symlink(self.root, link, target_is_directory=True)
+        except OSError:
+            self.skipTest("symlinks no disponibles en este sistema")
+        projectmap.build(link, summarize=lambda p: "resumen")
+        with mock.patch.object(projectmap, "build") as build:
+            WorkspaceWatcher(link)._refresh_map()
+        build.assert_called_once()
 
     def _reindex_isolated(self):
         # el RAG semantico real cargaria el modelo de embeddings y escribiria en el ChromaDB del usuario

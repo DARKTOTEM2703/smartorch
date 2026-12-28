@@ -40,112 +40,47 @@ export interface WorkspaceInfo {
   fileCount: number;
 }
 
-// ── Recomendación de modelos según VRAM ──────────────────────────────────────
+// ── Recomendación de modelos ─────────────────────────────────────────────────
 
 export interface ModelStack {
-  tier: "minimal" | "standard" | "full" | "pro";
+  tier: "minimal" | "standard" | "pro";
   description: string;
   models: {
     name: string;
     role: string;
     sizeGb: number;
   }[];
-  totalVramGb: number;
   totalDiskGb: number;
 }
 
-export function recommendStack(sys: SystemInfo): ModelStack {
-  const vramMb = sys.gpu?.vramMb ?? 0;
-  const vramGb = vramMb / 1024;
+const AUTOCOMPLETE = { name: "qwen2.5-coder:1.5b", sizeGb: 1.0 };
 
-  if (vramGb >= 12 || (!sys.gpu && sys.ramGb >= 24)) {
+/**
+ * Los modelos que el servidor va a pedir en este equipo: mismos umbrales de RAM que
+ * hardware.MODEL_TIERS con 14B como tope (hay un test que los compara).
+ * Los embeddings no van aquí: el servidor trae los suyos.
+ */
+export function recommendStack(sys: Pick<SystemInfo, "ramGb">): ModelStack {
+  if (sys.ramGb < 10) {
     return {
-      tier: "pro",
-      description: "Stack Pro — modelos 14B, máxima calidad",
-      models: [
-        {
-          name: "qwen2.5-coder:14b",
-          role: "Código (calidad alta)",
-          sizeGb: 8.9,
-        },
-        {
-          name: "deepseek-r1:14b",
-          role: "Agente + razonamiento",
-          sizeGb: 9.0,
-        },
-        {
-          name: "nomic-embed-text",
-          role: "RAG / embeddings",
-          sizeGb: 0.27,
-        },
-      ],
-      totalVramGb: 10,
-      totalDiskGb: 18.2,
+      tier: "minimal",
+      description: "Un solo modelo ligero para todo",
+      models: [{ ...AUTOCOMPLETE, role: "Chat, agente y autocompletado" }],
+      totalDiskGb: AUTOCOMPLETE.sizeGb,
     };
   }
-  if (vramGb >= 7 || (!sys.gpu && sys.ramGb >= 16)) {
-    return {
-      tier: "full",
-      description: "Stack completo — 7-8B, mejor balance calidad/velocidad",
-      models: [
-        {
-          name: "qwen2.5-coder:7b",
-          role: "Código (recomendado)",
-          sizeGb: 4.7,
-        },
-        {
-          name: "hermes3:8b",
-          role: "Chat / Agente / YARA",
-          sizeGb: 4.9,
-        },
-        {
-          name: "nomic-embed-text",
-          role: "RAG / embeddings",
-          sizeGb: 0.27,
-        },
-      ],
-      totalVramGb: 7.5,
-      totalDiskGb: 9.9,
-    };
-  }
-  if (vramGb >= 4 || (!sys.gpu && sys.ramGb >= 8)) {
-    return {
-      tier: "standard",
-      description:
-        "Stack estándar — 7B código + embeddings (un modelo a la vez)",
-      models: [
-        {
-          name: "qwen2.5-coder:7b",
-          role: "Código + Chat",
-          sizeGb: 4.7,
-        },
-        {
-          name: "nomic-embed-text",
-          role: "RAG / embeddings",
-          sizeGb: 0.27,
-        },
-      ],
-      totalVramGb: 5,
-      totalDiskGb: 5.0,
-    };
-  }
+  const main =
+    sys.ramGb >= 15
+      ? { name: "qwen2.5-coder:14b", sizeGb: 9.0 }
+      : { name: "qwen2.5-coder:7b", sizeGb: 4.7 };
   return {
-    tier: "minimal",
-    description: "Stack mínimo — modelos ligeros para hardware limitado",
+    tier: sys.ramGb >= 15 ? "pro" : "standard",
+    description: "Un modelo para chat y agente, y otro ligero para autocompletar",
     models: [
-      {
-        name: "qwen2.5-coder:1.5b",
-        role: "Código (rápido)",
-        sizeGb: 1.0,
-      },
-      {
-        name: "nomic-embed-text",
-        role: "RAG / embeddings",
-        sizeGb: 0.27,
-      },
+      { ...main, role: "Chat y agente" },
+      { ...AUTOCOMPLETE, role: "Autocompletado" },
     ],
-    totalVramGb: 1.5,
-    totalDiskGb: 1.3,
+    totalDiskGb: main.sizeGb + AUTOCOMPLETE.sizeGb,
   };
 }
 
@@ -157,7 +92,7 @@ export async function detect(workspacePaths: string[]): Promise<SystemInfo> {
   return {
     os: _detectOs(),
     arch: os.arch(),
-    ramGb: Math.round(os.totalmem() / 1_073_741_824),
+    ramGb: Math.floor((os.totalmem() / 1_073_741_824) * 10) / 10, // sin redondear hacia arriba: decide el modelo
     cpuCores: os.cpus().length,
     cpuModel: os.cpus()[0]?.model?.trim() ?? "Desconocido",
     gpu: _detectGpu(platform),

@@ -72,6 +72,20 @@ class SO01_ProtectedPaths(unittest.TestCase):
         target = self.root / "src" / "main.py"
         self.sb.check_not_protected(target)
 
+    def test_other_spellings_and_unresolved_paths_are_blocked(self):
+        link = Path(tempfile.mkdtemp(prefix="so01b-"), "enlace")
+        try:
+            link.symlink_to(self.root, target_is_directory=True)
+        except OSError:
+            link = self.root
+        for path in (link / ".smartorch/x.json", self.root / ".SmartOrch/x.json", self.root / ".smartorch./x.json"):
+            with self.subTest(str(path)), self.assertRaises(T.SandboxError):
+                self.sb.check_not_protected(path)
+        for rel in (".git/hooks/pre-commit", ".GIT/hooks/pre-commit", ".git./hooks/pre-commit"):
+            with self.subTest(rel), self.assertRaises(T.SandboxError):
+                T.write_file(self.sb, rel, "x")
+        T.write_file(self.sb, ".github/workflows/ci.yml", "x")
+
     def test_write_file_to_smartorch_blocked(self):
         with self.assertRaises(T.SandboxError):
             T.write_file(self.sb, ".smartorch/permissions.json", '{"bash":"allow"}')

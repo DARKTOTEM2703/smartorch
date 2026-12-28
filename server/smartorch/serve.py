@@ -46,6 +46,9 @@ def main():
     no_rag        = "--no-rag"   in args
 
     workspace  = next((a for a in args if not a.startswith("--")), None)
+    if no_rag:
+        from smartorch.rag import embedder
+        embedder.enabled = False
 
     # ── Una sola instancia: si ya hay un servidor, se reutiliza en vez de arrancar otro ───────
     from smartorch import singleton
@@ -135,27 +138,29 @@ def _build_rag(workspace: str, force: bool = False):
         from smartorch.rag.store import chunk_count, purge_unscoped, root_chunk_count, sync_root
         from smartorch.rag.chunker import index_directory
 
-        root = workspaces.register(workspace)
+        done = workspaces.is_registered(workspace, indexed=True)
+        root = workspaces.register(workspace, indexed=done)
         _purge_unscoped_once(purge_unscoped)
 
-        if root_chunk_count(root) > 0 and not force:
+        if done and root_chunk_count(root) > 0 and not force:
             logger.info(f"[RAG] ChromaDB: {chunk_count()} chunks, {workspace} ya indexado (caché)")
             return
 
         logger.info(f"[RAG] Construyendo índice semántico para {workspace}...")
-        logger.info("[RAG] Cargando sentence-transformers (primera vez: ~10s)...")
+        logger.info("[RAG] Cargando el modelo de embeddings (la primera vez se descargan ~80 MB)...")
 
         chunks = index_directory(workspace)
         removed = sync_root(root, chunks)
+        workspaces.register(workspace)
         if chunks:
             logger.info(f"[RAG] Semántico: {len(chunks)} chunks indexados ({removed} obsoletos eliminados)")
         else:
             logger.info("[RAG] Sin archivos para indexar")
 
     except ImportError:
-        logger.info("[RAG] sentence-transformers/chromadb no instalados — solo TF-IDF")
+        logger.info("[RAG] chromadb no instalado — solo TF-IDF")
         logger.info("      Para activar RAG semántico:")
-        logger.info("      pip install sentence-transformers chromadb")
+        logger.info("      pip install chromadb")
     except Exception as e:
         logger.warning(f"[RAG] Error al indexar: {e} — usando TF-IDF")
 

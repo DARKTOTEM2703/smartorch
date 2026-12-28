@@ -78,14 +78,15 @@ Selecciona código → click derecho → **⚡ SmartOrch**
 
 ## Stack de modelos recomendado
 
-SmartOrch detecta tu hardware y sugiere el stack óptimo:
+SmartOrch elige el modelo según la RAM del equipo:
 
-| VRAM | Stack |
+| RAM | Modelos |
 |---|---|
-| 12+ GB | qwen2.5-coder:14b + deepseek-r1:14b + nomic-embed-text |
-| 7–8 GB | qwen2.5-coder:7b + hermes3:8b + nomic-embed-text |
-| 4–6 GB | qwen2.5-coder:7b + nomic-embed-text |
-| < 4 GB | qwen2.5-coder:1.5b + nomic-embed-text |
+| 15 GB o más | qwen2.5-coder:14b + qwen2.5-coder:1.5b (autocompletado) |
+| 10–14 GB | qwen2.5-coder:7b + qwen2.5-coder:1.5b (autocompletado) |
+| Menos de 10 GB | qwen2.5-coder:1.5b |
+
+La búsqueda en el código no necesita otro modelo de Ollama: el servidor trae el suyo.
 
 ---
 

@@ -26,7 +26,7 @@
 - [x] Detección de complejidad y niveles `rapido` / `normal` / `maximo`
 
 ### Contexto
-- [x] RAG de código (TF-IDF + ChromaDB con `nomic-embed-text`)
+- [x] RAG de código (TF-IDF + ChromaDB con `all-MiniLM-L6-v2` en ONNX)
 - [x] RAG de seguridad local (HackTricks + PayloadsAllTheThings, indexado por el usuario)
 - [x] Project map incremental + code graph (llamadas/imports)
 - [x] Compresor de contexto y barra de uso en CLI/web

@@ -464,7 +464,7 @@ def run(messages: list[dict], temperature: float = 0.3, max_tokens: int = MAX_TO
 
     except ConnectionError as e:
         return {
-            "content": f"SmartOrch error: {e}\n\nAsegurate de que Ollama esta corriendo: `ollama serve`",
+            "content": f"SmartOrch error: {e}",
             "model":     model,
             "task_type": task_type,
             "error":     True,

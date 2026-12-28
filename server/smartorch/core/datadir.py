@@ -142,3 +142,16 @@ def reset_data_dir() -> None:
         os.remove(BOOTSTRAP_FILE)
     except OSError:
         pass
+
+
+def set_aside(path: str) -> str:
+    """Aparta un archivo o carpeta dañados sin borrarlos y devuelve su nuevo nombre."""
+    n, target = 1, f"{path}.dañado"
+    while os.path.exists(target):
+        n += 1
+        target = f"{path}.dañado{n}"
+    os.replace(path, target)
+    for extra in ("-wal", "-shm"):  # el diario de SQLite va con su base: suelto, estropearía la nueva
+        if os.path.exists(path + extra):
+            os.replace(path + extra, target + extra)
+    return target

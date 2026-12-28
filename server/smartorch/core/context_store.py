@@ -62,18 +62,11 @@ def _decode(blob: bytes) -> list[float]:
 
 def _embed(text: str) -> Optional[list[float]]:
     try:
-        from sentence_transformers import SentenceTransformer
-        _model = _embed._cache.get("model")
-        if _model is None:
-            _model = SentenceTransformer("all-MiniLM-L6-v2")
-            _embed._cache["model"] = _model
-        return _model.encode(text[:512], show_progress_bar=False).tolist()
+        from smartorch.rag.embedder import embed_one
+        return embed_one(text[:512]).tolist()
     except Exception as exc:
         logger.warning("[CONTEXT_STORE] _embed: %s: %s", type(exc).__name__, exc)
         return None
-
-
-_embed._cache: dict = {}
 
 
 def _cosine(a: list[float], b: list[float]) -> float:

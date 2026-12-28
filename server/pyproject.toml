@@ -35,7 +35,9 @@ dependencies = [
     "chromadb>=0.5",
     "scikit-learn>=1.5",
     "numpy>=1.26",
-    "sentence-transformers>=3.0",
+    "onnxruntime>=1.17",
+    "tokenizers>=0.15,<1",  # la 1.0 quitó enable_truncation, que también usa chromadb
+    "psutil>=5.9",  # sin él no se detecta un equipo saturado
     "pytest>=8.0",  # el agente verifica sus cambios con los tests del proyecto
 ]
 

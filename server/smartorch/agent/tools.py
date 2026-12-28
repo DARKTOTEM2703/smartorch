@@ -100,6 +100,11 @@ def _truncate(text: str, limit: int = MAX_OUTPUT_CHARS) -> str:
     return text[:limit] + f"\n[... recortado, {len(text) - limit} caracteres mas]"
 
 
+def _plain_name(part: str) -> str:
+    """Nombre tal como lo abriría Windows o macOS: `.GIT`, `.git.` y `.git::$DATA` son `.git`."""
+    return part.split(":")[0].rstrip(". ").lower()
+
+
 class Sandbox:
     def __init__(self, root: str):
         self.root = Path(root).resolve()
@@ -119,7 +124,7 @@ class Sandbox:
     def check_not_sensitive(self, path: Path) -> None:
         if is_sensitive_name(path.name):
             raise SandboxError(f"'{path.name}' parece contener secretos; el agente no lo toca")
-        if ".git" in path.parts:
+        if ".git" in map(_plain_name, path.parts):
             raise SandboxError("el agente no modifica ni lee el interior de .git")
 
     def readable_files(self, base: Path):
@@ -133,10 +138,10 @@ class Sandbox:
 
     def check_not_protected(self, path: Path) -> None:
         try:
-            rel = str(path.relative_to(self.root)).replace("\\", "/")
+            parts = path.resolve().relative_to(self.root).parts
         except ValueError:
-            return
-        if rel.lower().startswith(".smartorch/") or rel.lower() == ".smartorch":
+            raise SandboxError(f"'{path}' esta fuera del workspace") from None
+        if parts and _plain_name(parts[0]) == ".smartorch":
             raise SandboxError("el agente no puede escribir en .smartorch/ del proyecto")
 
 
