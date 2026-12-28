@@ -149,7 +149,7 @@ _ANNOUNCES_TOOL = re.compile(_INTENT + r"(?:usar|utilizar|llamar|ejecutar|use|ca
 _OFFER = re.compile(r"\bsi (?:quieres|gustas|deseas|necesitas|prefieres|me|lo|te)\b|\bcuando me\b|\buna vez que\b|\b(?:if|when|once) you\b")
 # Relleno que suele seguir al anuncio sin contestar nada: «Un momento», «Esto nos ayudará a…», «También podemos…».
 _FILLER = re.compile(r"^\W*(?:un momento|dame un|espera|por favor|one moment|please wait|hold on|just a|"
-                     r"(?:tambien |ademas,? )?(?:podemos|podriamos|puedo|podria) (?:usar|buscar|revisar|intentar|probar|explorar)|"
+                     rf"(?:tambien |ademas,? )?(?:podemos|podriamos|puedo|podria) (?:usar|intentar|probar|{_LOOK_ES})|"
                      r"(?:esto|eso|asi) (?:me |nos )?(?:ayudara|permitira|dara|podre|podremos)|"
                      r"(?:this|that) (?:will|should) (?:help|let|give))\b")
 _NUMBERED = re.compile(r"^\s*(?:\d+[.)]|[-*]) ", re.MULTILINE)
@@ -197,6 +197,8 @@ def announces_step(content: str, edits: bool = False) -> bool:
     text = re.sub(r"[*`]", "", _plain(text)).lower().replace("’", "'").strip()
     before_code = text.endswith("\0")  # «Vamos a crear la función:» y el código es una respuesta
     sentences = _sentences(text.replace("\0", ""))
+    # Desde que le pide al usuario que busque o ejecute algo («¿Podrías ejecutar esto? 1. …»), ya no contesta.
+    sentences = sentences[:next((i for i, s in enumerate(sentences) if _DELEGATES.search(s)), len(sentences))]
     while sentences and (_FILLER.search(sentences[-1]) or re.search(r"\?\W*$", sentences[-1])):
         sentences.pop()
     if not sentences or _OFFER.search(sentences[-1]):

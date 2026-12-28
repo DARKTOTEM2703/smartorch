@@ -356,7 +356,8 @@ class AgentLoopTests(unittest.TestCase):
         for text in ("Voy a revisar el archivo.", "No hay resultados. Vamos a usar `glob` para encontrar los módulos.", "Buscaré en los tests.",
                      "Déjame abrir **app.py**…", "Necesito ver el contenido de app.py.", "Let me check the config.", "I’ll search for \"timeout\".",
                      "Voy a usar search_text:\n```json\n{\"pattern\": \n```", "Voy a leerlo. Un momento, por favor.", "Voy a revisar los tests. ¿Te parece bien?",
-                     "Vamos a buscar «session». También podemos usar `glob` para ver los archivos.", "Voy a abrir app.py. Esto nos permitirá ver el saludo."):
+                     "Vamos a buscar «session». También podemos usar `glob` para ver los archivos.", "Voy a abrir app.py. Esto nos permitirá ver el saludo.",
+                     "Vamos a buscar el saludo. También podemos listar la carpeta.\n\n¿Puedes ejecutar esto por mí?\n\n1. Buscar «hola».\n2. Listar los archivos."):
             self.assertTrue(loop.announces_step(text), text)
         for text in ("", "Listo", "Está en app.py, línea 3.", "Voy a revisar app.py. La función hola devuelve 'hola'.",
                      "¿Quieres que revise los tests?", "Está en app.py. ¿Quieres que lo revise?", "Si quieres, voy a revisar los tests.", "Pásame el error y lo revisamos.",
