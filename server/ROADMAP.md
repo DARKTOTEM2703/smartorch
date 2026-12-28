@@ -2,11 +2,11 @@
 
 > Estado del proyecto y próximos pasos. El plan original de I+D (¿forkar Continue o construir propio?) quedó resuelto: **SmartOrch es propio**, con servidor FastAPI, CLI y extensión VS Code. Ese documento histórico está en el historial de git (`git log -- server/ROADMAP.md`), no se mantiene aquí.
 
-**Versión actual**: servidor `3.0.2` · extensión VS Code `3.0.3`
+**Versión actual**: servidor `3.1.0` · extensión VS Code `3.1.0`
 
 ---
 
-## Estado actual (v3.0)
+## Estado actual (v3.1)
 
 ### Motor y agente
 - [x] Servidor FastAPI + SSE; web UI en `/` y API OpenAI-compatible en `/v1`

@@ -4,7 +4,7 @@
 
 SmartOrch convierte tu máquina en un asistente de IA completo usando modelos Ollama. Mismo pipeline que herramientas de pago (self-critique, PRM, RAG, agente con herramientas, structured reasoning) — corriendo en local.
 
-**Versión**: 3.0.3
+**Versión**: 3.1.0
 
 ---
 

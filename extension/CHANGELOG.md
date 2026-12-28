@@ -1,6 +1,6 @@
 # Changelog
 
-## [Sin publicar]
+## [3.1.0] — 2026-12-27
 - Seguridad: el panel de configuración usa CSP y escapa lo que responden Ollama y el servidor; las rutas con caracteres de shell ya no se ejecutan; el instalador de Ollama solo se descarga por https
 - `smartorch.autoStart` se guarda por máquina: un proyecto ya no puede activarlo en su `.vscode/settings.json`. Si lo tenías por proyecto, actívalo en los ajustes de usuario
 - Al cambiar de servidor, en la configuración de Continue solo se actualizan los modelos de SmartOrch: antes también se cambiaba la URL de otros proveedores
