@@ -4,6 +4,7 @@ import * as path from "path";
 import * as vscode from "vscode";
 
 import { ollamaEnv } from "./ollama-host";
+import { bundledServer, managedPython, updateServer } from "./server-install";
 import { commandLine, hasCommand, runSync } from "./shell";
 
 export type RuntimeId = "native" | "wsl" | "docker" | "remote";
@@ -53,9 +54,10 @@ export function runSmartorchCli(args: string[]): {
   ok: boolean;
   output: string;
 } {
-  const hasCli = hasCommand("smartorch");
+  const managed = managedPython();
+  const hasCli = !managed && hasCommand("smartorch");
   const r = runSync(
-    hasCli ? "smartorch" : py(),
+    hasCli ? "smartorch" : (managed ?? py()),
     hasCli ? args : ["-m", "smartorch.cli", ...args],
     { timeout: 15 * 60 * 1000, env: { ...process.env, PYTHONIOENCODING: "utf-8" } },
   );
@@ -126,6 +128,10 @@ function nativeLaunch(): ServerLaunch | undefined {
   if (configured && fileExists(configured)) {
     return { cmd: py(), args: [configured], shell: false };
   }
+  const managed = managedPython();
+  if (managed) {
+    return { cmd: managed, args: ["-m", "smartorch.cli", "serve", "-y"], shell: false };
+  }
   if (hasCommand("smartorch")) {
     // -y: ver nota en la rama "wsl" de abajo — sin esto, la terminal se queda esperando
     // un [S/n] que la extensión nunca puede responder, y el arranque "falla" por timeout.
@@ -143,6 +149,11 @@ function nativeLaunch(): ServerLaunch | undefined {
     };
   }
   return undefined;
+}
+
+/** False si en este equipo no hay ningún servidor que arrancar. */
+export function hasNativeServer(): boolean {
+  return nativeLaunch() !== undefined;
 }
 
 function launchFor(id: RuntimeId): ServerLaunch | undefined {
@@ -181,7 +192,7 @@ export function detectRuntimes(): RuntimeOption[] {
     plat === "win32" ? "Windows" : plat === "darwin" ? "macOS" : "Linux";
 
   const pyVer = run("python3", ["--version"]) ?? run("python", ["--version"]);
-  const cli = run(plat === "win32" ? "where" : "which", ["smartorch"]);
+  const cli = managedPython() ?? run(plat === "win32" ? "where" : "which", ["smartorch"]);
   const options: RuntimeOption[] = [
     {
       id: "native",
@@ -189,9 +200,9 @@ export function detectRuntimes(): RuntimeOption[] {
       description: "Corre directo en tu sistema con Python. Lo más simple.",
       available: !!(pyVer || cli),
       detail: cli
-        ? "Comando smartorch encontrado"
+        ? "Servidor instalado"
         : pyVer
-          ? `${pyVer} — falta instalar: pip install -e <carpeta server>`
+          ? `${pyVer} — ${bundledServer() ? "el servidor se instala la primera vez que lo inicies" : "falta instalar: pip install -e <carpeta server>"}`
           : "Python no detectado",
     },
   ];
@@ -205,19 +216,20 @@ export function detectRuntimes(): RuntimeOption[] {
         "Corre dentro de WSL. Mejor rendimiento de Python y herramientas Linux.",
       available: !!distros && distros.replace(/\0/g, "").trim().length > 0,
       detail: distros
-        ? "WSL detectado — instala smartorch dentro de la distro"
+        ? "WSL detectado. Abre la carpeta con «WSL: Connect to WSL» y SmartOrch instala ahí su servidor"
         : "WSL no detectado (wsl --install)",
     });
   }
 
   const docker = run("docker", ["compose", "version"]);
+  const compose = findServerDir(); // docker-compose.yml no viaja en la extensión
   options.push({
     id: "docker",
     label: "Docker",
     description:
       "Levanta Ollama + SmartOrch con un comando. Sin instalar Python.",
-    available: !!docker,
-    detail: docker ? docker.split("\n")[0] : "Docker no detectado",
+    available: !!docker && !!compose,
+    detail: !docker ? "Docker no detectado" : compose ? docker.split("\n")[0] : "Necesita la carpeta server del proyecto SmartOrch",
   });
 
   options.push({
@@ -289,6 +301,7 @@ export async function startSmartOrchServer(
     return;
   }
 
+  if (runtime === "native") await updateServer();
   const launch = launchFor(runtime);
   if (!launch) {
     void vscode.window

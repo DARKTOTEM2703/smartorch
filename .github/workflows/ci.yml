@@ -60,11 +60,11 @@ jobs:
         working-directory: extension
       - name: Empaquetar VSIX
         if: runner.os == 'Linux'
-        run: mkdir -p dist && npx --yes @vscode/vsce package --no-dependencies -o dist/smartorch-ci.vsix
+        run: npm run package  # el mismo que se publica, con el servidor dentro
         working-directory: extension
       - uses: actions/upload-artifact@v4
         if: runner.os == 'Linux'
         with:
           name: smartorch-vsix
-          path: extension/dist/smartorch-ci.vsix
+          path: extension/dist/smartorch-*.vsix
           if-no-files-found: error

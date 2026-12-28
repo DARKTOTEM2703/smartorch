@@ -124,7 +124,7 @@ class ChatSurface {
         await this.dialog(m);
         break;
       case "start":
-        if (!(await startServerAskingOllama())) this.post({ type: "startCancelled" });
+        if (!(await startServerAskingOllama((type) => this.post({ type })))) this.post({ type: "startCancelled" });
         break;
       case "startOllama":
         if (await connectOllama()) this.post({ type: "ollamaStarting" });

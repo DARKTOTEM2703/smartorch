@@ -21,10 +21,12 @@ import {
 import {
   currentRuntime,
   isServerRunning,
+  hasNativeServer,
   runSmartorchCli,
   startSmartOrchServer,
   stopSmartOrchServer,
 } from "./runtime";
+import { bundledServer, offerInstall } from "./server-install";
 import { commandLine, hasCommand, quoteArg, terminalShell } from "./shell";
 
 function cfg() {
@@ -313,9 +315,14 @@ export async function connectOllama(): Promise<boolean> {
 }
 
 /** Arranque pedido por el usuario: si hay otro equipo configurado y aún no eligió, pregunta antes. */
-export async function startServerAskingOllama(): Promise<boolean> {
-  const ask = currentRuntime() === "native" && needsOllamaChoice() && !(await isServerRunning());
-  if (ask && !(await connectOllama())) return false;
+export async function startServerAskingOllama(notify: (state: "installing" | "installed") => void = () => {}): Promise<boolean> {
+  const fresh = currentRuntime() === "native" && !(await isServerRunning());
+  if (fresh && needsOllamaChoice() && !(await connectOllama())) return false;
+  if (fresh && bundledServer() && !hasNativeServer()) {
+    notify("installing");
+    if (!(await offerInstall())) return false;
+    notify("installed");
+  }
   await startSmartOrchServer(undefined, true);
   return true;
 }

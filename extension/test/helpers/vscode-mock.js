@@ -23,6 +23,8 @@ const state = {
   quickPick: undefined, // (items) => elegido
   inputs: [],
   uriHandler: undefined,
+  progress: [],
+  log: [],
 };
 
 function makeUri(fsPath) {
@@ -137,7 +139,9 @@ const vscodeMock = {
     showErrorMessage: async (msg) => { state.errorMessages.push(msg); return undefined; },
     showInputBox: async () => state.inputs.shift(),
     showQuickPick: async (items) => { state.quickPicks.push(items); return state.quickPick?.(items); },
-    withProgress: async (_opts, fn) => fn({ report() {} }, { isCancellationRequested: false }),
+    withProgress: async (_opts, fn) =>
+      fn({ report: (p) => state.progress.push(p.message) }, { isCancellationRequested: false, onCancellationRequested: disposable }),
+    createOutputChannel: () => ({ appendLine: (l) => state.log.push(l), show() {}, dispose() {} }),
     createTerminal: (opts) => {
       const t = { name: opts.name, env: opts.env, cmds: [], show() {}, sendText(c) { t.cmds.push(c); }, dispose() { t.disposed = true; } };
       state.terminals.push(t);

@@ -2,7 +2,9 @@ import * as vscode from "vscode";
 import { apiFetch, indexWorkspace, registerBridge, serverRoot } from "./bridge";
 import { OnboardingPanel } from "./onboarding";
 import { machineLabel, ollamaEnv, ollamaTarget } from "./ollama-host";
-import { currentRuntime } from "./runtime";
+import { currentRuntime, isServerRunning, stopSmartOrchServer } from "./runtime";
+import { installServer, managedPython } from "./server-install";
+import { commandLine } from "./shell";
 import { connectOllama, startServerAskingOllama } from "./storage";
 
 async function isAlive(): Promise<boolean> {
@@ -29,8 +31,9 @@ function openTerminalChat() {
     env: currentRuntime() === "native" ? ollamaEnv() : undefined,
     iconPath: new vscode.ThemeIcon("comment-discussion"),
   });
+  const managed = managedPython();
   term.sendText(
-    currentRuntime() === "wsl" ? 'wsl -e bash -lc "smartorch"' : "smartorch",
+    currentRuntime() === "wsl" ? 'wsl -e bash -lc "smartorch"' : managed ? commandLine(managed, ["-m", "smartorch.cli"]) : "smartorch",
   );
   term.show();
 }
@@ -174,8 +177,15 @@ export function activateSmartOrch(context: vscode.ExtensionContext) {
     ),
     vscode.commands.registerCommand(
       "smartorch.startServer",
-      startServerAskingOllama,
+      () => startServerAskingOllama(),
     ),
+    vscode.commands.registerCommand("smartorch.installServer", async () => {
+      if ((await isServerRunning()) && !(await stopSmartOrchServer())) {
+        void vscode.window.showWarningMessage("SmartOrch: detén el servidor (Ctrl+C en su terminal) antes de reinstalarlo.");
+        return;
+      }
+      if (await installServer()) await startServerAskingOllama();
+    }),
     vscode.commands.registerCommand("smartorch.selectOllama", async () => {
       if (await connectOllama()) {
         void vscode.window.showInformationMessage(`SmartOrch: Ollama en ${ollamaTarget().url}`);
@@ -185,7 +195,7 @@ export function activateSmartOrch(context: vscode.ExtensionContext) {
       const cfg = await fetchCloudConfig();
       if (!cfg) {
         vscode.window.showErrorMessage(
-          "SmartOrch: no pude leer los proveedores (¿servidor caído o desactualizado? Reinícialo con 'smartorch serve').",
+          "SmartOrch: no pude leer los proveedores (¿servidor caído o desactualizado? Reinícialo desde el chat).",
         );
         return;
       }

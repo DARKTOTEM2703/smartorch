@@ -10,6 +10,7 @@ const outDir = path.join(root, "dist");
 const outFile = path.join(outDir, `smartorch-${version}.vsix`);
 
 fs.mkdirSync(outDir, { recursive: true });
+require("./bundle-server");
 
 const vsceArgs = ["package", "--no-dependencies", "--out", outFile];
 const hasVsce = spawnSync("vsce", ["--version"], {
