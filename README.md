@@ -16,6 +16,8 @@ python install.py
 
 El wizard hace todo: crea el venv, instala dependencias, descarga el modelo, instala la extensión de VS Code y arranca el servidor en `http://localhost:8080`.
 
+La extensión publicada no necesita este repositorio: trae el servidor y lo instala, con tu permiso, en `~/.smartorch-server`.
+
 ### Opciones
 
 ```bash
