@@ -128,6 +128,90 @@ def wants_edits(user_text: str) -> bool:
     return bool(_FILE_TOKEN.search(user_text or "") and _ACTION_FALLBACK.search(_plain(user_text or "")))
 
 
+# «Voy a buscar…», «Let me check…»: el modelo anuncia un paso en lugar de darlo. Sin tildes y en minúsculas.
+_LOOK_ES = "buscar|revisar|leer|abrir|examinar|inspeccionar|explorar|investigar|analizar|consultar|localizar|comprobar|verificar|listar|mirar"
+_LOOK_EN = "search|look|check|read|open|examine|inspect|explore|investigate|analy[sz]e|find|list|scan|locate|verify|review"
+_EDIT_ES = "agregar|anadir|crear|escribir|actualizar|cambiar|modificar|editar|corregir|arreglar|renombrar|implementar|aplicar|eliminar|quitar|reemplazar"
+_EDIT_EN = "add|create|write|update|change|modify|edit|fix|rename|implement|apply|remove|delete|replace"
+_INTENT = (r"\b(?:(?:voy|vamos|procedo|procedemos|procedere|procederemos|paso|pasare) a|dejame|permiteme|necesito|"
+           r"let me|let's|i will|i'll|we will|we'll|i need to|i'm going to|i am going to)"
+           r"(?: (?:primero|ahora|tambien|first|now|also|then))? ")
+
+
+def _announcement(es: str, en: str) -> re.Pattern:
+    return re.compile(rf"{_INTENT}(?:(?:{es})(?:l[aeo]s?)?|{en}|echar(?:le)? un vistazo|"
+                      rf"ver (?:el|la|los|las) (?:archivo|fichero|codigo|contenido|carpeta)s?)\b|\b(?:{es})e(?:mos)?\b")
+
+
+_ANNOUNCES_LOOK = _announcement(_LOOK_ES, _LOOK_EN)
+_ANNOUNCES_EDIT = _announcement(_EDIT_ES, _EDIT_EN)
+_ANNOUNCES_TOOL = re.compile(_INTENT + r"(?:usar|utilizar|llamar|ejecutar|use|call|run)\b(.*)")
+_OFFER = re.compile(r"\bsi (?:quieres|gustas|deseas|necesitas|prefieres|me|lo|te)\b|\bcuando me\b|\buna vez que\b|\b(?:if|when|once) you\b")
+# Relleno que suele seguir al anuncio sin contestar nada: «Un momento», «Esto nos ayudará a…», «También podemos…».
+_FILLER = re.compile(r"^\W*(?:un momento|dame un|espera|por favor|one moment|please wait|hold on|just a|"
+                     r"(?:tambien |ademas,? )?(?:podemos|podriamos|puedo|podria) (?:usar|buscar|revisar|intentar|probar|explorar)|"
+                     r"(?:esto|eso|asi) (?:me |nos )?(?:ayudara|permitira|dara|podre|podremos)|"
+                     r"(?:this|that) (?:will|should) (?:help|let|give))\b")
+_NUMBERED = re.compile(r"^\s*(?:\d+[.)]|[-*]) ", re.MULTILINE)
+
+
+# «No se menciona…», «No tengo información…», «¿Podrías abrir el archivo?»: se rinde o le pasa la búsqueda al usuario.
+_DENIES = re.compile(
+    r"\bno (?:hay|existen?|aparecen?|encuentro|encontre|veo|tengo (?:informacion|acceso|datos|detalles|suficiente)|"
+    r"puedo (?:proporcionar|determinar|responder|saber|ver|acceder|decir|encontrar)|"
+    r"(?:(?:se|he|ha|han|hemos|pude|parece|esta|estan) )+(?:\w+ )?(?:mencion|encontr|encuentr|defin|especific|indic|observ|configur|detall|inclu|localiz|identific|haber|existir)\w*)"
+    r"|\bthere(?:'s| is| are) no\b|\b(?:couldn't|could not|cannot|can't|didn't|did not|don't|do not) (?:find|see|locate|have|determine)\b"
+    r"|\b(?:is|are|was|were) not (?:\w+ )?(?:defined|found|mentioned|specified|present)\b|\bno (?:definition|mention|information|reference)s?\b")
+_DELEGATES = re.compile(r"\b(?:podrias|puedes|could you|can you|please)\b.*\b(?:abrir|buscar|revisar|verificar|ejecutar|proporcionar|compartir|"
+                        r"open|search|check|verify|run|provide|share)\b.*\?"
+                        r"|\bpor favor\b.*\b(?:abre|busca|revisa|verifica|ejecuta|proporciona|comparte)\w*")
+
+
+def _sentences(text: str) -> list[str]:
+    return [s for s in re.split(r"(?<=[.!?:…])\s+|\n+", text) if s.strip()]
+
+
+def _prose_sentences(content: str) -> list[str]:
+    text = re.sub(r"```.*?(?:```|\Z)", "\n", content or "", flags=re.DOTALL)
+    return _sentences(re.sub(r"[*`]", "", _plain(text)).lower().replace("’", "'"))
+
+
+def denies(content: str) -> bool:
+    """True si la respuesta dice que algo no está. Mira el principio, donde se contesta, no los matices de después."""
+    return any(_DENIES.search(s) for s in _prose_sentences(content)[:2])
+
+
+def gives_up(content: str) -> bool:
+    """True si dice que algo no está o le pide al usuario que lo busque o lo explique."""
+    return denies(content) or any(_DELEGATES.search(s) for s in _prose_sentences(content))
+
+
+def announces_step(content: str, edits: bool = False) -> bool:
+    """True si el mensaje termina prometiendo un paso que no dio («Vamos a usar glob para buscar…»).
+
+    Cuenta la última frase con contenido: si después del anuncio viene la respuesta, el mensaje está completo.
+    Un ofrecimiento («si quieres, reviso…») no es un anuncio, pero pedir permiso después de anunciarlo no
+    lo cancela («Voy a revisar X. ¿Te parece?»): leer no lo necesita. `edits` incluye los pasos de edición.
+    """
+    text = re.sub(r"```.*?(?:```|\Z)", "\n\0\n", content or "", flags=re.DOTALL)
+    text = re.sub(r"[*`]", "", _plain(text)).lower().replace("’", "'").strip()
+    before_code = text.endswith("\0")  # «Vamos a crear la función:» y el código es una respuesta
+    sentences = _sentences(text.replace("\0", ""))
+    while sentences and (_FILLER.search(sentences[-1]) or re.search(r"\?\W*$", sentences[-1])):
+        sentences.pop()
+    if not sentences or _OFFER.search(sentences[-1]):
+        return False
+    last = sentences[-1]
+    tool = _ANNOUNCES_TOOL.search(last)
+    if tool and re.search(r"\b(?:herramienta|tool|" + "|".join(map(re.escape, T.TOOLS)) + r")\b", tool.group(1)):
+        return True
+    return not before_code and bool(_ANNOUNCES_LOOK.search(last) or (edits and _ANNOUNCES_EDIT.search(last)))
+
+
+def lists_steps(content: str) -> bool:
+    return bool(_NUMBERED.search(content or ""))
+
+
 def is_conversational(user_text: str) -> bool:
     t = _plain((user_text or "").strip())
     return len(t) < 40 and bool(_CHAT_ONLY.match(t))

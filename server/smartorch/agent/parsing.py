@@ -44,6 +44,14 @@ def _extract_calls(message: dict) -> list[dict]:
 _CALL_TEXT = re.compile(r"<tool_call>.*?</tool_call>|```(?:json|tool_call)?\s*\{.*?\}\s*```", re.DOTALL)
 
 
+_TOOL_ECHO = re.compile(r"<tool_response>.*?(?:</tool_response>|\Z)", re.DOTALL)
+
+
+def _without_echo(content: str) -> str:
+    """Un modelo chico a veces copia el resultado de la herramienta en vez de contestar: eso no es una respuesta."""
+    return _TOOL_ECHO.sub("", content or "").strip()
+
+
 def _prose(content: str) -> str:
     """Texto del mensaje sin las llamadas escritas como JSON (no son para el usuario ni para el historial)."""
     text = _CALL_TEXT.sub("", content or "").strip()

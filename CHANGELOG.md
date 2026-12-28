@@ -13,6 +13,9 @@ All notable changes to SmartOrch are documented here.
 - La extensión recomienda los modelos que el servidor va a pedir según la RAM del equipo, y ya no sugiere `nomic-embed-text`, `hermes3` ni `deepseek-r1`
 
 ### Fixed
+- El agente a veces terminaba con «voy a buscar…» sin hacerlo. Ahora da el paso anunciado; si el modelo insiste en solo anunciarlo, contesta con lo que ya encontró o avisa de que se quedó a medias
+- El agente decía que algo no existe en el proyecto, o te pedía buscarlo, sin haber buscado. Ahora busca primero, y si aun así contesta sin buscar, lo avisa
+- El resultado crudo de una herramienta (`<tool_response>…`) ya no aparece como respuesta
 - `psutil` no se instalaba: sin él, el monitor de carga leía siempre 0 % y el modo híbrido nunca detectaba un equipo saturado
 - `--no-rag` seguía generando embeddings al abrir un proyecto nuevo
 - La configuración inicial daba por instalado un modelo si había otro del mismo nombre con distinta etiqueta

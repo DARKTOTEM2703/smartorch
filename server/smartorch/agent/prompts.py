@@ -86,6 +86,10 @@ Estructura tu implementacion asi:
 ## Test
 [al menos un assertion con add_test]"""
 
+ANNOUNCE_NUDGE = """Anunciaste un paso, pero no llamaste a ninguna herramienta: todavía no ha pasado nada. Llama AHORA a la herramienta, sin explicar antes lo que vas a hacer. Si ya tienes la respuesta, escríbela completa."""
+
+SEARCH_NUDGE = """Contestaste sin haber buscado nada en el proyecto. Que algo no aparezca en la estructura ni en el README no significa que no exista. Búscalo AHORA con search_text: una sola palabra corta, y si no sale, su equivalente en inglés (el código suele estar en inglés). No le pidas al usuario que lo busque. Si la pregunta no es sobre este proyecto, repite tu respuesta."""
+
 TASK_STRUCTURE = {"bugfix": STRUCTURED_BUGFIX, "feature": STRUCTURED_FEATURE}
 
 WEB_RULES = """
