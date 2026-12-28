@@ -4,6 +4,9 @@ All notable changes to SmartOrch are documented here.
 
 ## [Sin publicar]
 
+### Added
+- VS Code: al trabajar por SSH se puede elegir si el modelo corre en el equipo remoto o en la PC desde la que te conectas, y cuál de sus modelos usar
+
 ### Changed
 - El servidor ya no usa PyTorch: los embeddings corren en ONNX Runtime con el mismo modelo y los índices existentes siguen sirviendo. Una instalación limpia en Linux ocupa unos 700 MB y, con un proyecto indexado, el servidor usa unos 290 MB de RAM (antes unos 830). La primera vez que indexa descarga el modelo (~80 MB)
 - Resumir una conversación larga usa el modelo ya cargado, en lugar de cargar además el 7B

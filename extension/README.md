@@ -88,6 +88,20 @@ SmartOrch elige el modelo según la RAM del equipo:
 
 La búsqueda en el código no necesita otro modelo de Ollama: el servidor trae el suyo.
 
+### ¿En qué equipo corre el modelo?
+
+Útil si programas por SSH en una laptop o servidor y la GPU está en tu PC. Ejecuta **SmartOrch: Elegir equipo con Ollama** y elige:
+
+- **Este equipo:** donde está abierta la carpeta
+- **La PC desde la que te conectas:** se detecta sola
+- **Otra dirección:** cualquier Ollama que alcance este equipo
+
+Para usar tu PC sin abrir Ollama a la red (no pide contraseña), agrega esto en ella a tu configuración SSH, dentro del `Host` con el que te conectas, y vuelve a conectarte:
+
+```
+RemoteForward 11435 localhost:11434
+```
+
 ---
 
 ## Requisitos

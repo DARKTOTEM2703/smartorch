@@ -42,6 +42,7 @@ class FlowTests(unittest.TestCase):
     def test_server_uses_the_configured_ollama(self):
         status, body = self.server.request("GET", "/smartorch/ollama")
         self.assertEqual((status, body["url"], body["running"]), (200, self.ollama.url, True))
+        self.assertEqual(body["model"], "modelo-falso:7b", "la extensión lo compara con el modelo elegido")
 
     def test_every_agent_route_needs_the_key(self):
         for path in ("run", "approve", "answer", "cancel"):

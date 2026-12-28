@@ -12,10 +12,11 @@ import {
   isLocalUrl,
   machineLabel,
   needsOllamaChoice,
+  ollamaModel,
   ollamaTarget,
   pickOllama,
   probeOllama,
-  saveOllamaUrl,
+  saveOllama,
 } from "./ollama-host";
 import {
   currentRuntime,
@@ -258,24 +259,27 @@ async function startLocalOllama(): Promise<boolean> {
   return true;
 }
 
-async function serverOllamaUrl(): Promise<string | undefined> {
+/** El servidor en marcha ya usa ese Ollama y el modelo elegido. */
+async function serverUses(url: string): Promise<boolean> {
   try {
-    return ((await (await apiFetch("/smartorch/ollama")).json()) as { url?: string }).url;
+    const now = (await (await apiFetch("/smartorch/ollama")).json()) as { url?: string; model?: string };
+    const model = ollamaModel();
+    return now.url === url && (!model || now.model === undefined || now.model === model);
   } catch {
-    return undefined;
+    return false;
   }
 }
 
 /** El servidor lee OLLAMA_URL solo al arrancar: se reinicia y se comprueba que tomó la nueva. */
 async function applyToRunningServer(url: string): Promise<boolean> {
-  if (!(await isServerRunning()) || (await serverOllamaUrl()) === url) return true;
+  if (!(await isServerRunning()) || (await serverUses(url))) return true;
   const applied = await vscode.window.withProgress(
     { location: vscode.ProgressLocation.Notification, title: `SmartOrch: conectando con ${url}…` },
     async () => {
       if (!(await stopSmartOrchServer())) return false;
       await startSmartOrchServer(undefined, true);
       for (let i = 0; i < 60; i++) {
-        if (await isServerRunning()) return (await serverOllamaUrl()) === url;
+        if (await isServerRunning()) return serverUses(url);
         await new Promise((r) => setTimeout(r, 1000));
       }
       return false;
@@ -300,10 +304,11 @@ export async function connectOllama(): Promise<boolean> {
   }
   if (runtime !== "native") return startLocalOllama();
 
-  const url = await pickOllama();
-  if (!url) return false;
+  const picked = await pickOllama();
+  if (!picked) return false;
+  const { url, model } = picked;
   if (isLocalUrl(url) && !(await probeOllama(url)) && !(await startLocalOllama())) return false;
-  await saveOllamaUrl(url);
+  await saveOllama(url, model);
   return applyToRunningServer(url);
 }
 

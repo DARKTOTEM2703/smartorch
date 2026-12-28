@@ -34,7 +34,7 @@ import {
   RuntimeOption,
   selectRuntime,
 } from "./runtime";
-import { machineLabel, ollamaTarget } from "./ollama-host";
+import { isLocalUrl, machineLabel, ollamaModel, ollamaTarget } from "./ollama-host";
 
 const RUNTIME_IDS: RuntimeId[] = ["native", "wsl", "docker", "remote"];
 
@@ -300,7 +300,7 @@ function _buildHtml(
     <div class="kv"><label>Carpeta de modelos ${isCustomModelsPath() ? "(personalizada)" : "(por defecto)"}</label><span style="word-break:break-all">${_esc(modelsPath())}</span></div>
     <div class="kv"><label>Espacio libre en ese disco</label><span style="color:${storageFree !== undefined && storageFree < stack.totalDiskGb ? "#f85149" : "#3fb950"}">${storageFree !== undefined ? storageFree + " GB" : "desconocido"} <span style="color:#8b949e">· el stack necesita ${stack.totalDiskGb} GB</span></span></div>
     <div class="kv"><label>Ejecutable de Ollama</label><span style="word-break:break-all">${ollamaExe() === "ollama" ? "Del PATH del sistema" : _esc(ollamaExe())}</span></div>
-    <div class="kv"><label>Ollama en uso</label><span style="word-break:break-all">${_esc(ollamaTarget().url)}</span></div>
+    <div class="kv"><label>Ollama en uso</label><span style="word-break:break-all">${_esc([ollamaTarget().url, ollamaModel()].filter(Boolean).join(" · "))}</span></div>
   </div>
   ${storageFree !== undefined && storageFree < stack.totalDiskGb ? `<p style="color:#f0883e;font-size:.8rem;margin-top:.6rem">⚠ Poco espacio para este stack. Elige otro disco con "Cambiar carpeta de modelos".</p>` : ""}
   <div class="actions">
@@ -361,7 +361,7 @@ ${
     Stack recomendado &nbsp;
     <span class="tier-badge" style="color:${tierColor};border-color:${tierColor}">${stack.tier.toUpperCase()}</span>
   </div>
-  <p style="color:#8b949e;font-size:.85rem;margin-bottom:1rem">${_esc(stack.description)} · Disco total: ${stack.totalDiskGb} GB</p>
+  <p style="color:#8b949e;font-size:.85rem;margin-bottom:1rem">${_esc(stack.description)} · Disco total: ${stack.totalDiskGb} GB${isLocalUrl(ollamaTarget().url) ? "" : ". Es lo adecuado para este equipo; tu Ollama está en otro y puede usar un modelo distinto"}</p>
   <table>
     <thead>
       <tr style="border-bottom:1px solid #30363d">

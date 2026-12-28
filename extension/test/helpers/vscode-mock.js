@@ -72,6 +72,7 @@ const vscodeMock = {
   env: {
     remoteName: undefined,
     shell: "/bin/bash",
+    clipboard: { writeText: async (t) => { state.clipboard = t; } },
     openExternal: async (u) => { state.external.push(u.toString()); return true; },
   },
   ConfigurationTarget: { Global: 1 },
