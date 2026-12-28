@@ -2,8 +2,6 @@
 
 **Un asistente de programación que corre en tu equipo con [Ollama](https://ollama.com).** Chatea sobre tu proyecto, edita el código, ejecuta tus tests y autocompleta mientras escribes. Sin suscripción.
 
-![El agente propone un cambio y pide permiso antes de escribirlo](https://raw.githubusercontent.com/DARKTOTEM2703/smartorch-vscode/main/media/aprobacion.png)
-
 **Versión**: 3.1.1
 
 ## Empieza en tres pasos
@@ -23,8 +21,6 @@ Necesitas Python 3.10 o posterior y unos 700 MB de disco.
 - **Acciones sobre la selección:** clic derecho → **⚡ SmartOrch** para explicar, corregir, revisar, generar tests o documentar.
 - **Aprende de tu proyecto:** guarda en tu equipo las soluciones que funcionaron y las reutiliza. También las exporta como datos para entrenar tu propio modelo.
 - **Seguridad:** análisis de código, búsqueda de secretos, revisión de dependencias y reglas YARA y Sigma.
-
-![El agente terminó el cambio y los tests pasan](https://raw.githubusercontent.com/DARKTOTEM2703/smartorch-vscode/main/media/tests.png)
 
 ## Privacidad
 

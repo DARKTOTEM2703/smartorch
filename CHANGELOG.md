@@ -13,7 +13,7 @@ All notable changes to SmartOrch are documented here.
 
 ### Changed
 - Los enlaces públicos (problemas, licencia, página) van a `smartorch-vscode`: el repositorio del código es privado y daban 404
-- Página de la extensión más corta, con capturas y sin anunciar entrenamiento de modelos: SmartOrch exporta los datos, no entrena
+- Página de la extensión más corta y sin anunciar entrenamiento de modelos: SmartOrch exporta los datos, no entrena
 
 ## [3.1.0] — 2026-12-28
 
