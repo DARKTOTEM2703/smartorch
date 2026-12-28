@@ -51,6 +51,17 @@ def register(root: str, indexed: bool = True) -> str:
     return canonical(root)
 
 
+def mark_all_pending() -> None:
+    """El índice se perdió: cada proyecto se vuelve a indexar la próxima vez que se use."""
+    with _lock:
+        data = _load()
+        for entry in data.values():
+            entry["indexed"] = False
+        if data:
+            with open(_file(), "w", encoding="utf-8") as f:
+                json.dump(data, f, ensure_ascii=False, indent=2)
+
+
 def active_roots(limit: int = 5) -> list[str]:
     """Roots (tal como se guardaron en los chunks) de los workspaces recientes que aun existen."""
     with _lock:

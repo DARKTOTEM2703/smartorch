@@ -138,10 +138,11 @@ def _build_rag(workspace: str, force: bool = False):
         from smartorch.rag.store import chunk_count, purge_unscoped, root_chunk_count, sync_root
         from smartorch.rag.chunker import index_directory
 
-        root = workspaces.register(workspace)
+        done = workspaces.is_registered(workspace, indexed=True)
+        root = workspaces.register(workspace, indexed=done)
         _purge_unscoped_once(purge_unscoped)
 
-        if root_chunk_count(root) > 0 and not force:
+        if done and root_chunk_count(root) > 0 and not force:
             logger.info(f"[RAG] ChromaDB: {chunk_count()} chunks, {workspace} ya indexado (caché)")
             return
 
@@ -150,6 +151,7 @@ def _build_rag(workspace: str, force: bool = False):
 
         chunks = index_directory(workspace)
         removed = sync_root(root, chunks)
+        workspaces.register(workspace)
         if chunks:
             logger.info(f"[RAG] Semántico: {len(chunks)} chunks indexados ({removed} obsoletos eliminados)")
         else:

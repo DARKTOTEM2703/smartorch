@@ -14,9 +14,14 @@ All notable changes to SmartOrch are documented here.
 - `--no-rag` seguía generando embeddings al abrir un proyecto nuevo
 - La configuración inicial daba por instalado un modelo si había otro del mismo nombre con distinta etiqueta
 - En Docker faltaba `pytest`, con el que el agente verifica sus cambios
+- Un historial o un índice dañados (por ejemplo, tras un apagón) ya no dejan el servidor a medias: se apartan con el sufijo `.dañado` y se empieza de nuevo
+- Si el indexado de un proyecto falla o se interrumpe, se completa más tarde; antes el proyecto se quedaba sin búsqueda semántica
+- Con Ollama apagado, el autocompletado responde 503 con el motivo, en lugar de un error 500 por cada tecla
+- El mapa del proyecto no se actualizaba si la carpeta se abría por un enlace simbólico
 
 ### Security
 - El servidor ya no imprime la API key propia al arrancar
+- El agente tampoco puede escribir en `.git` ni `.smartorch` con otras grafías (`.GIT`, `.git.`), que en Windows y macOS abren la misma carpeta
 
 ## [3.1.0] — 2026-12-27
 

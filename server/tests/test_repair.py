@@ -38,12 +38,12 @@ class RepairTests(unittest.TestCase):
             self.assertIn(wrong, note)
 
     def test_add_test_pointed_at_the_test_file(self):
-        self.write("Pkg/Mod.py", "def Other():\n    return 1\n")
+        self.write("Otro/Mod.py", "def Other():\n    return 1\n")
         for wrong in ("test_calc", "tests/test_calc.py", "tests.test_calc", "nope.py", ""):
             note, args = self.fix("add_test", module=wrong, function="divide", assertions=["divide(6, 3) == 2"])
             self.assertEqual(args["module"], "calc.py", wrong)
             self.assertIn("calc.py", note)
-        for ok in ("calc.py", "Pkg/Mod.py"):
+        for ok in ("calc.py", "Otro/Mod.py"):
             self.assertEqual(self.fix("add_test", module=ok, function="nueva", assertions=[])[1]["module"], ok)
         self.assertEqual(self.fix("add_test", module="test_calc", function="nueva", assertions=[])[1]["module"], "test_calc")
 

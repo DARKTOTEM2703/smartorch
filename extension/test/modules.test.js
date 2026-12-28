@@ -66,7 +66,7 @@ test("trees: arma el árbol del proyecto y abre cada símbolo en su línea", asy
   const [mod] = await provider.getChildren(root("Módulos"));
   const [symbol] = await provider.getChildren(mod);
   assert.equal(symbol.command.command, "vscode.open");
-  assert.equal(symbol.command.arguments[0].fsPath, "/tmp/proy/src/a.py");
+  assert.equal(symbol.command.arguments[0].fsPath, path.resolve("/tmp/proy/src/a.py"));
   assert.equal(symbol.command.arguments[1].selection.start.line, 6);
   const [todo] = await provider.getChildren(root("Pendientes"));
   assert.equal(todo.label, "TODO: (sin texto)");

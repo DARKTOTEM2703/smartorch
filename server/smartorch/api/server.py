@@ -566,12 +566,15 @@ async def complete(req: CompletionRequest):
                                stop=req.stop or ["\n\n", "<|file_sep|>", "<|endoftext|>", "<|fim_pad|>"])
 
     try:
-        result = await asyncio.to_thread(_run, primary)
-    except ConnectionError:
-        if primary == MODELS["code"]:
-            raise
-        used = MODELS["code"]  # el modelo ligero no esta instalado: usar el de codigo
-        result = await asyncio.to_thread(_run, used)
+        try:
+            result = await asyncio.to_thread(_run, primary)
+        except ConnectionError:
+            if primary == MODELS["code"]:
+                raise
+            used = MODELS["code"]  # el modelo ligero no esta instalado: usar el de codigo
+            result = await asyncio.to_thread(_run, used)
+    except ConnectionError as e:  # pasa a cada tecla si Ollama está apagado: respuesta clara y sin traza
+        raise HTTPException(status_code=503, detail=str(e))
     return {
         "id":      f"cmpl-{uuid.uuid4().hex[:8]}",
         "object":  "text_completion",
@@ -1191,7 +1194,8 @@ def _get_rag_context(msgs: list[dict]) -> str:
     )
 
 
-_indexing: set[str] = set()
+_indexing: dict[str, float] = {}  # proyecto -> cuándo se puede volver a intentar (inf: en curso)
+_INDEX_RETRY = 600
 
 
 def _ensure_indexed(workspace: Optional[str]) -> None:
@@ -1202,18 +1206,18 @@ def _ensure_indexed(workspace: Optional[str]) -> None:
         return
     from smartorch.rag import embedder
     key = workspaces.canonical(workspace)
-    if workspaces.is_registered(workspace, indexed=embedder.enabled) or key in _indexing:
+    if workspaces.is_registered(workspace, indexed=embedder.enabled) or time.time() < _indexing.get(key, 0):
         return
-    _indexing.add(key)
+    _indexing[key] = float("inf")
 
     def job():
         try:
             logger.info(f"[AUTO-INDEX] workspace nuevo: {workspace}")
             _build_rag_index(workspace)
+            _indexing.pop(key, None)
         except Exception as e:
-            logger.warning(f"[AUTO-INDEX] fallo: {e}")
-        finally:
-            _indexing.discard(key)
+            _indexing[key] = time.time() + _INDEX_RETRY
+            logger.warning(f"[AUTO-INDEX] fallo: {e}. Se reintenta en {_INDEX_RETRY // 60} min")
 
     threading.Thread(target=job, daemon=True).start()
 
@@ -1225,9 +1229,11 @@ def _build_rag_index(root: str) -> int:
         return 0
     from smartorch.rag.chunker import index_directory
     from smartorch.rag.store import sync_root
-    canonical = workspaces.register(root)
+    # Pendiente hasta terminar: si falla la red o se cierra a medias, se completa la próxima vez.
+    canonical = workspaces.register(root, indexed=workspaces.is_registered(root, indexed=True))
     chunks = index_directory(root)
     sync_root(canonical, chunks)
+    workspaces.register(root)
     return len(chunks)
 
 

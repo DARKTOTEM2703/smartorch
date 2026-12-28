@@ -91,7 +91,7 @@ class WorkspaceWatcher:
         try:
             from smartorch.core import projectmap
             from smartorch.agent import loop
-            if not projectmap.load(os.path.abspath(self.root))["files"]:
+            if not projectmap.load(workspaces.canonical(self.root))["files"]:
                 return  # el usuario nunca construyo el mapa: no se gasta el modelo sin que lo pida
             if loop.busy():
                 self._pending_map = True  # se reintenta cuando el agente termine

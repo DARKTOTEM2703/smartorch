@@ -3,15 +3,35 @@ Base de datos vectorial con ChromaDB.
 Persiste en disco dentro de la carpeta de datos de SmartOrch (ver core/datadir.py).
 """
 import logging
+import sqlite3
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
-from smartorch.core import datadir
+from smartorch.core import datadir, workspaces
 
 datadir.migrate_legacy()
 DB_DIR = Path(datadir.CHROMA_DIR)
 _collection = None
+
+
+def _set_aside_if_damaged() -> None:
+    """Un apagón puede dejar el índice ilegible. Se puede rehacer, así que se aparta y se empieza otro."""
+    db = DB_DIR / "chroma.sqlite3"
+    if not db.is_file():
+        return
+    conn = sqlite3.connect(db, timeout=10)
+    try:
+        conn.execute("PRAGMA schema_version").fetchone()
+        return
+    except sqlite3.DatabaseError as e:
+        if type(e) is not sqlite3.DatabaseError:  # OperationalError: ocupada o sin permiso, no dañada
+            return
+        reason = e
+    finally:
+        conn.close()
+    logger.error(f"[STORE] el índice está dañado ({reason}); lo rehago. Copia en {datadir.set_aside(str(DB_DIR))}")
+    workspaces.mark_all_pending()
 
 
 def _get_collection():
@@ -20,6 +40,7 @@ def _get_collection():
         return _collection
 
     import chromadb
+    _set_aside_if_damaged()
     DB_DIR.mkdir(exist_ok=True)
     client = chromadb.PersistentClient(path=str(DB_DIR))
     _collection = client.get_or_create_collection(

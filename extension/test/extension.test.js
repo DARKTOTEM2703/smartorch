@@ -149,7 +149,7 @@ test("panel.ts: openFile y showDiff bloquean traversal y carpetas hermanas con p
 
     // Permitido dentro del workspace
     await mounted.sendNoReply({ type: "openFile", path: "src/app.ts" });
-    assert.deepEqual(state.openedDocs, ["/tmp/proy/src/app.ts"]);
+    assert.deepEqual(state.openedDocs, [path.resolve("/tmp/proy/src/app.ts")]);
 
     // Bloqueados: carpeta hermana con prefijo común, traversal y ruta absoluta
     state.openedDocs = [];
