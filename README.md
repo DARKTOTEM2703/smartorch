@@ -467,3 +467,17 @@ cd server && uvicorn smartorch.api.server:app --reload --port 8080
 # Reiniciar el servidor (Windows): para el proceso viejo y arranca el nuevo
 powershell -ExecutionPolicy Bypass -File scripts\restart-smartorch.ps1
 ```
+
+### Publicar la extensión
+
+1. Sube la versión en `extension/package.json` y donde pida `python scripts/check_versions.py`, y fusiona a `main` con el CI en verde.
+2. Empuja el tag: `git tag -a v3.1.1 origin/main -m "SmartOrch 3.1.1" && git push origin v3.1.1`. `release.yml` corre las pruebas, empaqueta y publica en los dos registros. Una versión publicada no se puede reemplazar.
+
+| Registro | Qué necesita |
+|---|---|
+| VS Code Marketplace | Política de [Trusted Publishing](https://marketplace.visualstudio.com/manage) para `release.yml`, sin token |
+| Open VSX | Secreto `OVSX_PAT` ([crear token](https://open-vsx.org/user-settings/tokens)): `gh secret set OVSX_PAT` |
+
+Para publicar a mano, con `VSCE_PAT` y `OVSX_PAT` en el entorno: `cd extension && npm run publish` (o `publish:vsce` / `publish:ovsx`).
+
+Open VSX pide firmar una sola vez el Publisher Agreement: crea una cuenta en https://accounts.eclipse.org/user/register con tu usuario de GitHub, conéctala en https://open-vsx.org/user-settings/profile con **Log in with Eclipse** y pulsa **Show Publisher Agreement → Agree**.

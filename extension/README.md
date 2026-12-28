@@ -156,31 +156,6 @@ SmartOrch también se publica en [Open VSX](https://open-vsx.org/extension/smart
 
 ---
 
-## Publicar (Marketplace + Open VSX)
-
-```bash
-export VSCE_PAT="..."   # Azure DevOps PAT
-export OVSX_PAT="..."   # https://open-vsx.org/user-settings/tokens
-
-cd extension
-npm run publish        # ambos registros
-npm run publish:vsce   # solo VS Code Marketplace
-npm run publish:ovsx   # solo Open VSX
-```
-
-- Sube `version` en `package.json` antes de una release nueva.
-- En CI: `release.yml` publica al empujar un tag `v*`. Open VSX usa el secreto `OVSX_PAT`; el Marketplace no necesita token, sino una política de [Trusted Publishing](https://marketplace.visualstudio.com/manage) para `release.yml`.
-
-### Open VSX: Publisher Agreement (obligatorio, una sola vez)
-
-1. Crea cuenta en https://accounts.eclipse.org/user/register con tu GitHub Username.
-2. Entra en https://open-vsx.org con GitHub.
-3. En https://open-vsx.org/user-settings/profile → **Log in with Eclipse** → autoriza.
-4. **Show Publisher Agreement** → lee → **Agree**.
-5. Genera token en https://open-vsx.org/user-settings/tokens → actualiza `OVSX_PAT`.
-
----
-
 ## Créditos
 
 Desarrollado por [Jafeth Gamboa](mailto:146054039+DARKTOTEM2703@users.noreply.github.com) — proyecto independiente
