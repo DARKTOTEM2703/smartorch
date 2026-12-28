@@ -269,6 +269,126 @@ class AgentLoopTests(unittest.TestCase):
         events, fake = self.play([call("read_file", path="app.py"), final("listo")], user="explica app.py")
         self.assertEqual(len(fake.received), 2)
 
+    def test_a_question_does_not_end_on_an_announced_step(self):
+        events, fake = self.play([call("search_text", pattern="saludo"), final("Vamos a buscar el término en inglés, como \"greeting\"."),
+                                  call("search_text", pattern="hola"), final("Está en app.py.")], user="¿Dónde se define el saludo?")
+        self.assertIn("no llamaste a ninguna herramienta", fake.received[2][-1]["content"])
+        self.assertEqual([e["args"]["pattern"] for e in events if e["type"] == "tool_call"], ["saludo", "hola"])
+        self.assertEqual([e["content"] for e in events if e["type"] == "final"], ["Está en app.py."])
+
+    def test_a_model_that_only_announces_answers_with_what_it_found(self):
+        stall = final("Voy a revisar los demás archivos.")
+        events, fake = self.play([call("search_text", pattern="hola"), stall, stall, stall, final("La función hola está en app.py.")],
+                                 user="¿Dónde se define el saludo?")
+        self.assertIn("def hola()", fake.received[-1][-1]["content"])  # contesta solo con los hallazgos
+        self.assertEqual([e["content"] for e in events if e["type"] == "final"], ["La función hola está en app.py."])
+
+    def test_an_announced_step_is_never_presented_as_the_answer(self):
+        stall = final("Voy a revisar los archivos.")
+        events, fake = self.play([stall] * 10, user="¿Dónde se define el saludo?")
+        self.assertEqual(len(fake.received), 3)  # dos empujones; sin hallazgos no hay nada más que pedir
+        finals = [e["content"] for e in events if e["type"] == "final"]
+        self.assertEqual(len(finals), 1)
+        self.assertTrue(finals[0].startswith("⚠ Me quedé a medias"))
+
+    def test_an_announced_edit_after_another_edit_is_carried_out(self):
+        edit = call("edit_file", path="app.py", old_text="'hola'", new_text="'adios'")
+        more = call("append_file", path="app.py", content="\n\ndef chao():\n    return 'chao'\n")
+        events, _ = self.play([edit, final("Cambié el saludo. Ahora voy a agregar la función chao."), more, final("hecho")],
+                              answers=[True, True], user="cambia el saludo a adios en app.py y agrega chao")
+        self.assertIn("def chao()", self.read_app())
+        self.assertEqual([e["content"] for e in events if e["type"] == "final"], ["hecho"])
+
+    def test_it_searches_before_saying_something_does_not_exist(self):
+        events, fake = self.play([final("No se menciona ningún saludo en el proyecto. ¿Podrías dar más detalles?"),
+                                  call("search_text", pattern="hola"), final("Está en app.py.")], user="¿Dónde se define el saludo?")
+        self.assertIn("sin haber buscado", fake.received[1][-1]["content"])
+        self.assertNotIn("No se menciona", "".join(e["content"] for e in events if e["type"] == "text"))  # no se muestra la suposición
+        self.assertEqual([e["content"] for e in events if e["type"] == "final"], ["Está en app.py."])
+
+    def test_after_searching_it_may_say_something_does_not_exist(self):
+        events, fake = self.play([call("search_text", pattern="smtp"), final("No hay ninguna configuración de SMTP.")],
+                                 user="¿Dónde se configura SMTP?")
+        self.assertEqual(len(fake.received), 2)
+        self.assertEqual([e["content"] for e in events if e["type"] == "final"], ["No hay ninguna configuración de SMTP."])
+
+    def test_a_guess_without_searching_is_marked_as_such(self):
+        events, fake = self.play([final("No tengo información sobre eso.")] * 9, user="¿Dónde se define el saludo?")
+        self.assertEqual(len(fake.received), 2)
+        self.assertTrue(next(e for e in events if e["type"] == "final")["content"].startswith("⚠ Contesté sin buscar"))
+
+    def test_a_real_clarification_reaches_the_user_without_a_warning(self):
+        ask = "¿Podrías proporcionar más detalles? ¿Qué mensaje te sale?"
+        events, _ = self.play([final(ask)] * 5, user="tengo un problema raro")
+        self.assertEqual([e["content"] for e in events if e["type"] == "final"], [ask])
+
+    def test_a_copied_tool_result_is_not_an_answer(self):
+        echo = final("<tool_response>\napp.py:1: def hola():\n</tool_response>")
+        events, fake = self.play([call("search_text", pattern="hola"), echo, final("Está en app.py.")], user="¿Dónde se define el saludo?")
+        self.assertIn("def hola()", fake.received[-1][-1]["content"])
+        self.assertEqual([e["content"] for e in events if e["type"] == "final"], ["Está en app.py."])
+        self.assertEqual(loop._without_echo("<tool_response>x</tool_response>\nVale 90."), "Vale 90.")
+
+    def test_a_named_file_was_already_read_so_no_search_is_needed(self):
+        events, fake = self.play([final("No hay ninguna clase en app.py.")], user="¿app.py define alguna clase?")
+        self.assertEqual(len(fake.received), 1)
+        self.assertEqual([e["content"] for e in events if e["type"] == "final"], ["No hay ninguna clase en app.py."])
+
+    def test_a_question_never_gets_edit_tools_nor_a_push_to_edit(self):
+        edit = call("edit_file", path="app.py", old_text="'hola'", new_text="'x'")
+        events, fake = self.play([edit, final("Lo crea hola(), en app.py.")], mode="auto", user="¿Qué función crea el saludo?")
+        self.assertIn("return 'hola'", self.read_app())  # ni siquiera en modo auto
+        self.assertIn("hizo una pregunta", next(e for e in events if e["type"] == "tool_result")["output"])
+        self.assertEqual([e["content"] for e in events if e["type"] == "final"], ["Lo crea hola(), en app.py."])
+        self.assertEqual(len(fake.received), 2)
+
+    def test_a_question_may_still_run_things_with_approval(self):
+        events, _ = self.play([call("run_command", command="echo listo"), final("Imprime listo.")], answers=[True],
+                              user="¿Qué hace el comando build?")
+        self.assertTrue(next(e for e in events if e["type"] == "tool_call")["needs_approval"])
+        self.assertIn("listo", next(e for e in events if e["type"] == "tool_result")["output"])
+
+    def test_an_attached_file_does_not_turn_a_question_into_an_edit(self):
+        attached = "Archivo `x.py` (python):\n```python\ndef crea():\n    pass\n```\n\n¿Qué hace esto?"
+        events, fake = self.play([final("No hace nada.")], user=attached)
+        self.assertEqual([e["content"] for e in events if e["type"] == "final"], ["No hace nada."])
+        self.assertEqual(len(fake.received), 1)
+
+    def test_what_counts_as_giving_up(self):
+        for text in ("No se menciona ninguna carpeta de respaldos.", "No se ha definido ninguna variable.", "No tengo información sobre eso.",
+                     "Depende. No puedo proporcionar ese dato sin abrir el archivo.", "Hace falta más contexto.\n\n¿Podrías abrir `avisos.py`?",
+                     "¿Podrías proporcionar más información? ¿Hay algún archivo que maneje esto?", "There is no session length defined.", "I couldn’t find it.", "The value is not explicitly defined.", "No parece existir.",
+                     "Necesito la definición. Por favor, proporciona el contenido del archivo."):
+            self.assertTrue(loop.gives_up(text), text)
+        for text in ("", "Listo", "Está en app.py, línea 3.", "La función normalize_phone está en pacientes.py. Quita lo que no es dígito.",
+                     "Un decorador envuelve una función. Sirve para añadir algo. No hay que confundirlo con una clase.",
+                     "It returns None when the list is empty.", "¿Quieres que revise algo más?"):
+            self.assertFalse(loop.gives_up(text), text)
+
+    def test_a_plan_may_list_what_it_will_do(self):
+        fake = FakeModel([final("1. Abrir app.py\n2. Voy a revisar quién llama a hola.")])
+        with mock.patch.object(loop, "_chat", fake):
+            events = list(loop.run([{"role": "user", "content": "¿cómo cambiarías el saludo?"}], self.root, plan=True))
+        self.assertEqual(len(fake.received), 1)
+        self.assertTrue(next(e for e in events if e["type"] == "final")["content"].startswith("1."))
+
+    def test_what_counts_as_an_announced_step(self):
+        for text in ("Voy a revisar el archivo.", "No hay resultados. Vamos a usar `glob` para encontrar los módulos.", "Buscaré en los tests.",
+                     "Déjame abrir **app.py**…", "Necesito ver el contenido de app.py.", "Let me check the config.", "I’ll search for \"timeout\".",
+                     "Voy a usar search_text:\n```json\n{\"pattern\": \n```", "Voy a leerlo. Un momento, por favor.", "Voy a revisar los tests. ¿Te parece bien?",
+                     "Vamos a buscar «session». También podemos usar `glob` para ver los archivos.", "Voy a abrir app.py. Esto nos permitirá ver el saludo.",
+                     "Vamos a buscar el saludo. También podemos listar la carpeta.\n\n¿Puedes ejecutar esto por mí?\n\n1. Buscar «hola».\n2. Listar los archivos."):
+            self.assertTrue(loop.announces_step(text), text)
+        for text in ("", "Listo", "Está en app.py, línea 3.", "Voy a revisar app.py. La función hola devuelve 'hola'.",
+                     "¿Quieres que revise los tests?", "Está en app.py. ¿Quieres que lo revise?", "Si quieres, voy a revisar los tests.", "Pásame el error y lo revisamos.",
+                     "Let me know if you need anything else.", "I'll review it if you share the file.", "Puedes buscar con grep.",
+                     "Vamos a analizar el código: la función suma dos números.", "Voy a crear un ejemplo:\n```python\nx = 1\n```",
+                     "Vamos a leer un archivo con Python:\n```python\nopen('a')\n```", "El servidor va a buscar en la caché.",
+                     "Ahora voy a agregar el test.", "Voy a leer app.py. Podemos ver que hola devuelve 'hola'.",
+                     "Está en app.py. También podemos usar grep."):
+            self.assertFalse(loop.announces_step(text), text)
+        self.assertTrue(loop.announces_step("Ahora voy a agregar el test.", edits=True))
+
     def test_fixing_a_bug_never_edits_the_tests(self):
         Path(self.root, "tests").mkdir()
         Path(self.root, "tests", "test_app.py").write_text("assert 1\n", encoding="utf-8")

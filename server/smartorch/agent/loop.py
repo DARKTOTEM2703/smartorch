@@ -29,19 +29,19 @@ from typing import Iterator, Optional
 from smartorch.agent import tools as T
 from smartorch.agent import web as W
 from smartorch.agent.state import (
-    RunState, registry, MODES, MAX_CALLS_PER_STEP, MAX_REPEATS,
+    RunState, registry, MODES, MAX_CALLS_PER_STEP, MAX_NUDGES, MAX_REPEATS,
     FORCE_AFTER, APPROVAL_TIMEOUT, EXPLORE_MIN_FILES, STUCK_STEPS, STUCK_STEPS_AFTER,
 )
 from smartorch.agent.prompts import (
     SYSTEM, CASUAL_SYSTEM, PLAN_RULES, PLAN_FIRST_RULES, ACTION_RULES,
-    TASK_STRUCTURE, WEB_RULES, EXPLORER_SYSTEM, without_tools,
+    TASK_STRUCTURE, WEB_RULES, EXPLORER_SYSTEM, ANNOUNCE_NUDGE, SEARCH_NUDGE, without_tools,
 )
 from smartorch.agent.chat import _chat, _chat_json, _forced_calls, cloud_kw
-from smartorch.agent.parsing import _extract_calls, _clean_args, _describe, _prose, MAX_CALLS_PER_STEP
+from smartorch.agent.parsing import _extract_calls, _clean_args, _describe, _prose, _without_echo, MAX_CALLS_PER_STEP
 from smartorch.agent.agent_context import (
     compact, _memory_text, _preload, _failure_context, _targeted_test_files,
-    is_conversational, split_request, wants_edits, _protects_tests, _size, _norm,
-    _plain, _mentioned_files,
+    ATTACH_PREFIX, is_action, is_conversational, split_request, wants_edits, _protects_tests, _size, _norm,
+    _plain, _mentioned_files, announces_step, denies, gives_up, lists_steps,
 )
 from smartorch.agent.repair import new_function_call, repair_args
 from smartorch.agent.execute import _execute, _act_nudge, _preflight_symbol, mcp_tools
@@ -260,7 +260,7 @@ def _answer_now(st: RunState, question: str, evidence: dict[str, str]) -> str:
             st.budget.add(usage.get("prompt_tokens", 0), usage.get("completion_tokens", 0))
         except budget_mod.BudgetExceeded:
             pass  # la respuesta ya está pagada
-    return "" if _extract_calls(message) else (message.get("content") or "").strip()
+    return "" if _extract_calls(message) else _without_echo(message.get("content"))
 
 
 def _loop(convo: list[dict], st: RunState, specs: list[dict], user_text: str, limit: int,
@@ -268,7 +268,7 @@ def _loop(convo: list[dict], st: RunState, specs: list[dict], user_text: str, li
     """Bucle de pasos. Emite eventos y devuelve (respuesta final, pasos)."""
     final = ""
     step = 0
-    nudges = {"act": 0, "repair": 0, "empty": 0, "force": 0, "more": 0}
+    nudges = {"act": 0, "repair": 0, "empty": 0, "force": 0, "more": 0, "announce": 0, "search": 0}
     seen: dict[str, int] = {}
     evidence: dict[str, str] = {}  # hallazgos de lectura, sin repetir
     idle, unstuck, idle_from = 0, False, None  # pasos seguidos sin avance; si ya se reorientó; dónde empezaron
@@ -330,7 +330,7 @@ def _loop(convo: list[dict], st: RunState, specs: list[dict], user_text: str, li
             calls = calls[:MAX_CALLS_PER_STEP]
             if message.get("tool_calls"):
                 message = {**message, "tool_calls": message["tool_calls"][:MAX_CALLS_PER_STEP]}
-        content = (message.get("content") or "").strip()
+        content = _without_echo(message.get("content"))
         if (not calls and depth == 0 and not st.plan and st.approval != "readonly" and action
                 and not st.edited and nudges["act"] >= FORCE_AFTER[st.eff.name] and nudges["force"] < 1 and step < limit):
             nudges["force"] += 1
@@ -371,6 +371,30 @@ def _loop(convo: list[dict], st: RunState, specs: list[dict], user_text: str, li
                         convo.append({"role": "assistant", "content": content})
                         convo.append({"role": "user", "content": "Los tests siguen fallando. Corrige el código con edit_file."})
                         continue
+            # Prometer un paso no es responder. Después de los tests: si fallan, su salida guía mejor que este aviso.
+            # Editar y corregir ya tienen su propio empujón, y un plan con pasos es la entrega, no un anuncio.
+            covered = (action and not st.edited and depth == 0 and st.approval != "readonly") or (
+                st.tests_fresh and st.last_tests_ok is False) or (st.plan and lists_steps(content))
+            stalled = bool(specs) and not covered and announces_step(content, edits=bool(st.edited))
+            if stalled and nudges["announce"] < MAX_NUDGES and step < limit:
+                nudges["announce"] += 1
+                convo.append({"role": "assistant", "content": content})
+                convo.append({"role": "user", "content": ANNOUNCE_NUDGE})
+                yield _tag({"type": "text", "content": content}, tag)
+                continue
+            # «Eso no existe» sin haber usado ninguna herramienta es una suposición. Un archivo nombrado ya se le dio entero.
+            unsearched = (bool(specs) and not covered and not stalled and not seen and gives_up(content)
+                          and not _mentioned_files(user_text, st))
+            if unsearched and nudges["search"] < 1 and step < limit:
+                nudges["search"] += 1
+                convo.append({"role": "assistant", "content": content})
+                convo.append({"role": "user", "content": SEARCH_NUDGE})
+                yield _tag({"type": "text", "content": "Lo busco en el proyecto antes de contestar…"}, tag)
+                continue
+            if stalled and asking:
+                answer = _answer_now(st, user_text, evidence)
+                if answer and not announces_step(answer):
+                    content, stalled = answer, False
             if depth == 0 and not st.plan:
                 if st.tests_fresh and st.last_tests_ok is False:
                     content = "⚠ Los tests siguen fallando.\n\n" + content
@@ -379,6 +403,10 @@ def _loop(convo: list[dict], st: RunState, specs: list[dict], user_text: str, li
                                "dejé el proyecto como estaba.\n\n") + content
                 elif action and not st.edited and st.approval != "readonly":
                     content = "⚠ No modifiqué ningún archivo.\n\n" + content
+            if stalled and depth == 0:
+                content = "⚠ Me quedé a medias: el modelo anunció un paso y no lo dio. Pídemelo otra vez o usa un modelo más capaz.\n\n" + content
+            elif unsearched and depth == 0 and denies(content):
+                content = "⚠ Contesté sin buscar en el proyecto; puede que sí exista.\n\n" + content
             final = content
             if depth == 0:  # el final de una fase interna (TDD, explorador, auto-corrección) es interno: no se emite
                 yield _tag({"type": "final", "content": final, **({"plan": True} if st.plan else {})}, tag)
@@ -556,9 +584,7 @@ def _run(root: Path, messages: list[dict], model: Optional[str] = None, approval
         _runs[_run_key(root, session_id)] = st
     user_text = next((m["content"] for m in reversed(messages) if m.get("role") == "user"), "")
     st.protect_tests = _protects_tests(user_text)
-    _ATTACH_PREFIX = re.compile(
-        r"^(?:Archivo `[^`]+` \([^)]+\):\n```[^\n]*\n[\s\S]*?```\n\n)+", re.MULTILINE)
-    user_core = _ATTACH_PREFIX.sub("", user_text).strip()
+    user_core = ATTACH_PREFIX.sub("", user_text).strip()
     st.request = user_core
     action = wants_edits(user_core)
     casual = gating.is_casual(user_core) and not action
@@ -611,13 +637,14 @@ def _run(root: Path, messages: list[dict], model: Optional[str] = None, approval
     sec_rules = security_profile.guidance_for(user_text)
     big = len(_project_files_cached(st)) >= EXPLORE_MIN_FILES
     specs = T.specs_for(plan=plan, explore=eff.explore and big and not casual, web=web_on, pentest=pentest, edits=action,
+                        runs=is_action(user_core),  # «¿por qué fallan las pruebas?» necesita ejecutarlas, no editar
                         agents=(not casual and eff.name != "rapido"),
                         security=(not casual and sec_profile.name != "general"))
     # Los últimos turnos cuentan: «ahora hazlo» depende de lo que se pidió antes.
     recent = " ".join(m["content"] for m in [m for m in messages if m.get("role") == "user"][-3:])
     slim_keep = ("todo_write",) if (eff.plan_first or plan) else ()
     if not strong_cloud:
-        specs, st.stashed = T.slim_specs(specs, _ATTACH_PREFIX.sub("", recent), keep=slim_keep)
+        specs, st.stashed = T.slim_specs(specs, ATTACH_PREFIX.sub("", recent), keep=slim_keep)
         needs = ", ".join(n for n in needs.split(", ") if n and n not in st.stashed)
     system = (CASUAL_SYSTEM if casual else without_tools(SYSTEM, st.stashed).format(
         ask_rule=ask_rule, name=root.name, extra_auto=extra_auto, needs_approval=needs or "ninguna",
