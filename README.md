@@ -4,7 +4,7 @@ Asistente de programación local con IA — corre en tu hardware, con opción de
 
 > **Objetivo**: que modelos pequeños (1.5B–14B) rindan como Opus/Sonnet mediante técnicas de software: self-critique, PRM, few-shot dinámico, structured reasoning y RAG de seguridad.
 >
-> **Versiones**: servidor `3.1.0` · extensión VS Code `3.1.0`
+> **Versiones**: servidor `3.1.1` · extensión VS Code `3.1.1`
 
 ---
 
@@ -440,7 +440,7 @@ El agente usa las herramientas de los servidores MCP (stdio) definidos en `.smar
 | `CACHE_TTL`           | Validez de la caché de respuestas (s) | `900`                          |
 | `SMARTORCH_EXTRA_PASSES` | `1` = pasadas previas (scratchpad, ensemble, borrador) | `0`        |
 | `SPECULATIVE`         | `true` = borrador + reescritura en el chat | `false`                   |
-| `CLOUD_PROVIDER`      | `auto` \| `ollama` \| `<provider_id>` | `auto`                         |
+| `CLOUD_PROVIDER`      | `ollama` \| `auto` \| `<provider_id>`. Una key de proveedor en el entorno no activa la nube por sí sola | `ollama` |
 | `CLOUD_CONTEXT_TOKENS` | Contexto asumido para proveedores cloud sin `context_window` | `65536`        |
 | `AGENT_MAX_STEPS`     | Tope de pasos del agente (`0` = el del esfuerzo) | `0`                 |
 | `CLOUD_RETRIES`       | Reintentos ante 429/5xx/timeout de la API cloud | `3`               |

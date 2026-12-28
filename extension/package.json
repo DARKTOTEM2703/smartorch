@@ -1,14 +1,11 @@
 {
   "name": "smartorch",
   "displayName": "SmartOrch — Local AI Assistant",
-  "description": "Local AI coding assistant: chat, agent, autocomplete and security RAG powered by Ollama. Self-critique, PRM and few-shot learning. Your code never leaves your machine.",
-  "version": "3.1.0",
+  "description": "Local AI coding assistant powered by Ollama: chat, autocomplete and an agent that edits your code and runs your tests. Everything runs on your machine unless you turn on a cloud provider.",
+  "version": "3.1.1",
   "publisher": "smartorch",
   "license": "MIT",
-  "qna": "https://github.com/DARKTOTEM2703/smartorch/discussions",
-  "sponsor": {
-    "url": "https://github.com/DARKTOTEM2703/smartorch"
-  },
+  "qna": "https://github.com/DARKTOTEM2703/smartorch-vscode/issues",
   "engines": {
     "vscode": "^1.85.0"
   },
@@ -37,8 +34,8 @@
   "preview": false,
   "badges": [
     {
-      "url": "https://img.shields.io/github/license/DARKTOTEM2703/smartorch",
-      "href": "https://github.com/DARKTOTEM2703/smartorch/blob/main/LICENSE",
+      "url": "https://img.shields.io/badge/license-MIT-green",
+      "href": "https://github.com/DARKTOTEM2703/smartorch-vscode/blob/main/LICENSE",
       "description": "MIT License"
     },
     {
@@ -54,11 +51,11 @@
   ],
   "repository": {
     "type": "git",
-    "url": "https://github.com/DARKTOTEM2703/smartorch"
+    "url": "https://github.com/DARKTOTEM2703/smartorch-vscode"
   },
-  "homepage": "https://github.com/DARKTOTEM2703/smartorch#readme",
+  "homepage": "https://github.com/DARKTOTEM2703/smartorch-vscode#readme",
   "bugs": {
-    "url": "https://github.com/DARKTOTEM2703/smartorch/issues"
+    "url": "https://github.com/DARKTOTEM2703/smartorch-vscode/issues"
   },
   "capabilities": {
     "untrustedWorkspaces": {

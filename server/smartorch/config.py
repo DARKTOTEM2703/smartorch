@@ -161,11 +161,11 @@ OPENCODE_GO_MODEL    = os.environ.get("OPENCODE_GO_MODEL", "glm-5.3-flash")
 
 # CLOUD_PROVIDER = auto | ollama | "<provider_id>" (p. ej. opencode-go, openrouter, groq…)
 #   auto    → cloud solo cuando la carga supera el umbral
-#   ollama  → siempre local
+#   ollama  → siempre local (default: una key que ya estaba en el sistema no autoriza a enviar código)
 #   <id>    → siempre ese proveedor (debe existir en cloud_config.json → providers; ver /smartorch/cloud-config)
 # "opencode" se acepta como alias de "opencode-go". Con keys por defecto (DEEPSEEK_API_KEY,
 # OPENAI_API_KEY, OPENCODE_GO_API_KEY) se siembran proveedores en la primera ejecución.
-CLOUD_PROVIDER = os.environ.get("CLOUD_PROVIDER", "auto")
+CLOUD_PROVIDER = os.environ.get("CLOUD_PROVIDER", "ollama")
 
 # Umbrales de carga para activar fallback a cloud (porcentaje).
 # CPU = promedio de ~30 s; RAM = memoria del sistema. VRAM: 101 = desactivado (el propio modelo ya la llena).

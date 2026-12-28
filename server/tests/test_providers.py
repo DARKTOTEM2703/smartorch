@@ -169,7 +169,29 @@ def test_env_defaults_seed_opencode_go_from_env(monkeypatch):
     assert out["active_provider"] == "opencode-go"
 
 
-def test_env_defaults_opencode_without_key_degrades_to_auto(monkeypatch):
+def test_a_key_in_the_environment_does_not_send_code_to_the_cloud(monkeypatch, tmp_path):
+    """Mucha gente ya tiene OPENAI_API_KEY por otras herramientas: hasta que elija un modo, todo es local."""
+    import smartorch.config as cfg_mod
+    from smartorch.core import cloud_settings
+    monkeypatch.setattr(cloud_settings, "_path", lambda: tmp_path / "cloud_config.json")
+    monkeypatch.setattr(cloud_settings, "_cache", None)
+    monkeypatch.setattr(cfg_mod, "OPENAI_API_KEY", "sk-de-otra-herramienta")
+    monkeypatch.setattr(load_monitor, "is_overloaded", lambda: True)
+    assert "openai" in cloud_settings.load()["providers"]  # se ofrece, sin usarse
+    assert providers.cloud_target() is None and providers.cloud_target(force=True) is None
+    cloud_settings.save({"cloud_mode": "auto"})            # la persona elige Híbrido
+    assert providers.cloud_target()[0] == "openai"
+
+
+def test_removing_the_forced_provider_does_not_switch_to_another(monkeypatch, tmp_path):
+    from smartorch.core import cloud_settings
+    monkeypatch.setattr(cloud_settings, "_path", lambda: tmp_path / "cloud_config.json")
+    entry = {"api_key": "k", "base_url": "https://ejemplo.test/v1", "model": "m"}
+    cloud_settings.save({"cloud_mode": "a", "active_provider": "a", "providers": {"a": entry, "b": entry}})
+    assert cloud_settings.save({"providers": {"a": None}})["cloud_mode"] == "ollama"
+
+
+def test_env_defaults_opencode_without_key_stays_local(monkeypatch):
     import smartorch.config as cfg_mod
     monkeypatch.setattr(cfg_mod, "CLOUD_PROVIDER", "opencode")
     monkeypatch.setattr(cfg_mod, "DEEPSEEK_API_KEY", "")
@@ -177,7 +199,7 @@ def test_env_defaults_opencode_without_key_degrades_to_auto(monkeypatch):
     monkeypatch.setattr(cfg_mod, "OPENCODE_GO_API_KEY", "")
     from smartorch.core import cloud_settings
     out = cloud_settings._env_defaults()
-    assert out["cloud_mode"] == "auto"
+    assert out["cloud_mode"] == "ollama"
     assert out["providers"] == {}
 
 

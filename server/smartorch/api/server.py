@@ -234,7 +234,7 @@ async def ui_config(request: Request):
         "api_key":    API_KEY if local else "",
         "auth":       bool(API_KEY),
         "workspace":  workspaces.current_root() or "",
-        "donate_url": os.environ.get("SMARTORCH_DONATE_URL", "https://github.com/DARKTOTEM2703/smartorch"),
+        "donate_url": os.environ.get("SMARTORCH_DONATE_URL", "https://github.com/DARKTOTEM2703/smartorch-vscode"),
         "version":    __version__,
     }
 

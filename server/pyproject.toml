@@ -4,13 +4,13 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "smartorch"
-version = "3.1.0"
+version = "3.1.1"
 description = "Local AI coding assistant powered by Ollama — self-critique, PRM, few-shot learning, security RAG"
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "MIT" }
 authors = [
-    { name = "Jafeth Gamboa", email = "146054039+DARKTOTEM2703@users.noreply.github.com" }
+    { name = "Jafeth Gamboa" }
 ]
 keywords = [
     "ai", "ollama", "coding-assistant", "local-llm", "rag",
@@ -53,10 +53,10 @@ security = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/DARKTOTEM2703/smartorch"
-Repository = "https://github.com/DARKTOTEM2703/smartorch"
-Issues = "https://github.com/DARKTOTEM2703/smartorch/issues"
-Changelog = "https://github.com/DARKTOTEM2703/smartorch/blob/main/CHANGELOG.md"
+Homepage = "https://github.com/DARKTOTEM2703/smartorch-vscode"
+Repository = "https://github.com/DARKTOTEM2703/smartorch-vscode"
+Issues = "https://github.com/DARKTOTEM2703/smartorch-vscode/issues"
+Changelog = "https://marketplace.visualstudio.com/items/smartorch.smartorch/changelog"
 
 [project.scripts]
 smartorch = "smartorch.cli:main"

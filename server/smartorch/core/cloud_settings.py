@@ -90,7 +90,7 @@ def _path() -> Path:
 
 
 def _empty() -> dict:
-    return {"cloud_mode": "auto", "active_provider": "", "providers": {}}
+    return {"cloud_mode": "ollama", "active_provider": "", "providers": {}}
 
 
 # Ids de modelo retirados por DeepSeek. La API actual solo expone "deepseek-flash"
@@ -174,7 +174,7 @@ def _env_defaults() -> dict:
         # si el modo pedido existe en los seeds, respétalo; si no, elige el primero disponible
         out["active_provider"] = mode if mode in out["providers"] else next(iter(out["providers"]))
     if mode not in ("auto", "ollama") and mode not in out["providers"]:
-        out["cloud_mode"] = "auto"  # pedido un proveedor inexistente: degrada a auto
+        out["cloud_mode"] = "ollama"  # pedido un proveedor sin key: no se elige otro por la persona
     return out
 
 
@@ -268,7 +268,7 @@ def save(patch: dict) -> dict:
             current["providers"][pid] = merged_entry
     mode = current.get("cloud_mode", "auto")
     if mode not in ("auto", "ollama") and mode not in current.get("providers", {}):
-        current["cloud_mode"] = "auto"  # el proveedor forzado ya no existe: degrada a híbrido
+        current["cloud_mode"] = "ollama"  # el proveedor forzado ya no existe: no se envía código a otro sin pedirlo
     p = _path()
     with _lock:
         _write_private(p, json.dumps(current, indent=2, ensure_ascii=False))

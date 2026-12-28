@@ -34,7 +34,7 @@ TTL_PAGE = 86400           # 24 h
 MAX_PAGE_BYTES = 1_500_000
 MAX_TEXT = 6000
 TIMEOUT = 12
-UA = "SmartOrch/2.0 (+https://github.com/DARKTOTEM2703/smartorch; agente local)"
+UA = "SmartOrch/2.0 (+https://github.com/DARKTOTEM2703/smartorch-vscode; agente local)"
 DDG_URL = "https://html.duckduckgo.com/html/"
 
 

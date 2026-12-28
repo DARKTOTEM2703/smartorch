@@ -1113,7 +1113,7 @@ function updateModeHint() {
   const mode = $("cfgMode").value;
   $("thresholds").hidden = mode !== "auto";
   if (mode === "ollama") {
-    $("cfgModeHint").textContent = "Ningún mensaje sale de este equipo.";
+    $("cfgModeHint").textContent = "Ningún mensaje sale de este equipo. Los proveedores de abajo solo se usan si eliges otro modo.";
   } else if (mode === "cloud") {
     const act = activeInfo(lastCfg);
     $("cfgModeHint").textContent = act

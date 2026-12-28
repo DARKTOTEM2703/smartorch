@@ -2,6 +2,19 @@
 
 All notable changes to SmartOrch are documented here.
 
+## [3.1.1] — 2026-12-28
+
+### Al actualizar
+- El modo por defecto pasa de Híbrido a Local. Si usabas la nube solo con una key en el entorno, elige el modo en la configuración o define `CLOUD_PROVIDER=auto`. Los modos ya guardados no cambian
+
+### Security
+- Una key de proveedor que ya estaba en el sistema (`OPENAI_API_KEY`, `DEEPSEEK_API_KEY`, `OPENCODE_GO_API_KEY`) ya no basta para enviar código a la nube cuando el equipo se satura: hay que elegir el modo Híbrido o Proveedor
+- Al quitar el proveedor forzado, o si `CLOUD_PROVIDER` pide uno sin key, SmartOrch se queda en Local en vez de usar otro proveedor
+
+### Changed
+- Los enlaces públicos (problemas, licencia, página) van a `smartorch-vscode`: el repositorio del código es privado y daban 404
+- Página de la extensión más corta y sin anunciar entrenamiento de modelos: SmartOrch exporta los datos, no entrena
+
 ## [3.1.0] — 2026-12-28
 
 ### Al actualizar
