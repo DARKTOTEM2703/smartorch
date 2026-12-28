@@ -462,6 +462,12 @@
           "default": "",
           "description": "Dirección del Ollama que usa SmartOrch, vista desde la máquina donde corre (por SSH, la remota). Vacío = OLLAMA_URL, smartorch.conf o localhost. Se cambia con 'SmartOrch: Elegir equipo con Ollama'."
         },
+        "smartorch.ollamaModel": {
+          "type": "string",
+          "scope": "machine",
+          "default": "",
+          "description": "Modelo que usa SmartOrch para chat y agente. Vacío = el servidor lo elige según la RAM de su equipo. Se rellena al elegir un Ollama de otro equipo."
+        },
         "smartorch.ollamaPath": {
           "type": "string",
           "scope": "machine",

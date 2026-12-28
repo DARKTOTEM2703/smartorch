@@ -1068,9 +1068,9 @@ async def ollama_probe():
     def probe():
         try:
             with urllib.request.urlopen(f"{OLLAMA_URL}/api/tags", timeout=2) as resp:
-                return {"running": True, "url": OLLAMA_URL, "models": len(_json.loads(resp.read().decode()).get("models", []))}
+                return {"running": True, "url": OLLAMA_URL, "model": MODELS["agent"], "models": len(_json.loads(resp.read().decode()).get("models", []))}
         except Exception:  # noqa: BLE001 - cualquier fallo significa "no responde"
-            return {"running": False, "url": OLLAMA_URL, "models": 0}
+            return {"running": False, "url": OLLAMA_URL, "model": MODELS["agent"], "models": 0}
     return await asyncio.to_thread(probe)
 
 

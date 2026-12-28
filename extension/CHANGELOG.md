@@ -1,6 +1,9 @@
 # Changelog
 
 ## [Sin publicar]
+- Elige en qué equipo corre el modelo: si te conectas por SSH, SmartOrch detecta la PC que tienes delante y la ofrece junto al equipo remoto, con los modelos que tenga instalados
+- Si no llega a esa PC, explica cómo conectarla con un túnel SSH, sin abrir Ollama a la red
+- Ajuste nuevo `smartorch.ollamaModel` para fijar el modelo de chat y agente
 - Los modelos recomendados son los que el servidor va a pedir según la RAM de tu equipo; ya no se sugiere descargar `nomic-embed-text`, `hermes3` ni `deepseek-r1`
 - La configuración inicial ya no da por instalado un modelo cuando solo tienes otro tamaño del mismo
 
