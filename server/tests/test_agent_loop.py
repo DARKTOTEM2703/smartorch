@@ -334,6 +334,26 @@ class AgentLoopTests(unittest.TestCase):
         self.assertEqual(len(fake.received), 1)
         self.assertEqual([e["content"] for e in events if e["type"] == "final"], ["No hay ninguna clase en app.py."])
 
+    def test_a_question_never_gets_edit_tools_nor_a_push_to_edit(self):
+        edit = call("edit_file", path="app.py", old_text="'hola'", new_text="'x'")
+        events, fake = self.play([edit, final("Lo crea hola(), en app.py.")], mode="auto", user="¿Qué función crea el saludo?")
+        self.assertIn("return 'hola'", self.read_app())  # ni siquiera en modo auto
+        self.assertIn("hizo una pregunta", next(e for e in events if e["type"] == "tool_result")["output"])
+        self.assertEqual([e["content"] for e in events if e["type"] == "final"], ["Lo crea hola(), en app.py."])
+        self.assertEqual(len(fake.received), 2)
+
+    def test_a_question_may_still_run_things_with_approval(self):
+        events, _ = self.play([call("run_command", command="echo listo"), final("Imprime listo.")], answers=[True],
+                              user="¿Qué hace el comando build?")
+        self.assertTrue(next(e for e in events if e["type"] == "tool_call")["needs_approval"])
+        self.assertIn("listo", next(e for e in events if e["type"] == "tool_result")["output"])
+
+    def test_an_attached_file_does_not_turn_a_question_into_an_edit(self):
+        attached = "Archivo `x.py` (python):\n```python\ndef crea():\n    pass\n```\n\n¿Qué hace esto?"
+        events, fake = self.play([final("No hace nada.")], user=attached)
+        self.assertEqual([e["content"] for e in events if e["type"] == "final"], ["No hace nada."])
+        self.assertEqual(len(fake.received), 1)
+
     def test_what_counts_as_giving_up(self):
         for text in ("No se menciona ninguna carpeta de respaldos.", "No se ha definido ninguna variable.", "No tengo información sobre eso.",
                      "Depende. No puedo proporcionar ese dato sin abrir el archivo.", "Hace falta más contexto.\n\n¿Podrías abrir `avisos.py`?",

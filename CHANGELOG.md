@@ -16,6 +16,7 @@ All notable changes to SmartOrch are documented here.
 - El agente a veces terminaba con «voy a buscar…» sin hacerlo. Ahora da el paso anunciado; si el modelo insiste en solo anunciarlo, contesta con lo que ya encontró o avisa de que se quedó a medias
 - El agente decía que algo no existe en el proyecto, o te pedía buscarlo, sin haber buscado. Ahora busca primero, y si aun así contesta sin buscar, lo avisa
 - El resultado crudo de una herramienta (`<tool_response>…`) ya no aparece como respuesta
+- Una pregunta como «¿dónde se configura el correo?» o «¿quién edita los precios?» se trataba como tarea de edición, y en modo automático el agente podía modificar archivos. Ahora solo busca y contesta; puede ejecutar comandos con tu aprobación si los necesita para responder
 - `psutil` no se instalaba: sin él, el monitor de carga leía siempre 0 % y el modo híbrido nunca detectaba un equipo saturado
 - `--no-rag` seguía generando embeddings al abrir un proyecto nuevo
 - La configuración inicial daba por instalado un modelo si había otro del mismo nombre con distinta etiqueta

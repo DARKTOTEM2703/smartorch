@@ -19,9 +19,9 @@ MAX_PRELOAD_FILES = 3
 _FILE_TOKEN = re.compile(r"[\w./\\-]+\.[A-Za-z0-9]{1,6}")
 _ACTION = re.compile(
     r"\b(arregl|corrig|agreg|anad|crea|renombr|implement|refactor|cambi|elimin|borr|escrib|edit|actualiz|"
-    r"instal|ejecut|migr|mueve|mover|reemplaz|fix|add|remove|rename|create|write|haz|modific|solucion|resuelv|"
+    r"instal|ejecut|migr|mueve|mover|reemplaz|fix|add(?!ress)|remove|rename|create|write|haz|modific|solucion|resuelv|"
     # verbos de ejecucion/verificacion: sin ellos el modelo no recibe run_command ni run_tests
-    r"corre|corr|lanza|lanz|prueba|prueb|testea|teste|verific|checa|chec|revisa|revis|mira|mir|"
+    r"corr(?!eo|ect|ient|esp)|lanza|lanz|prueba|prueb|testea|teste|verific|checa|chec|revisa|revis|mira|mir|"
     r"diagnostic|compil|build|deploy|despliega|git|npm|pytest|terminal|consola|comando)\w*", re.IGNORECASE)
 _FIX = re.compile(r"\b(bug|fall|error|arregl|corrig|fix|repar|solucion|resuelv)\w*")
 _WRITE_TESTS = re.compile(r"\b(escrib|agreg|anad|crea|add|write|genera|haz)\w*\s+(\w+\s+){0,3}(test|prueba)")
@@ -117,12 +117,64 @@ _ACTION_FALLBACK = re.compile(
     r"valida|protege|asegura|bautiza|traduce)\w*", re.IGNORECASE)
 
 
+# Los adjuntos de la extensión van delante de la petición: su contenido no dice qué quiere el usuario.
+ATTACH_PREFIX = re.compile(r"^(?:Archivo `[^`]+` \([^)]+\):\n```[^\n]*\n[\s\S]*?```\n\n)+", re.MULTILINE)
+
+_PREP = r"(?:(?:a|de|en|con|para|desde|hasta|por|sobre|from|in|to|with) )?"
+_ASKS = re.compile(rf"^{_PREP}(?:donde|que|cual(?:es)?|quien(?:es)?|como|cuando|cuant[oa]s?|where|what|which|who|how|why|when)\b"
+                   r"|^(?:hay|existen?|estan?|es|son|tienen?|se (?!pued|podr)\w+|is|are|does|has|have)\b")
+# Sin signos ni tildes, «como», «cuando» o «donde» también abren una orden («donde dice X cambia a Y»): solo lo inequívoco.
+_ASKS_BARE = re.compile(rf"^{_PREP}(?:por que|cual(?:es)?|quien(?:es)?|cuant[oa]s|donde (?:esta|estan|queda)|"
+                        r"que (?:hace|hacen|es|son|significa|pasa)|where|what|which|who|why)\b")
+_ASKS_ACCENTED = re.compile(r"^\W*(?:\w+ )?(?:d[óÓ]nde|qu[éÉ]|cu[áÁ]l|qui[ée]n|c[óÓ]mo|cu[áÁ]ndo|cu[áÁ]nt)", re.IGNORECASE)
+_LEAD = re.compile(r"^(?:(?:hola|oye|hey|bro|mira|ok|y|pero|entonces|a ver|por favor|please),? )*"
+                   r"(?P<explain>(?:me )?(?:puedes |podrias |can you |could you )?(?:dime|decirme|explica(?:r(?:me)?|me)?|cuentame|sabes|saber|"
+                   r"quiero saber|necesito saber|tell me|explain|do you know) )?")
+# Preguntas que en realidad piden el cambio.
+_ASKS_FOR_CHANGE = re.compile(r"^(?:que (?:tal|te parece) si|por que no (?:(?:me|te|lo|la|los|las|le|les|nos) )*\w+(?:[ae]s|mos)\b|"
+                              r"why (?:don't|not)|how about|what if)")
+_ORDER = (r"(?:arregla|corrige|agrega|anade|crea|renombra|implementa|refactoriza|cambia|elimina|borra|escribe|edita|actualiza|instala|"
+          r"migra|mueve|reemplaza|modifica|soluciona|resuelve|quita|pon|aplica|ejecuta|corre|lanza|prueba|verifica)")
+_CHAINED_ORDER = re.compile(rf"(?:\b(?:y|e|and|then)|[,:;]) (?:(?:luego|despues|entonces|por favor|then|please) )*"
+                            rf"(?:{_ORDER}|haz|fix|add|remove|rename|create|write|change|update|delete|replace|run)\b"
+                            r"|[,:;] (?:(?:me|lo|la|los|las) )?(?:puedes|podrias|can you|could you) (?!(?:me )?(?:decir|explicar|mostrar|tell|explain|show))"
+                            rf"|\b{_ORDER}(?:me|le|nos)?l[aeo]s?\b|\b{_ORDER}(?:me|le|les)\b|\bhaz(?:me)?l[ao]s?\b")
+
+
+def is_question(user_text: str) -> bool:
+    """True si solo pregunta («¿Quién edita los precios?») y no pide además un cambio («¿Por qué falla? Arréglalo»).
+
+    Ante la duda devuelve False: tratar una petición como pregunta dejaría al agente sin poder cumplirla.
+    """
+    raw = re.sub(r"```.*?(?:```|\Z)", "\n", ATTACH_PREFIX.sub("", user_text or ""), flags=re.DOTALL)
+    if _CHAINED_ORDER.search(_plain(raw).lower()):
+        return False
+    asked = False
+    for sentence in re.split(r"(?<=[.!?;])\s+|\n+", raw):
+        plain = _plain(sentence).lower().strip(" \t¿¡*-")
+        if not plain:
+            continue
+        lead = _LEAD.match(plain)
+        core = plain[lead.end():].lstrip("¿¡ ")
+        marked = "?" in sentence or "¿" in sentence or bool(lead["explain"]) or bool(_ASKS_ACCENTED.search(sentence))
+        if (_ASKS if marked else _ASKS_BARE).search(core) and not _ASKS_FOR_CHANGE.search(core):
+            asked = True
+        elif lead["explain"] and re.match(r"(?:me )?(?:puedes |podrias |can you |could you )?expl", lead["explain"]):
+            asked = True  # «explícame el comando build»
+        elif is_action(sentence):
+            return False
+    return asked
+
+
 def wants_edits(user_text: str) -> bool:
-    """is_action o una pista fuerte: archivo mencionado + verbo de cambio.
+    """is_action o una pista fuerte: archivo mencionado + verbo de cambio. Una pregunta nunca lo es.
 
     Evita que una redacción fuera del regex deje al agente sin herramientas de edición;
     exigir un archivo mencionado mantiene fuera las preguntas generales.
     """
+    user_text = ATTACH_PREFIX.sub("", user_text or "")
+    if is_question(user_text):
+        return False
     if is_action(user_text):
         return True
     return bool(_FILE_TOKEN.search(user_text or "") and _ACTION_FALLBACK.search(_plain(user_text or "")))
@@ -296,7 +348,7 @@ def _preload(user_text: str, st: RunState) -> str:
             if text is not None:
                 blocks.append(f"[Tests de {rel}]\n```\n{text}\n```")
                 st.read_paths.add(_norm(rel))
-    if not mentioned and not is_action(user_text):
+    if not mentioned and not wants_edits(user_text):
         # El README es prosa para quien pregunta por el proyecto; en una tarea de codigo
         # ese espacio de contexto rinde mas con estructura/simbolos, no con marketing.
         readme = next((f for f in _project_files(st) if f.lower() in ("readme.md", "readme.rst", "readme.txt")), None)
@@ -336,6 +388,8 @@ def _failure_context(st: RunState, specs: list[dict], tag=None):
             block += f"\n\n[Código implicado: {name}]\n" + codegraph.slice_for(root, name, 2200)
     except Exception as exc:
         logger.warning("[AGENT_CONTEXT] _failure_context: %s: %s", type(exc).__name__, exc)
+    if not wants_edits(st.request):
+        return block + "\n\nEl usuario solo pregunta: explica la causa con ese código, sin modificar nada."
     return block + "\n\nEl fallo está en el código fuente de arriba, no en los tests: corrígelo con edit_function."
 
 

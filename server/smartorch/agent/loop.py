@@ -40,7 +40,7 @@ from smartorch.agent.chat import _chat, _chat_json, _forced_calls, cloud_kw
 from smartorch.agent.parsing import _extract_calls, _clean_args, _describe, _prose, _without_echo, MAX_CALLS_PER_STEP
 from smartorch.agent.agent_context import (
     compact, _memory_text, _preload, _failure_context, _targeted_test_files,
-    is_conversational, split_request, wants_edits, _protects_tests, _size, _norm,
+    ATTACH_PREFIX, is_action, is_conversational, split_request, wants_edits, _protects_tests, _size, _norm,
     _plain, _mentioned_files, announces_step, denies, gives_up, lists_steps,
 )
 from smartorch.agent.repair import new_function_call, repair_args
@@ -584,9 +584,7 @@ def _run(root: Path, messages: list[dict], model: Optional[str] = None, approval
         _runs[_run_key(root, session_id)] = st
     user_text = next((m["content"] for m in reversed(messages) if m.get("role") == "user"), "")
     st.protect_tests = _protects_tests(user_text)
-    _ATTACH_PREFIX = re.compile(
-        r"^(?:Archivo `[^`]+` \([^)]+\):\n```[^\n]*\n[\s\S]*?```\n\n)+", re.MULTILINE)
-    user_core = _ATTACH_PREFIX.sub("", user_text).strip()
+    user_core = ATTACH_PREFIX.sub("", user_text).strip()
     st.request = user_core
     action = wants_edits(user_core)
     casual = gating.is_casual(user_core) and not action
@@ -639,13 +637,14 @@ def _run(root: Path, messages: list[dict], model: Optional[str] = None, approval
     sec_rules = security_profile.guidance_for(user_text)
     big = len(_project_files_cached(st)) >= EXPLORE_MIN_FILES
     specs = T.specs_for(plan=plan, explore=eff.explore and big and not casual, web=web_on, pentest=pentest, edits=action,
+                        runs=is_action(user_core),  # «¿por qué fallan las pruebas?» necesita ejecutarlas, no editar
                         agents=(not casual and eff.name != "rapido"),
                         security=(not casual and sec_profile.name != "general"))
     # Los últimos turnos cuentan: «ahora hazlo» depende de lo que se pidió antes.
     recent = " ".join(m["content"] for m in [m for m in messages if m.get("role") == "user"][-3:])
     slim_keep = ("todo_write",) if (eff.plan_first or plan) else ()
     if not strong_cloud:
-        specs, st.stashed = T.slim_specs(specs, _ATTACH_PREFIX.sub("", recent), keep=slim_keep)
+        specs, st.stashed = T.slim_specs(specs, ATTACH_PREFIX.sub("", recent), keep=slim_keep)
         needs = ", ".join(n for n in needs.split(", ") if n and n not in st.stashed)
     system = (CASUAL_SYSTEM if casual else without_tools(SYSTEM, st.stashed).format(
         ask_rule=ask_rule, name=root.name, extra_auto=extra_auto, needs_approval=needs or "ninguna",

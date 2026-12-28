@@ -1334,15 +1334,17 @@ EXTRA_SPECS = {
 READ_TOOLS = ["list_files", "glob", "read_file", "search_text", "symbol_context", "todo_write", "process_status", "diagnostics", "ioc_extract", "log_triage", "web_inspect"]
 EDIT_TOOLS = ["write_file", "edit_file", "multi_replace", "edit_function", "append_file", "add_to_class", "add_test", "replace_in_files", "apply_patch", "security_report", "run_command", "run_tests", "process_stop", "diagnostics_exec"]
 
+RUN_TOOLS = ["run_command", "run_tests", "process_stop"]  # ejecutar sin editar: para responder preguntas
+
 
 def specs_for(plan: bool = False, explore: bool = False, web: bool = False, edits: bool = True,
               pentest: bool = False, agents: bool = False,
-              security: bool = False) -> list[dict]:
+              security: bool = False, runs: bool = False) -> list[dict]:
     """Herramientas ofrecidas al modelo segun el modo (plan = solo investigar), esfuerzo y si hay web. Las MCP las añade execute.mcp_tools."""
     by_name = {s["function"]["name"]: s for s in TOOL_SPECS}
     by_name.update(EXTRA_SPECS)
     # ask_user solo en modo plan: en modo agente un modelo chico lo usa para esquivar el trabajo
-    names = list(READ_TOOLS) + (["ask_user"] if plan else (EDIT_TOOLS if edits else []))
+    names = list(READ_TOOLS) + (["ask_user"] if plan else (EDIT_TOOLS if edits else RUN_TOOLS if runs else []))
     names += list(PASSIVE_SECURITY_TOOLS)
     if explore:
         names.append("explore")
