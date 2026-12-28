@@ -13,7 +13,7 @@ const { state, vscodeMock } = require("./helpers/vscode-mock.js");
 const OUT = path.join(__dirname, "..", "out");
 const host = require(path.join(OUT, "ollama-host.js"));
 
-const PC = "192.168.1.36";
+const PC = "192.0.2.36";
 const real = { fetch: globalThis.fetch, lookup: dns.lookup, env: { ...process.env } };
 let up; // url -> modelos instalados
 
@@ -22,7 +22,7 @@ beforeEach(() => {
   Object.assign(state, { settings: {}, quickPicks: [], quickPick: undefined, infoMessages: [], infoChoice: undefined, warnMessages: [], warnChoice: undefined, clipboard: undefined });
   for (const k of ["OLLAMA_URL", "SSH_CLIENT", "SSH_CONNECTION"]) delete process.env[k];
   vscodeMock.env.remoteName = "ssh-remote";
-  process.env.SSH_CONNECTION = `${PC} 51637 192.168.1.18 22`;
+  process.env.SSH_CONNECTION = `${PC} 51637 192.0.2.18 22`;
   globalThis.fetch = async (url) => {
     const models = up[String(url).replace("/api/tags", "")];
     if (!models) throw new Error("no responde");
@@ -58,7 +58,7 @@ test("ofrece la PC desde la que te conectas y sus modelos, sin los de embeddings
   const [machines, models] = state.quickPicks;
   assert.match(machines[0].label, /Este equipo/);
   assert.match(machines[0].description, /no responde/);
-  assert.match(machines[1].detail, /sin contraseña/);
+  assert.match(machines[1].detail, /directo por tu red$/, "no afirma quién más puede entrar");
   assert.deepEqual(models.map((m) => m.label), ["qwen2.5-coder:7b", "hermes3:8b"], "el recomendado va primero");
 });
 

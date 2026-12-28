@@ -102,6 +102,8 @@ Para usar tu PC sin abrir Ollama a la red (no pide contraseña), agrega esto en 
 RemoteForward 11435 localhost:11434
 ```
 
+Si prefieres conectarla directo por la red, permite el puerto 11434 en el firewall de tu PC solo para la IP de este equipo.
+
 ---
 
 ## Requisitos

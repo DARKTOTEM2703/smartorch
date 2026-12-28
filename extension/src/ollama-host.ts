@@ -247,8 +247,9 @@ export async function pickOllama(): Promise<{ url: string; model: string } | und
       ),
   );
 
+  // Que responda aquí no dice quién más puede entrar: eso depende del firewall de la otra PC.
   const detail = (m: { url: string; ssh?: boolean }) =>
-    isTunnel(m.url) ? "Por túnel SSH: privado" : m.ssh ? `${m.url} — abierto a tu red, sin contraseña` : m.url;
+    isTunnel(m.url) ? "Por túnel SSH: privado" : m.ssh ? `${m.url} — directo por tu red` : m.url;
   const items: (vscode.QuickPickItem & { machine?: (typeof found)[number] })[] = found.map((m) => ({
     label: m.label,
     description: m.models ? `$(check) responde (${m.models.length} modelos)` : "$(warning) no responde",
