@@ -12,11 +12,13 @@ const outFile = path.join(outDir, `smartorch-${version}.vsix`);
 fs.mkdirSync(outDir, { recursive: true });
 require("./bundle-server");
 
-const vsceArgs = ["package", "--no-dependencies", "--out", outFile];
+// Solo Windows necesita terminal (para los .cmd); ahí la ruta va entre comillas.
+const shell = process.platform === "win32";
+const vsceArgs = ["package", "--no-dependencies", "--out", shell ? `"${outFile}"` : outFile];
 const hasVsce = spawnSync("vsce", ["--version"], {
   cwd: root,
   stdio: "ignore",
-  shell: true,
+  shell,
 }).status === 0;
 
 const cmd = hasVsce ? "vsce" : "npx";
@@ -25,7 +27,7 @@ const args = hasVsce ? vsceArgs : ["--yes", "@vscode/vsce", ...vsceArgs];
 execFileSync(cmd, args, {
   cwd: root,
   stdio: "inherit",
-  shell: true,
+  shell,
 });
 
 console.log(`\nVSIX: ${outFile}`);
