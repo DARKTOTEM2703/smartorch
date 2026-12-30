@@ -2,6 +2,18 @@
 
 All notable changes to SmartOrch are documented here.
 
+## [Sin publicar]
+
+### Security
+- `web_inspect` ya no puede leer el propio servidor de SmartOrch (incluida la API key de `/smartorch/ui-config`), y esa ruta no entrega la key a otro origen de localhost
+- `apply_patch`, `security_report` y `replace_in_files` respetan la protección de `.smartorch/`
+- La salida de comandos y tests oculta los valores de variables de entorno con nombre de secreto
+- `yara_scan` sobre una carpeta omite archivos sensibles y enlaces; `trivy_scan` solo acepta URLs para imagen o repositorio
+- El contenido web ya no puede cerrar su propio bloque de "no confiable"
+
+### Fixed
+- El RAG de seguridad usaba una ruta fija de Windows (`E:\\`); ahora usa `~/.smartorch/rag-security` o `SMARTORCH_SECURITY_RAG_DIR`
+
 ## [3.1.1] — 2026-12-28
 
 ### Al actualizar

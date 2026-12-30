@@ -2,7 +2,7 @@
 
 Asistente de programación local con IA — corre en tu hardware, con opción de proveedor cloud si tú lo activas.
 
-> **Objetivo**: que modelos pequeños (1.5B–14B) rindan como Opus/Sonnet mediante técnicas de software: self-critique, PRM, few-shot dinámico, structured reasoning y RAG de seguridad.
+> **Objetivo**: sacar más de modelos pequeños (1.5B–14B) con técnicas de software: self-critique, PRM, few-shot dinámico, structured reasoning y RAG de seguridad. No hay mediciones publicadas que los comparen con modelos grandes de la nube; para medir los tuyos usa `server/evals/run.py`.
 >
 > **Versiones**: servidor `3.1.1` · extensión VS Code `3.1.1`
 

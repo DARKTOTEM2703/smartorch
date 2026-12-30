@@ -5,7 +5,7 @@ Fuentes:
   - HackTricks (gitbook en markdown): conocimiento de pentesting ofensivo
   - PayloadsAllTheThings: payloads y bypass para distintas vulnerabilidades
 
-Los datos se clonan en RAG_SECURITY_DIR (E:\\smartorch-project\\rag-data\\)
+Los datos se clonan en RAG_SECURITY_DIR (ver _security_dir)
 y se indexan en una coleccion ChromaDB separada ("security") para no mezclar
 con el RAG de codigo.
 
@@ -26,11 +26,25 @@ import subprocess
 from pathlib import Path
 from typing import Optional
 
+from smartorch.core import datadir
+
 logger = logging.getLogger(__name__)
 
 # ── Rutas ─────────────────────────────────────────────────────────────────────
 
-RAG_SECURITY_DIR = Path(r"E:\smartorch-project\rag-data")
+def _security_dir() -> Path:
+    """SMARTORCH_SECURITY_RAG_DIR; si no, la carpeta de datos del usuario. Se respeta un índice ya creado en la ruta antigua."""
+    custom = os.environ.get("SMARTORCH_SECURITY_RAG_DIR", "").strip()
+    if custom:
+        return Path(custom).expanduser()
+    old = Path(r"E:\smartorch-project\rag-data")
+    # fuera de Windows esa ruta es un nombre relativo: crearía una carpeta rara donde se arranque
+    if os.name == "nt" and old.is_dir():
+        return old
+    return Path(datadir.DATA_DIR) / "rag-security"
+
+
+RAG_SECURITY_DIR = _security_dir()
 CHROMA_SECURITY_DIR = RAG_SECURITY_DIR / "security-rag"
 
 SOURCES = [

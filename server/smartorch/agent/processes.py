@@ -40,7 +40,8 @@ class ProcInfo:
     def output(self, tail: int = MAX_TAIL_CHARS) -> str:
         with self.lock:
             text = "".join(self.lines)
-        return text[-tail:]
+        from smartorch.agent.tools import redact_env  # aquí para no importar en círculo
+        return redact_env(text)[-tail:]
 
     def elapsed(self) -> float:
         return round(time.time() - self.started, 1)

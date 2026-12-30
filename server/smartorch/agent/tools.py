@@ -101,6 +101,17 @@ def _truncate(text: str, limit: int = MAX_OUTPUT_CHARS) -> str:
     return text[:limit] + f"\n[... recortado, {len(text) - limit} caracteres mas]"
 
 
+_SECRET_ENV = re.compile(r"(API_?KEY|TOKEN|SECRET|PASSWORD|PASSWD)", re.IGNORECASE)
+
+
+def redact_env(text: str) -> str:
+    """Los comandos heredan el entorno: el valor de una variable secreta no debe llegar al modelo (puede ser en la nube)."""
+    values = [v for k, v in os.environ.items() if _SECRET_ENV.search(k) and len(v) >= 12]
+    for value in sorted(values, key=len, reverse=True):
+        text = text.replace(value, "[oculto]")
+    return text
+
+
 def _plain_name(part: str) -> str:
     """Nombre tal como lo abriría Windows o macOS: `.GIT`, `.git.` y `.git::$DATA` son `.git`."""
     return part.split(":")[0].rstrip(". ").lower()
@@ -472,6 +483,7 @@ def _replace_plan(sb: Sandbox, old: str, new: str, whole_word: bool, path: str) 
     for fp in _iter_files(base):
         try:
             sb.check_not_sensitive(fp)
+            sb.check_not_protected(fp)
             if not is_indexable(fp) or fp.stat().st_size > MAX_READ_BYTES:
                 continue
             text = fp.read_text(encoding="utf-8", errors="replace")
@@ -712,7 +724,7 @@ def run_command(sb: Sandbox, command: str, timeout: int = 60, background: bool =
     combined = r.stdout
     if r.stderr.strip():
         combined += "\n[stderr]\n" + r.stderr
-    out = _truncate(combined.strip() or "(sin salida)")
+    out = _truncate(redact_env(combined.strip()) or "(sin salida)")
     return ToolOutcome(r.returncode == 0, f"codigo de salida {r.returncode}\n{out}")
 
 
@@ -791,7 +803,7 @@ def diagnostics_exec(sb: Sandbox, path: str = ".") -> ToolOutcome:
                 problems.append(f"{exe_name} no terminó: {e}")
                 break
             if r.returncode != 0 and (r.stdout.strip() or r.stderr.strip()):
-                problems.append(_truncate((r.stdout + r.stderr).strip(), 3000))
+                problems.append(_truncate(redact_env((r.stdout + r.stderr).strip()), 3000))
             break
     elif target.is_dir():
         tsc_name = "tsc.cmd" if os.name == "nt" else "tsc"
@@ -956,6 +968,7 @@ def apply_patch(sb: Sandbox, patch: str) -> ToolOutcome:
         try:
             p = sb.resolve(f.path)
             sb.check_not_sensitive(p)
+            sb.check_not_protected(p)
         except SandboxError as e:
             return ToolOutcome(False, f"Error: {e}")
         if f.op == "add":
@@ -1107,7 +1120,7 @@ def run_tests(sb: Sandbox, targeted: Optional[list[str]] = None) -> ToolOutcome:
                            encoding="utf-8", errors="replace", env=env)
     except subprocess.TimeoutExpired:
         return ToolOutcome(False, f"los tests excedieron {MAX_COMMAND_SECONDS}s y se detuvieron")
-    text = (r.stdout + ("\n" + r.stderr if r.stderr.strip() else "")).strip()
+    text = redact_env((r.stdout + ("\n" + r.stderr if r.stderr.strip() else "")).strip())
     nothing = r.returncode == 5 or bool(_NOTHING_RAN.search(text))
     # lo importante de una falla suele estar al final
     if len(text) > MAX_OUTPUT_CHARS:
@@ -1720,6 +1733,7 @@ def security_report(sb: Sandbox, title: str, scope: str = "", findings: list = N
         target = sb.resolve(f"security-reports/{slug}-{time.strftime('%Y%m%d-%H%M%S')}.{ext}")
     try:
         sb.check_not_sensitive(target)
+        sb.check_not_protected(target)
     except SandboxError as e:
         return ToolOutcome(False, str(e))
     generated = time.strftime("%Y-%m-%d %H:%M")
@@ -1772,6 +1786,9 @@ def yara_scan(sb: Sandbox, rule: str, target: str) -> ToolOutcome:
     resolved = str(path)
     try:
         matches = scan_with_rule(rule, resolved, is_text=True)
+        if path.is_dir():  # una coincidencia en .env o tras un enlace ya revela qué contiene
+            readable = {str(p) for p in sb.readable_files(path)}
+            matches = [m for m in matches if m["file"] in readable]
         return ToolOutcome(True, format_matches(matches))
     except (RuntimeError, ValueError) as e:
         return ToolOutcome(False, str(e))
@@ -1815,7 +1832,7 @@ def trivy_scan(sb: Sandbox, target: str = ".", scan_type: str = "fs",
     if not shutil.which("trivy"):
         return ToolOutcome(False, "trivy no está instalado. " + INSTALL_HINTS["trivy"])
     kind = scan_type if scan_type in ("fs", "image", "config", "repo") else "fs"
-    if kind == "image" or "://" in target:
+    if kind == "image" or (kind == "repo" and "://" in target):
         if target.startswith("-"):
             return ToolOutcome(False, "target no puede empezar con '-'")
         path = target

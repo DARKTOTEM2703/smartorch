@@ -230,6 +230,10 @@ async def ui_config(request: Request):
     if host_header not in _TRUSTED_HOSTS:
         return {"api_key": "", "auth": bool(API_KEY), "workspace": "", "version": __version__}
     local = (request.client.host if request.client else "") in ("127.0.0.1", "::1", "localhost")
+    # CORS admite cualquier puerto de localhost: sin esto, la página de otro servidor local podría leer la key.
+    origin = request.headers.get("origin")
+    if origin and origin.split("//", 1)[-1].lower() != (request.headers.get("host") or "").strip().lower():
+        local = False
     return {
         "api_key":    API_KEY if local else "",
         "auth":       bool(API_KEY),
