@@ -65,22 +65,24 @@ BLOCKED_COMMANDS = [
     r"\bshred\b",
 ]
 
-# Comandos que el modo "auto" puede ejecutar sin preguntar: solo verifican o leen.
-# Cualquier otro run_command sigue pidiendo aprobación (evita un `rm` o un `git clean` accidental).
+# Comandos que el modo "auto" sigue ejecutando sin preguntar después de leer archivos del proyecto: solo
+# verifican o listan. No están `cat` y compañía (para eso está read_file, que respeta los archivos sensibles),
+# ni `npx`/`dlx` (descargan paquetes).
 _SAFE_COMMANDS = [
     r"^pytest\b",
     r"^(python|py)(\d(\.\d+)?)?\s+-m\s+(pytest|unittest|ruff|black|mypy|flake8|isort)\b",
     r"^(npm|pnpm|yarn|bun)\s+(test|run\s+(test|lint|build|typecheck|check))\b",
-    r"^(npx|pnpm\s+dlx)\s+(tsc|eslint|prettier|vitest|jest)\b",
     r"^cargo\s+(test|check|build|clippy)\b",
     r"^go\s+(test|build|vet)\b",
     r"^dotnet\s+(test|build)\b",
     r"^(mvn|mvnw|gradle|gradlew)\s+(test|build|check)\b",
     r"^(ruff|black|mypy|flake8|isort|eslint|prettier|tsc)\b",
-    r"^git\s+(status|diff|log|show|branch|remote|blame)\b",
-    r"^(ls|dir|pwd|echo|cat|type|head|tail|wc)\b",
+    r"^git\s+(status|diff|log|show|blame)\b",
+    r"^(ls|dir|pwd|echo|wc)\b",
 ]
-_SHELL_META = re.compile(r"[;&|><`\n]|\$\(", re.IGNORECASE)
+_SHELL_META = re.compile(r"[;&|><`\n$%]", re.IGNORECASE)
+# rutas fuera del proyecto, URLs y opciones que escriben o ejecutan otra cosa
+_UNSAFE_ARG = re.compile(r"""\.\.|://|(^|[\s="':])([~/\\]|[A-Za-z]:)|\s--?(output|exec|toolexec|ext-diff)\b""")
 
 
 class SandboxError(Exception):
@@ -169,17 +171,13 @@ def check_command(command: str) -> Optional[str]:
 
 
 def is_safe_command(command: str) -> bool:
-    """True solo para comandos de verificacion/lectura (tests, lint, build, git de lectura).
-
-    El modo `auto` los ejecuta sin aprobacion; cualquier otro comando (o uno con encadenamiento
-    de shell, redirecciones, `rm`, `git clean`...) sigue pidiendo permiso al usuario.
-    """
+    """True solo para comandos de verificación o listado dentro del proyecto (tests, lint, build, git de lectura)."""
     cmd = " ".join((command or "").strip().split())
     if not cmd or len(cmd) > 300:
         return False
     if check_command(cmd):
         return False
-    if _SHELL_META.search(cmd):
+    if _SHELL_META.search(cmd) or _UNSAFE_ARG.search(cmd):
         return False
     return any(re.match(pattern, cmd, re.IGNORECASE) for pattern in _SAFE_COMMANDS)
 
@@ -1494,12 +1492,67 @@ def _pentest_cmd(tool: str, args_list: list[str], timeout: int = 60) -> ToolOutc
                        _truncate(combined or "(sin salida)"))
 
 
+# Opciones que admite cada escáner. Lista cerrada: casi todos tienen parámetros que escriben donde se les diga
+# (-oN, -o, --output-dir, --log…) y varios aceptan abreviaturas, así que vetar nombres no basta.
+_SWITCH, _VALUE = False, True
+_SCAN_FLAGS: dict[str, dict[str, bool]] = {
+    "nmap": {**dict.fromkeys("-sV -sS -sT -sU -sn -sC -Pn -n -O -A -F -v -vv -6 --open --reason".split(), _SWITCH),
+             **dict.fromkeys("-p --top-ports --max-retries --host-timeout --min-rate --max-rate --version-intensity --script".split(), _VALUE)},
+    "gobuster": {**dict.fromkeys("-q -k -r -e -f -n --no-error --random-agent".split(), _SWITCH),
+                 **dict.fromkeys("-t -x -s -b --timeout --delay --status-codes --exclude-length".split(), _VALUE)},
+    "ffuf": {**dict.fromkeys("-s -v -ac -recursion".split(), _SWITCH),
+             **dict.fromkeys("-mc -fc -fs -fw -fl -ms -mw -ml -t -rate -timeout -recursion-depth -e -H -X -d".split(), _VALUE)},
+    "sqlmap": {**dict.fromkeys("--batch --random-agent --forms --dbs --tables --columns --current-user --current-db --banner -b --smart".split(), _SWITCH),
+               **dict.fromkeys("--level --risk --threads --timeout --retries --delay --technique --dbms -p --data --cookie --crawl".split(), _VALUE)},
+    "nikto": {**dict.fromkeys("-nointeractive -ssl -nossl -no404".split(), _SWITCH),
+              **dict.fromkeys("-port -Tuning -timeout -maxtime -Display -vhost -root".split(), _VALUE)},
+    "nuclei": {**dict.fromkeys("-silent -nc -duc".split(), _SWITCH),
+               **dict.fromkeys("-severity -tags -etags -rl -c -timeout -retries".split(), _VALUE)},
+}
+
+
+def scan_flags(tool: str, flags: str) -> list[str]:
+    """Separa `flags` y rechaza cualquier opción fuera de la lista (podría escribir fuera del proyecto)."""
+    allowed = _SCAN_FLAGS[tool]
+    tokens = shlex.split(flags or "")
+    pending = ""
+    for token in tokens:
+        if pending:
+            name, value, pending = pending, token, ""
+        elif tool == "nmap" and re.fullmatch(r"-T[0-5]|-p[0-9TU:,-]+", token):
+            continue
+        else:
+            name, eq, value = token.partition("=")
+            takes_value = allowed.get(name)
+            if takes_value is None or (eq and not takes_value):
+                raise SandboxError(f"opción no permitida para {tool}: {name}. Permitidas: {' '.join(sorted(allowed))}")
+            if not takes_value:
+                continue
+            if not eq:
+                pending = name
+                continue
+        # nombres de script, no rutas ni archivos .nse
+        if value.startswith("-") or (name == "--script" and not re.fullmatch(r"[A-Za-z0-9_,*-]+", value)):
+            raise SandboxError(f"valor no permitido para {name}: {value}")
+    if pending:
+        raise SandboxError(f"falta el valor de {pending}")
+    return tokens
+
+
+def _no_option(value: str) -> str:
+    """Un objetivo que empieza por '-' el escáner lo leería como opción."""
+    value = (value or "").strip()
+    if value.startswith("-"):
+        raise SandboxError("el objetivo no puede empezar con '-'")
+    return value
+
+
 def nmap_scan(sb: Sandbox, target: str, flags: str = "-sV -T4 --top-ports 1000") -> ToolOutcome:
     """Escaneo de puertos y servicios con nmap."""
     if not target or not target.strip():
         return ToolOutcome(False, "target no puede estar vacío")
-    safe_target = re.sub(r"[^a-zA-Z0-9./:_-]", "", target.strip())
-    return _pentest_cmd("nmap", shlex.split(flags) + [safe_target], timeout=120)
+    safe_target = _no_option(re.sub(r"[^a-zA-Z0-9./:_-]", "", target.strip()))
+    return _pentest_cmd("nmap", scan_flags("nmap", flags) + [safe_target], timeout=120)
 
 
 def gobuster_scan(sb: Sandbox, url: str, wordlist: str = "/usr/share/wordlists/dirb/common.txt",
@@ -1510,7 +1563,7 @@ def gobuster_scan(sb: Sandbox, url: str, wordlist: str = "/usr/share/wordlists/d
     if not url.startswith(("http://", "https://")):
         return ToolOutcome(False, "url debe empezar con http:// o https://")
     wl = wordlist if os.path.isfile(wordlist) else "common.txt"
-    return _pentest_cmd("gobuster", ["dir", "-u", url, "-w", wl] + shlex.split(flags), timeout=120)
+    return _pentest_cmd("gobuster", ["dir", "-u", url, "-w", wl] + scan_flags("gobuster", flags), timeout=120)
 
 
 def ffuf_scan(sb: Sandbox, url: str, wordlist: str = "/usr/share/wordlists/dirb/common.txt",
@@ -1519,7 +1572,7 @@ def ffuf_scan(sb: Sandbox, url: str, wordlist: str = "/usr/share/wordlists/dirb/
     if not url or "FUZZ" not in url:
         return ToolOutcome(False, "url debe contener el marcador FUZZ (p. ej. http://target/FUZZ)")
     wl = wordlist if os.path.isfile(wordlist) else "common.txt"
-    return _pentest_cmd("ffuf", ["-u", url, "-w", wl] + shlex.split(flags), timeout=120)
+    return _pentest_cmd("ffuf", ["-u", url, "-w", wl] + scan_flags("ffuf", flags), timeout=120)
 
 
 def sqlmap_scan(sb: Sandbox, url: str, flags: str = "--batch --level=2 --risk=1") -> ToolOutcome:
@@ -1528,14 +1581,14 @@ def sqlmap_scan(sb: Sandbox, url: str, flags: str = "--batch --level=2 --risk=1"
         return ToolOutcome(False, "url no puede estar vacío")
     if not url.startswith(("http://", "https://")):
         return ToolOutcome(False, "url debe empezar con http:// o https://")
-    return _pentest_cmd("sqlmap", ["-u", url] + shlex.split(flags), timeout=120)
+    return _pentest_cmd("sqlmap", ["-u", url] + scan_flags("sqlmap", flags), timeout=120)
 
 
 def nikto_scan(sb: Sandbox, target: str, flags: str = "-nointeractive") -> ToolOutcome:
     """Escaneo de vulnerabilidades web con nikto."""
     if not target or not target.strip():
         return ToolOutcome(False, "target no puede estar vacío")
-    return _pentest_cmd("nikto", ["-h", target.strip()] + shlex.split(flags), timeout=120)
+    return _pentest_cmd("nikto", ["-h", _no_option(target)] + scan_flags("nikto", flags), timeout=120)
 
 
 PENTEST_TOOLS = {"nmap_scan", "gobuster_scan", "ffuf_scan", "sqlmap_scan", "nikto_scan", "nuclei_scan"}
@@ -1856,7 +1909,7 @@ def nuclei_scan(sb: Sandbox, url: str, flags: str = "-severity critical,high") -
     if not url or not url.startswith(("http://", "https://")):
         return ToolOutcome(False, "url debe empezar con http:// o https://")
     safe_url = re.sub(r"[^a-zA-Z0-9:/?&=._~%+-]", "", url)
-    return _pentest_cmd("nuclei", ["-u", safe_url] + shlex.split(flags), timeout=180)
+    return _pentest_cmd("nuclei", ["-u", safe_url] + scan_flags("nuclei", flags), timeout=180)
 
 
 TOOLS = {
@@ -1900,6 +1953,8 @@ def preview(sb: Sandbox, name: str, args: dict) -> str:
         return "Consultar en internet las vulnerabilidades de las dependencias (envía nombres y versiones, no código)"
     if name == "diagnostics_exec":
         return f"Ejecutar el verificador de tipos del proyecto (tsc, pyright o mypy) en {args.get('path') or '.'}"
+    if name in PENTEST_BINARIES and args.get("flags"):
+        scan_flags(PENTEST_BINARIES[name], str(args["flags"]))  # se rechaza antes de pedir aprobación
     if name in PENTEST_BINARIES or name in SECURITY_BINARIES:
         return _scan_preview(name, args)
     if name == "process_status":

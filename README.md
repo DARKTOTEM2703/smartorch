@@ -178,7 +178,19 @@ Conversación y agente:
 | `/clear`        | Nueva conversación                             |
 | `/exit`         | Salir                                          |
 
-> Aprobaciones del agente (`smartorch agent "tarea" --approval …`): `ask` (default: pregunta), `auto_edits` (edita archivos sin preguntar), `auto` (edita, ejecuta comandos y consulta web sin preguntar; los comandos destructivos conocidos se bloquean) y `readonly` (solo lectura). El timeout de aprobación es de 90 s (`AGENT_APPROVAL_TIMEOUT`).
+> Aprobaciones del agente (`smartorch agent "tarea" --approval …`): `ask` (default: pregunta), `auto_edits` (edita archivos sin preguntar), `auto` (edita, ejecuta comandos y consulta web sin preguntar mientras no lea contenido no confiable; ver abajo. Los comandos destructivos conocidos se bloquean) y `readonly` (solo lectura). El timeout de aprobación es de 90 s (`AGENT_APPROVAL_TIMEOUT`).
+
+**Modo `auto` y contenido no confiable.** Una página, un archivo o un documento pueden traer instrucciones escritas para el modelo. El agente marca ese contenido como no confiable y, en `auto`, vuelve a pedir aprobación según lo que haya leído en la tarea:
+
+| Leyó | Pide aprobación para | Sigue sin preguntar |
+|---|---|---|
+| Nada | — | Ediciones, comandos, tests, consultas web |
+| Archivos del proyecto (incluye `AGENTS.md`/`CLAUDE.md`/`SMARTORCH.md`, skills, adjuntos y salida de comandos) | Salida a internet, MCP, comandos que no sean de verificación y escrituras en lo que se ejecuta solo (`.vscode/`, `.github/`, `.husky/`, `.githooks/`, `.devcontainer/`, `.envrc`, `conftest.py`, `package.json`, `Makefile`, `setup.py`, `build.rs`) | Las demás ediciones, `run_tests`, `diagnostics_exec` y comandos de verificación (`pytest`, `npm test`, `ruff`, `git status/diff/log`…, sin rutas fuera del proyecto ni redirecciones) |
+| Web, `web_inspect`, MCP, escaneos de red, comandos que salen a internet o RAG de seguridad | Comandos, tests, escrituras, salida a internet y MCP | Lectura |
+
+En un proyecto con archivo de instrucciones esto aplica desde el primer paso. Para autorizar un grupo sin preguntas, usa un `allow` propio (no del repositorio), p. ej. `SMARTORCH_PERMISSIONS='{"bash":"allow"}'`; vale en todos los modos. Límites: tras leer solo archivos del proyecto, los tests se ejecutan sin preguntar y corren el código que el agente acaba de editar; en un repositorio ajeno usa `ask`. La marca no pasa a la siguiente petición de la conversación.
+
+`web_fetch` y `web_inspect` resuelven el nombre una sola vez y se conectan a la IP validada (contra DNS rebinding). Si hay un proxy HTTP/HTTPS configurado, `web_fetch` depende de la resolución del proxy.
 
 Utilidad:
 
@@ -325,6 +337,8 @@ En la web, activar el toggle de pentest pide confirmación. La API rechaza la pe
 
 Herramientas disponibles: `nmap_scan`, `gobuster_scan`, `ffuf_scan`, `sqlmap_scan`, `nikto_scan`.
 
+El parámetro `flags` solo admite una lista cerrada de opciones por herramienta (`_SCAN_FLAGS` en `server/smartorch/agent/tools.py`): nada que escriba archivos, cargue configuración o scripts por ruta. Para un informe en disco, pide `security_report`. `sqlmap` sigue guardando sus sesiones en su carpeta propia (`~/.local/share/sqlmap`).
+
 > **Uso ético**: solo para entornos controlados, CTF, laboratorios propios o engagements con permiso escrito. SmartOrch registra las llamadas de herramientas en `~/.smartorch/agent-audit.log`; no incluye exploits ni payloads destructivos por defecto. Nunca las uses contra sistemas sin autorización del propietario.
 
 ---
@@ -417,7 +431,7 @@ El agente usa las herramientas de los servidores MCP (stdio) definidos en `.smar
 ```
 
 - **Permiso para arrancar:** si `mcp.json` ya venía en el proyecto, el agente pregunta antes de ejecutar su comando. La aprobación se guarda en `~/.smartorch/mcp_trust.json` y se vuelve a pedir si el comando cambia. Los que añades tú desde VS Code ya cuentan como aprobados.
-- **Permiso para usar:** cada llamada pide aprobación, salvo en modo `auto` o con `"mcp": "allow"` en `.smartorch/permissions.json`. En modo plan y solo lectura no se ofrecen.
+- **Permiso para usar:** cada llamada pide aprobación, salvo en modo `auto` (antes de leer contenido no confiable) o con `"mcp": "allow"` en `.smartorch/permissions.json`. En modo plan y solo lectura no se ofrecen.
 - **Límites:** con un modelo local se ofrecen como máximo 8 herramientas, las más parecidas a la petición. Lo que cambie una herramienta MCP no se puede deshacer con `smartorch undo`. Los subagentes no las usan.
 
 ---

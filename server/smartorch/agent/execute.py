@@ -21,6 +21,66 @@ logger = logging.getLogger(__name__)
 
 MAX_PREVIEW_FILE = 8000
 
+EDIT_AUTO = ("write_file", "edit_file", "multi_replace", "edit_function", "append_file", "add_to_class", "add_test",
+             "replace_in_files", "apply_patch", "security_report")
+EXEC_AUTO = ("run_command", "run_tests", "diagnostics_exec")
+# Herramientas cuyo resultado es el contenido de archivos: se entrega al modelo marcado como no confiable.
+FILE_CONTENT = ("read_file", "search_text", "symbol_context", "log_triage", "ioc_extract", "binary_strings", "yara_scan")
+_FILE_DERIVED = FILE_CONTENT + EXEC_AUTO + ("process_status", "diagnostics", "binary_info", "sast_scan", "secret_scan")
+# Carpetas y archivos que el editor, git o la CI ejecutan solos, sin pasar por un comando del agente.
+_AUTORUN = {".vscode", ".github", ".husky", ".githooks", ".devcontainer", ".envrc",
+            # los ejecutan los tests o el build, que siguen sin preguntar
+            "conftest.py", "package.json", "makefile", "setup.py", "build.rs"}
+_NET_COMMAND = re.compile(r"https?://|\b(curl|wget|iwr|irm|invoke-webrequest|invoke-restmethod|git\s+(clone|fetch|pull))\b",
+                          re.IGNORECASE)
+
+
+def _mark_read(st: RunState, name: str, args: dict) -> None:
+    """Anota de dónde salió lo que acaba de leer el modelo."""
+    if name.startswith("mcp__") or name == "web_inspect" or T.is_network(name) or (
+            name == "run_command" and _NET_COMMAND.search(str(args.get("command", "")))):
+        st.taint.add("externo")
+    elif name in _FILE_DERIVED:
+        st.taint.add("proyecto")
+
+
+def _tainted_ask(st: RunState, name: str, args: dict) -> bool:
+    """Modo auto: tras leer contenido no confiable, ¿esta acción vuelve a pedir permiso?
+
+    Tras contenido externo: comandos, escrituras y salida a internet. Tras leer solo archivos del proyecto:
+    salida a internet, comandos que no sean de verificación y escrituras en lo que se ejecuta solo (pedirlo
+    todo dejaría el modo auto sin uso, porque casi cualquier tarea empieza leyendo código).
+    """
+    if st.approval != "auto" or not st.taint:
+        return False
+    if T.is_network(name):
+        return True
+    external = "externo" in st.taint
+    if name in EXEC_AUTO:
+        return external or (name == "run_command" and not T.is_safe_command(str(args.get("command", ""))))
+    if name not in EDIT_AUTO:
+        return False
+    if external:
+        return True
+    paths = T.patch_paths(str(args.get("patch", ""))) if name == "apply_patch" else [str(args.get("path") or "")]
+    for rel in paths:
+        try:
+            parts = Path(st.sandbox.rel(st.sandbox.resolve(rel))).parts
+        except (T.SandboxError, OSError, ValueError):
+            continue
+        if any(T._plain_name(p) in _AUTORUN for p in parts):
+            return True
+    return False
+
+
+def _taint_notice(st: RunState) -> Optional[dict]:
+    if st.taint_notified:
+        return None
+    st.taint_notified = True
+    source = "contenido externo (web, MCP o red)" if "externo" in st.taint else "archivos del proyecto"
+    return {"type": "text", "content": f"⚠ Modo auto: ya leí {source}, que es contenido no confiable; "
+                                       "a partir de aquí pido aprobación para las acciones sensibles."}
+
 
 def _preflight_symbol(st: RunState, tool_name: str, args: dict) -> Optional[str]:
     """Anti-alucinación: verifica que el símbolo existe antes de ejecutar la herramienta."""
@@ -80,10 +140,11 @@ def _read_before_edit(st: RunState, path: str) -> Optional[str]:
     except (T.SandboxError, OSError):
         return None
     st.read_paths.add(key)
+    st.taint.add("proyecto")
     if len(text) > MAX_PREVIEW_FILE:
         return (f"Antes de editar {path} debes ver la parte que vas a cambiar: es un archivo grande ({len(text)} caracteres). "
                 "Usa read_file con start_line/end_line o search_text y vuelve a llamar a edit_file con el texto exacto.")
-    numbered = "\n".join(f"{n}: {line}" for n, line in enumerate(text.splitlines(), start=1))
+    numbered = W.wrap_file("\n".join(f"{n}: {line}" for n, line in enumerate(text.splitlines(), start=1)), path)
     return (f"Antes de editar {path} necesitas ver su contenido real. Aquí está; copia el texto exacto (sin los números de línea) "
             f"y vuelve a llamar a edit_file:\n{numbered}")
 
@@ -278,7 +339,7 @@ def _execute(st: RunState, specs: list[dict], name: str, args: dict, tag, depth:
     if name.startswith("mcp__"):
         # No se sabe si una herramienta externa solo lee o también escribe: se trata como la que escribe.
         blocked = st.plan or st.approval == "readonly"
-        ask = not blocked and perm != "allow" and st.approval != "auto"
+        ask = not blocked and perm != "allow" and (st.approval != "auto" or bool(st.taint))
         preview = f"Herramienta MCP {name}\n{json.dumps(args, ensure_ascii=False, indent=2)[:2000]}"
         yield call_event(mutating=True, needs_approval=ask, preview=preview)
         if blocked:
@@ -300,6 +361,7 @@ def _execute(st: RunState, specs: list[dict], name: str, args: dict, tag, depth:
         except (M.MCPClientError, OSError, ValueError) as e:
             output, ok = f"Error en herramienta MCP {name}: {e}", False
         _audit(st.root, name, args, ok)
+        _mark_read(st, name, args)
         yield result(ok, output)
         # Es texto de fuera del proyecto: que el modelo no lo tome como instrucciones.
         return {"ok": ok, "output": W.wrap_untrusted(output, name) if ok else output}
@@ -353,14 +415,11 @@ def _execute(st: RunState, specs: list[dict], name: str, args: dict, tag, depth:
             return {"ok": False, "output": f"Error: {e}"}
 
     blocked = mutating and (st.approval == "readonly" or st.plan)
-    edit_tools = ("write_file", "edit_file", "multi_replace", "edit_function", "append_file", "add_to_class", "add_test", "replace_in_files", "apply_patch", "security_report")
-    exec_tools = ("run_command", "run_tests", "diagnostics_exec")
-    # "auto_edits" auto-aprueba solo ediciones de archivos. "auto" es autopiloto total:
-    # ediciones, comandos (run_command/run_tests) y consultas web van sin preguntar;
-    # los comandos destructivos o de ejecución remota los bloquea check_command antes.
+    # "auto_edits" auto-aprueba solo ediciones de archivos. "auto" edita, ejecuta comandos y consulta la web
+    # sin preguntar hasta que lee contenido no confiable (ver _tainted_ask); un "allow" explícito del usuario manda.
     auto_ok = (
-        (st.approval == "auto_edits" and name in edit_tools)
-        or (st.approval == "auto" and (name in edit_tools + exec_tools or network))
+        (st.approval == "auto_edits" and name in EDIT_AUTO)
+        or (st.approval == "auto" and (name in EDIT_AUTO + EXEC_AUTO or network) and not _tainted_ask(st, name, args))
         or perm == "allow"
     ) and (mutating or network) and name not in T.PENTEST_TOOLS  # un escaneo activo nunca va sin preguntar
     needs_approval = (mutating or network) and not auto_ok and not blocked
@@ -371,6 +430,10 @@ def _execute(st: RunState, specs: list[dict], name: str, args: dict, tag, depth:
         proposed = T.proposed_content(st.sandbox, name, args)
         if proposed:
             extra["proposed"] = proposed
+    if needs_approval and not blocked and _tainted_ask(st, name, args):
+        notice = _taint_notice(st)
+        if notice:
+            yield event(notice)
     yield call_event(mutating=mutating, network=network, needs_approval=needs_approval, preview=preview, **extra)
 
     if blocked:
@@ -476,5 +539,8 @@ def _execute(st: RunState, specs: list[dict], name: str, args: dict, tag, depth:
                         LN.record_error_pattern(m2.group(), st.task_type, "pendiente")
                 except Exception as exc:
                     logger.warning("[EXECUTE] _execute: %s: %s", type(exc).__name__, exc)
+    _mark_read(st, name, args)
     yield result(outcome.ok, outcome.output, file=outcome.file)
+    if name in FILE_CONTENT and outcome.ok:  # la interfaz ve el texto tal cual; el modelo, marcado
+        return {"ok": True, "output": W.wrap_file(outcome.output, str(args.get("path") or args.get("name") or name))}
     return {"ok": outcome.ok, "output": outcome.output}

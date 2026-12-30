@@ -172,6 +172,7 @@ def _sub_state(parent: RunState, defn: AgentDef) -> RunState:
         session_id=parent.session_id,
         cancelled=parent.cancelled,
         budget=parent.budget,
+        taint=parent.taint,
     )
 
 

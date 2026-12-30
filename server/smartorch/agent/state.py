@@ -105,3 +105,5 @@ class RunState:
     request: str = ""         # lo que pidió el usuario, sin adjuntos
     stashed: dict = field(default_factory=dict)  # herramientas permitidas pero no ofrecidas (T.slim_specs)
     budget: Optional[object] = None  # core.budget.TaskBudget compartido con subagentes
+    taint: set = field(default_factory=set)  # "externo" (web, MCP) y "proyecto" (archivos); compartido con subagentes
+    taint_notified: bool = False
