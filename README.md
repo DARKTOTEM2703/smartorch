@@ -34,7 +34,7 @@ flowchart LR
 | Calidad de las respuestas con modelos reales | Depende del modelo y del equipo; no verificada en esta revisión |
 | Modo `auto` | Vuelve a pedir aprobación después de leer contenido no confiable (web, MCP, RAG o archivos), con los límites descritos en la sección del agente |
 
-**Pruebas (30-dic-2026, Linux, Python 3.12):** servidor 734 pasan y 1 omitida; extensión 58/58; versiones sincronizadas. CI en GitHub Actions para Linux y Windows. No se ejecutó `install.py` completo (descarga modelos).
+**Pruebas (30-dic-2026, Linux, Python 3.12):** servidor 755 pasan (CI); extensión 58/58; versiones sincronizadas. CI en GitHub Actions para Linux y Windows. No se ejecutó `install.py` completo (descarga modelos).
 
 ## Decisiones técnicas y seguridad
 
