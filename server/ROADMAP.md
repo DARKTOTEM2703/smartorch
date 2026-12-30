@@ -53,13 +53,14 @@
 - [x] Bloque **"Pensando…"** plegable con el razonamiento del modelo
 - [x] Instalador `python install.py` (venv, deps, modelo, extensión, servidor)
 
+### Publicación
+- [x] CI en cada PR: tests del servidor y de la extensión en Linux y Windows
+- [x] Releases con tags semver; la extensión incluye el servidor y se publica desde CI
+
 ---
 
 ## Próximos pasos (propuestas, sin fecha)
 
-- [ ] Publicar releases con tags semver (hoy no hay `git tag`) y unificar versión servidor/extensión
-- [ ] CI: correr `pytest` + `tsc` en cada push (hoy es manual)
-- [ ] Empaquetar el servidor (wheel) y la extensión en un release de GitHub
 - [ ] Endurecer el rate-limit/telemetría de métricas si se expone en red (`SMARTORCH_HOST=0.0.0.0`)
 - [ ] Más pruebas de integración de los modos cloud (híbrido/proveedor) con servidores simulados
 - [ ] Documentar el formato de `learning.db` y migraciones
