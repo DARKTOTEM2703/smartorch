@@ -8,6 +8,50 @@ Asistente de programación local con IA — corre en tu hardware, con opción de
 
 ---
 
+## El problema
+
+Usar un asistente de programación sin enviar el código a terceros, en el equipo que ya se tiene, y comprobando sus cambios con las pruebas del proyecto en lugar de confiar en la respuesta del modelo.
+
+```mermaid
+flowchart LR
+  VS[Extensión VS Code] --> API
+  CLI[CLI] --> AG
+  WEB[Web] --> API[FastAPI + SSE]
+  API --> AG[Agente]
+  AG --> P{Permisos y aprobación}
+  P --> T[Herramientas: archivos, shell, pruebas, web, MCP]
+  AG --> R[(RAG de código y seguridad)]
+  AG --> M[Ollama local]
+  AG -. solo si se elige .-> C[Proveedor en la nube]
+```
+
+## Estado
+
+| Área | Estado |
+|---|---|
+| Servidor, CLI, agente, extensión | Implementado y con pruebas automáticas (modelo simulado) |
+| Extensión publicada | Página de soporte: [smartorch-vscode](https://github.com/DARKTOTEM2703/smartorch-vscode) |
+| Calidad de las respuestas con modelos reales | Depende del modelo y del equipo; no verificada en esta revisión |
+| Modo `auto` | En revisión: su comportamiento de seguridad está cambiando; no tomarlo como definitivo |
+
+**Pruebas (30-dic-2026, Linux, Python 3.12):** servidor 734 pasan y 1 omitida; extensión 58/58; versiones sincronizadas. CI en GitHub Actions para Linux y Windows. No se ejecutó `install.py` completo (descarga modelos).
+
+## Decisiones técnicas y seguridad
+
+- **Local por defecto:** una clave de proveedor en el entorno no basta para enviar código a la nube.
+- **La configuración del repositorio solo puede restringir:** un `allow` en `.smartorch/permissions.json` del proyecto se ignora.
+- **Los servidores MCP de un proyecto piden aprobación** antes de ejecutar su comando.
+- **Sin PyTorch:** embeddings con ONNX para reducir instalación y memoria.
+- **Límite:** el agente ejecuta comandos en el equipo anfitrión; la aprobación y los permisos no son un aislamiento.
+
+El desarrollo usó agentes de IA: 39 de los 137 commits previos a esta documentación llevan marca de coautoría.
+
+## English summary
+
+A local-first coding assistant (CLI, web and VS Code) on Ollama, with a tool-using agent that verifies edits against project tests, permission controls and optional cloud providers.
+
+---
+
 ## Instalación rápida
 
 ```bash
