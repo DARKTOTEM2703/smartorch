@@ -140,7 +140,7 @@ class SO03_HostValidation(unittest.TestCase):
         req = mock.Mock()
         req.headers = {"host": "evil.example.com"}
         req.client = mock.Mock(host="127.0.0.1")
-        result = asyncio.get_event_loop().run_until_complete(ui_config(req))
+        result = asyncio.run(ui_config(req))
         self.assertEqual(result["api_key"], "", "no debe entregar la key con Host ajeno")
 
     def test_ui_config_allows_localhost(self):
@@ -148,7 +148,7 @@ class SO03_HostValidation(unittest.TestCase):
         req = mock.Mock()
         req.headers = {"host": "localhost:7777"}
         req.client = mock.Mock(host="127.0.0.1")
-        result = asyncio.get_event_loop().run_until_complete(ui_config(req))
+        result = asyncio.run(ui_config(req))
         if API_KEY:
             self.assertEqual(result["api_key"], API_KEY)
 
