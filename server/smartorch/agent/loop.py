@@ -165,7 +165,7 @@ def _explorer(st: RunState, question: str):
         overview = "(sin análisis disponible)"
     sub = RunState(root=st.root, sandbox=st.sandbox, eff=effort_mod.get("rapido"), approval="readonly", plan=True,
                    web=False, model=st.model, read_paths=set(), listing=st.listing, session_id=st.session_id,
-                   cancelled=st.cancelled, budget=st.budget)
+                   cancelled=st.cancelled, budget=st.budget, taint=st.taint)
     sub.eff = effort_mod.Effort(**{**st.eff.__dict__, "max_steps": 6, "run_tests": False, "explore": False, "plan_first": False})
     specs = T.specs_for(plan=True, explore=False, web=False)
     specs = [s for s in specs if s["function"]["name"] in ("list_files", "glob", "read_file", "search_text", "symbol_context")]
@@ -628,7 +628,10 @@ def _run(root: Path, messages: list[dict], model: Optional[str] = None, approval
         except Exception as exc:
             logger.warning("[LOOP] _run: %s: %s", type(exc).__name__, exc)
             skills_text = ""
-    memory_block = _memory_text(root) + (("\n\n" + skills_text[:6000]) if skills_text else "")
+    memory = _memory_text(root)
+    if memory or skills_text or any(ATTACH_PREFIX.search(m.get("content") or "") for m in messages if m.get("role") == "user"):
+        st.taint.add("proyecto")
+    memory_block = memory + (("\n\n" + skills_text[:6000]) if skills_text else "")
     strong_cloud = _strong_cloud()
     # Con un modelo cloud fuerte y esfuerzo máximo sí merece la pena la auto-revisión:
     # es una llamada barata frente a entregar un cambio roto.
@@ -669,6 +672,8 @@ def _run(root: Path, messages: list[dict], model: Optional[str] = None, approval
         sec_results = _safe(SEC_RAG.search, user_text, 5) or []
         sec_ctx = SEC_RAG.format_context(sec_results)
         if sec_ctx:
+            st.taint.add("externo")  # el corpus es de terceros
+            sec_ctx = W.wrap_file(sec_ctx, "RAG de seguridad")
             preload = (preload + "\n\n" if preload else "") + sec_ctx
     if preload and convo[-1]["role"] == "user":
         convo[-1] = {**convo[-1], "content": convo[-1]["content"] + "\n\n" + preload}

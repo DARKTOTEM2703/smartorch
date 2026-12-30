@@ -10,6 +10,10 @@ All notable changes to SmartOrch are documented here.
 - La salida de comandos y tests oculta los valores de variables de entorno con nombre de secreto
 - `yara_scan` sobre una carpeta omite archivos sensibles y enlaces; `trivy_scan` solo acepta URLs para imagen o repositorio
 - El contenido web ya no puede cerrar su propio bloque de "no confiable"
+- El modo `auto` vuelve a pedir aprobación después de leer contenido no confiable: tras contenido externo, para comandos, escrituras y salida a internet; tras archivos del proyecto, para salida a internet y comandos que no sean de verificación
+- `web_fetch` y `web_inspect` se conectan a la IP que validaron (DNS rebinding)
+- Los escáneres de pentest solo aceptan una lista cerrada de opciones: ninguna escribe fuera del proyecto
+- `is_safe_command` ahora se aplica (antes no se usaba) y ya no da por seguros `cat`, `npx`, variables de entorno ni rutas fuera del proyecto
 
 ### Fixed
 - El RAG de seguridad usaba una ruta fija de Windows (`E:\\`); ahora usa `~/.smartorch/rag-security` o `SMARTORCH_SECURITY_RAG_DIR`
