@@ -32,7 +32,7 @@ flowchart LR
 | Servidor, CLI, agente, extensión | Implementado y con pruebas automáticas (modelo simulado) |
 | Extensión publicada | Página de soporte: [smartorch-vscode](https://github.com/DARKTOTEM2703/smartorch-vscode) |
 | Calidad de las respuestas con modelos reales | Depende del modelo y del equipo; no verificada en esta revisión |
-| Modo `auto` | En revisión: su comportamiento de seguridad está cambiando; no tomarlo como definitivo |
+| Modo `auto` | Vuelve a pedir aprobación después de leer contenido no confiable (web, MCP, RAG o archivos), con los límites descritos en la sección del agente |
 
 **Pruebas (30-dic-2026, Linux, Python 3.12):** servidor 734 pasan y 1 omitida; extensión 58/58; versiones sincronizadas. CI en GitHub Actions para Linux y Windows. No se ejecutó `install.py` completo (descarga modelos).
 
