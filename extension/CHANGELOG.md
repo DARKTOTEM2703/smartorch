@@ -1,5 +1,11 @@
 # Changelog
 
+## [3.1.3] — 2026-12-31
+- Si detienes una respuesta, tu mensaje ya no desaparece del historial
+- El contador de tokens incluye las tareas del agente
+- En la web del servidor, dejar vacía una casilla de umbral ya no manda todo al proveedor externo
+- La búsqueda del historial encuentra `%` y `_` como texto
+
 ## [3.1.2] — 2026-12-30
 - **Seguridad:** en modo automático, un comando de varias líneas siempre pide aprobación después de leer archivos del proyecto
 - Con la API key por defecto, el servidor incluido rechaza peticiones con otro Host o desde otra web. Si entras por un nombre distinto de `localhost`, define una key propia

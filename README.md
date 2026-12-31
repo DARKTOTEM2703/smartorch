@@ -4,7 +4,7 @@ Asistente de programación local con IA — corre en tu hardware, con opción de
 
 > **Objetivo**: sacar más de modelos pequeños (1.5B–14B) con técnicas de software: self-critique, PRM, few-shot dinámico, structured reasoning y RAG de seguridad. No hay mediciones publicadas que los comparen con modelos grandes de la nube; para medir los tuyos usa `server/evals/run.py`.
 >
-> **Versiones**: servidor `3.1.2` · extensión VS Code `3.1.2`
+> **Versiones**: servidor `3.1.3` · extensión VS Code `3.1.3`
 
 ---
 
@@ -530,7 +530,7 @@ powershell -ExecutionPolicy Bypass -File scripts\restart-smartorch.ps1
 ### Publicar la extensión
 
 1. Sube la versión en `extension/package.json` y donde pida `python scripts/check_versions.py`, y fusiona a `main` con el CI en verde.
-2. Empuja el tag: `git tag -a v3.1.2 origin/main -m "SmartOrch 3.1.2" && git push origin v3.1.2`. `release.yml` corre las pruebas y empaqueta en un job sin secretos, y publica en los dos registros desde otro. Una versión publicada no se puede reemplazar.
+2. Empuja el tag: `git tag -a v3.1.3 origin/main -m "SmartOrch 3.1.3" && git push origin v3.1.3`. `release.yml` corre las pruebas y empaqueta en un job sin secretos, y publica en los dos registros desde otro. Una versión publicada no se puede reemplazar.
 
 | Registro | Qué necesita |
 |---|---|
