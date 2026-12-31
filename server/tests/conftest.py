@@ -20,6 +20,7 @@ import pytest
 
 _TEST_DATA_DIR = tempfile.mkdtemp(prefix="smartorch-test-data-")
 os.environ["SMARTORCH_DATA_DIR"] = _TEST_DATA_DIR
+os.environ["SMARTORCH_TRUSTED_HOSTS"] = "testserver"  # el Host que manda TestClient
 
 
 def pytest_sessionfinish(session, exitstatus):

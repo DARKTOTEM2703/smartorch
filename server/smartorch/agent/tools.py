@@ -172,13 +172,19 @@ def check_command(command: str) -> Optional[str]:
 
 def is_safe_command(command: str) -> bool:
     """True solo para comandos de verificación o listado dentro del proyecto (tests, lint, build, git de lectura)."""
-    cmd = " ".join((command or "").strip().split())
+    raw = (command or "").strip()
+    if "\n" in raw or "\r" in raw:  # varias líneas son varios comandos; al normalizar espacios desaparecerían
+        return False
+    cmd = " ".join(raw.split())
     if not cmd or len(cmd) > 300:
         return False
     if check_command(cmd):
         return False
     if _SHELL_META.search(cmd) or _UNSAFE_ARG.search(cmd):
         return False
+    if re.match(r"git\s", cmd, re.IGNORECASE) and any(
+            is_sensitive_name(re.split(r"[:/\\]", word.strip("\"'"))[-1]) for word in cmd.split()[2:]):
+        return False  # `git show HEAD:.env` enseñaría lo que read_file se niega a leer
     return any(re.match(pattern, cmd, re.IGNORECASE) for pattern in _SAFE_COMMANDS)
 
 
