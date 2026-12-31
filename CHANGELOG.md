@@ -2,7 +2,7 @@
 
 All notable changes to SmartOrch are documented here.
 
-## [3.1.2] — sin publicar
+## [3.1.2] — 2026-12-30
 
 ### Al actualizar
 - Con la API key por defecto, el servidor solo acepta peticiones con Host `localhost`, `127.0.0.1` o `[::1]` y, desde un navegador, solo de su propia web. Si entras con otro nombre (contenedor, proxy, reenvío de puertos), define `SMARTORCH_API_KEY` o añádelo a `SMARTORCH_TRUSTED_HOSTS`
