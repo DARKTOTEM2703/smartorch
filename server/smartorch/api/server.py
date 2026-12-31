@@ -21,7 +21,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException, Depends, Header, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.datastructures import MutableHeaders
 from starlette.concurrency import iterate_in_threadpool
@@ -101,11 +101,11 @@ def _try_load_rag():
 
 app = FastAPI(title="SmartOrch", version=__version__, lifespan=lifespan)
 
-# Solo la propia web local y los paneles de VS Code pueden llamar a la API desde un navegador;
-# una pagina cualquiera no debe poder leer el historial con la key por defecto.
+# Solo una web local puede llamar a la API desde un navegador (con la key por defecto, solo la propia:
+# ver LocalGuard). La extensión de VS Code llama desde su proceso, no desde el webview.
 app.add_middleware(
     CORSMiddleware,
-    allow_origin_regex=r"^(https?://(localhost|127\.0\.0\.1|\[::1\])(:\d+)?|vscode-webview://.*)$",
+    allow_origin_regex=r"^https?://(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$",
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -139,6 +139,41 @@ class SecurityHeaders:
         await self.app(scope, receive, send_with_headers)
 
 
+_TRUSTED_HOSTS = {"localhost", "127.0.0.1", "[::1]", "::1"}
+_EXTRA_HOSTS = {h.strip().lower() for h in os.environ.get("SMARTORCH_TRUSTED_HOSTS", "").split(",") if h.strip()}
+_TRUSTED_HOSTS |= _EXTRA_HOSTS
+
+
+def _host_name(host_header: str) -> str:
+    """El Host sin el puerto (`[::1]:8080` -> `[::1]`)."""
+    host = host_header.strip().lower()
+    if host.startswith("["):
+        return host.partition("]")[0] + "]"
+    return host.partition(":")[0] if host.count(":") == 1 else host
+
+
+class LocalGuard:
+    """Con la key por defecto (pública) o sin key, la key no protege de un navegador: se exige un Host
+    de confianza (contra DNS rebinding) y que, si hay Origin, sea el del propio servidor.
+    Con una key propia no se aplica."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http" and API_KEY in ("", DEFAULT_API_KEY):
+            headers = dict(scope["headers"])
+            host = headers.get(b"host", b"").decode("latin-1").strip().lower()
+            origin = headers.get(b"origin", b"").decode("latin-1").strip().lower()
+            if _host_name(host) not in _TRUSTED_HOSTS or (origin and origin.partition("//")[2] != host):
+                response = JSONResponse({"detail": "Origen o Host no permitido con la API key por defecto. Define "
+                                                   "SMARTORCH_API_KEY o añade el host a SMARTORCH_TRUSTED_HOSTS."},
+                                        status_code=403)
+                return await response(scope, receive, send)
+        await self.app(scope, receive, send)
+
+
+app.add_middleware(LocalGuard)
 app.add_middleware(SecurityHeaders)
 
 STATIC_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "ui", "static")
@@ -218,15 +253,10 @@ async def web_ui():
     return FileResponse(os.path.join(STATIC_DIR, "index.html"), headers={"Cache-Control": "no-cache", "Content-Security-Policy": _csp()})
 
 
-_TRUSTED_HOSTS = {"localhost", "127.0.0.1", "[::1]", "::1"}
-_EXTRA_HOSTS = {h.strip().lower() for h in os.environ.get("SMARTORCH_TRUSTED_HOSTS", "").split(",") if h.strip()}
-_TRUSTED_HOSTS |= _EXTRA_HOSTS
-
-
 @app.get("/smartorch/ui-config", include_in_schema=False)
 async def ui_config(request: Request):
     """Config de la web local. La key solo se entrega a clientes en la misma maquina con Host confiable."""
-    host_header = (request.headers.get("host") or "").split(":")[0].strip().lower()
+    host_header = _host_name(request.headers.get("host") or "")
     if host_header not in _TRUSTED_HOSTS:
         return {"api_key": "", "auth": bool(API_KEY), "workspace": "", "version": __version__}
     local = (request.client.host if request.client else "") in ("127.0.0.1", "::1", "localhost")

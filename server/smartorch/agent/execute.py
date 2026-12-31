@@ -28,9 +28,12 @@ EXEC_AUTO = ("run_command", "run_tests", "diagnostics_exec")
 FILE_CONTENT = ("read_file", "search_text", "symbol_context", "log_triage", "ioc_extract", "binary_strings", "yara_scan")
 _FILE_DERIVED = FILE_CONTENT + EXEC_AUTO + ("process_status", "diagnostics", "binary_info", "sast_scan", "secret_scan")
 # Carpetas y archivos que el editor, git o la CI ejecutan solos, sin pasar por un comando del agente.
-_AUTORUN = {".vscode", ".github", ".husky", ".githooks", ".devcontainer", ".envrc",
-            # los ejecutan los tests o el build, que siguen sin preguntar
-            "conftest.py", "package.json", "makefile", "setup.py", "build.rs"}
+_SELF_RUN = {".vscode", ".github", ".husky", ".githooks", ".devcontainer", ".envrc"}
+# A lo anterior, el modo auto suma lo que ejecutan los tests, el lint o el build, que siguen sin preguntar.
+_AUTORUN = _SELF_RUN | {"conftest.py", "package.json", "makefile", "setup.py", "build.rs",
+                        "eslint.config.js", "eslint.config.mjs", "eslint.config.cjs", "eslint.config.ts",
+                        ".eslintrc.js", ".eslintrc.cjs", "prettier.config.js", "prettier.config.mjs",
+                        "prettier.config.cjs", ".prettierrc.js"}
 _NET_COMMAND = re.compile(r"https?://|\b(curl|wget|iwr|irm|invoke-webrequest|invoke-restmethod|git\s+(clone|fetch|pull))\b",
                           re.IGNORECASE)
 
@@ -44,13 +47,29 @@ def _mark_read(st: RunState, name: str, args: dict) -> None:
         st.taint.add("proyecto")
 
 
+def _writes_to(st: RunState, name: str, args: dict, names: set) -> bool:
+    """¿La edición toca alguno de estos archivos o carpetas?"""
+    paths = T.patch_paths(str(args.get("patch", ""))) if name == "apply_patch" else [str(args.get("path") or "")]
+    for rel in paths:
+        try:
+            parts = Path(st.sandbox.rel(st.sandbox.resolve(rel))).parts
+        except (T.SandboxError, OSError, ValueError):
+            continue
+        if any(T._plain_name(p) in names for p in parts):
+            return True
+    return False
+
+
 def _tainted_ask(st: RunState, name: str, args: dict) -> bool:
     """Modo auto: tras leer contenido no confiable, ¿esta acción vuelve a pedir permiso?
 
     Tras contenido externo: comandos, escrituras y salida a internet. Tras leer solo archivos del proyecto:
     salida a internet, comandos que no sean de verificación y escrituras en lo que se ejecuta solo (pedirlo
     todo dejaría el modo auto sin uso, porque casi cualquier tarea empieza leyendo código).
+    En "auto_edits" solo se vuelve a preguntar por lo que el editor, git o la CI ejecutan solos.
     """
+    if st.approval == "auto_edits":
+        return bool(st.taint) and name in EDIT_AUTO and _writes_to(st, name, args, _SELF_RUN)
     if st.approval != "auto" or not st.taint:
         return False
     if T.is_network(name):
@@ -60,17 +79,7 @@ def _tainted_ask(st: RunState, name: str, args: dict) -> bool:
         return external or (name == "run_command" and not T.is_safe_command(str(args.get("command", ""))))
     if name not in EDIT_AUTO:
         return False
-    if external:
-        return True
-    paths = T.patch_paths(str(args.get("patch", ""))) if name == "apply_patch" else [str(args.get("path") or "")]
-    for rel in paths:
-        try:
-            parts = Path(st.sandbox.rel(st.sandbox.resolve(rel))).parts
-        except (T.SandboxError, OSError, ValueError):
-            continue
-        if any(T._plain_name(p) in _AUTORUN for p in parts):
-            return True
-    return False
+    return external or _writes_to(st, name, args, _AUTORUN)
 
 
 def _taint_notice(st: RunState) -> Optional[dict]:
@@ -78,7 +87,7 @@ def _taint_notice(st: RunState) -> Optional[dict]:
         return None
     st.taint_notified = True
     source = "contenido externo (web, MCP o red)" if "externo" in st.taint else "archivos del proyecto"
-    return {"type": "text", "content": f"⚠ Modo auto: ya leí {source}, que es contenido no confiable; "
+    return {"type": "text", "content": f"⚠ Ya leí {source}, que es contenido no confiable; "
                                        "a partir de aquí pido aprobación para las acciones sensibles."}
 
 
@@ -403,6 +412,8 @@ def _execute(st: RunState, specs: list[dict], name: str, args: dict, tag, depth:
         preview = f'Buscar en internet: "{args.get("query", "")}"'
     elif name == "web_fetch":
         preview = f'Leer la página: {args.get("url", "")}'
+    elif name == "web_inspect":
+        preview = f'Consultar el servidor local: {args.get("url", "")}'
     elif mutating or network:
         try:
             preview = T.preview(st.sandbox, name, args)
@@ -418,11 +429,13 @@ def _execute(st: RunState, specs: list[dict], name: str, args: dict, tag, depth:
     # "auto_edits" auto-aprueba solo ediciones de archivos. "auto" edita, ejecuta comandos y consulta la web
     # sin preguntar hasta que lee contenido no confiable (ver _tainted_ask); un "allow" explícito del usuario manda.
     auto_ok = (
-        (st.approval == "auto_edits" and name in EDIT_AUTO)
+        (st.approval == "auto_edits" and name in EDIT_AUTO and not _tainted_ask(st, name, args))
         or (st.approval == "auto" and (name in EDIT_AUTO + EXEC_AUTO or network) and not _tainted_ask(st, name, args))
         or perm == "allow"
     ) and (mutating or network) and name not in T.PENTEST_TOOLS  # un escaneo activo nunca va sin preguntar
-    needs_approval = (mutating or network) and not auto_ok and not blocked
+    # web_inspect es de lectura, pero con contenido no confiable de por medio la URL la puede haber elegido otro.
+    local_probe = name == "web_inspect" and bool(st.taint)
+    needs_approval = local_probe or ((mutating or network) and not auto_ok and not blocked)
 
     extra: dict = {}
     proposed: Optional[dict] = None
@@ -430,7 +443,7 @@ def _execute(st: RunState, specs: list[dict], name: str, args: dict, tag, depth:
         proposed = T.proposed_content(st.sandbox, name, args)
         if proposed:
             extra["proposed"] = proposed
-    if needs_approval and not blocked and _tainted_ask(st, name, args):
+    if needs_approval and not blocked and (local_probe or _tainted_ask(st, name, args)):
         notice = _taint_notice(st)
         if notice:
             yield event(notice)

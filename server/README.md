@@ -6,7 +6,7 @@ Servidor FastAPI de SmartOrch: convierte modelos locales pequeños (1.5B–14B) 
 
 **100% local por defecto. Sin telemetría.**
 
-**Versión del servidor**: 3.1.1
+**Versión del servidor**: 3.1.2
 
 ---
 
@@ -146,6 +146,17 @@ Cualquier herramienta compatible con OpenAI API funciona apuntando a:
 - **API Key:** la que definiste en `SMARTORCH_API_KEY`
 
 > El host por defecto es `127.0.0.1` (solo local). Para exponerlo en la red, define `SMARTORCH_HOST=0.0.0.0` y una `SMARTORCH_API_KEY` propia. En Docker, el puerto se publica solo en este equipo; para la red, `SMARTORCH_BIND=0.0.0.0`. Si arrancas con `uvicorn --host` directamente, esta comprobación no se aplica.
+>
+> Con la key por defecto, además, solo se aceptan peticiones con Host `localhost`, `127.0.0.1`, `[::1]` o los de `SMARTORCH_TRUSTED_HOSTS`, y desde un navegador solo las de la propia web del servidor.
+
+## Avisos de dependencias sin versión corregida
+
+Revisado con `pip-audit` el 2026-12-30; al no haber versión corregida reportada, no se fijan versiones:
+
+| Paquete | Avisos | Nota |
+|---|---|---|
+| `chromadb` 1.5.9 | PYSEC-2026-311, 3813, 3814, 3815 | Afectan al servidor HTTP de Chroma; SmartOrch usa `PersistentClient` embebido |
+| `orjson` 3.13.0 (transitiva) | PYSEC-2026-4403, 4404, 4405, 4406 | SmartOrch no la importa directamente; no se ha demostrado si el fallo es alcanzable |
 
 ---
 

@@ -2,9 +2,16 @@
 
 All notable changes to SmartOrch are documented here.
 
-## [Sin publicar]
+## [3.1.2] — sin publicar
+
+### Al actualizar
+- Con la API key por defecto, el servidor solo acepta peticiones con Host `localhost`, `127.0.0.1` o `[::1]` y, desde un navegador, solo de su propia web. Si entras con otro nombre (contenedor, proxy, reenvío de puertos), define `SMARTORCH_API_KEY` o añádelo a `SMARTORCH_TRUSTED_HOSTS`
+- El agente pide aprobación para `web_inspect` después de leer archivos del proyecto o contenido externo
 
 ### Security
+- Un comando de varias líneas ya no cuenta como comando de verificación, ni tampoco `git show/diff/log/blame` sobre un archivo sensible
+- Validación de Host y Origin con la API key por defecto, y CORS ya no admite `vscode-webview://`
+- En `auto_edits`, tras leer contenido no confiable, se pide aprobación para escribir en lo que el editor, git o la CI ejecutan solos; en `auto` se suman las configuraciones de ESLint y Prettier
 - `web_inspect` ya no puede leer el propio servidor de SmartOrch (incluida la API key de `/smartorch/ui-config`), y esa ruta no entrega la key a otro origen de localhost
 - `apply_patch`, `security_report` y `replace_in_files` respetan la protección de `.smartorch/`
 - La salida de comandos y tests oculta los valores de variables de entorno con nombre de secreto

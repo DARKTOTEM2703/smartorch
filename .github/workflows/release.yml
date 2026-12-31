@@ -6,25 +6,24 @@ on:
 
 permissions:
   contents: read
-  id-token: write  # Trusted Publishing: el Marketplace reconoce este workflow y no hace falta VSCE_PAT
 
 jobs:
-  publish:
-    name: Tests + publicar extensión
+  # Aquí se instalan dependencias y corre código de terceros: sin secretos ni id-token.
+  build:
+    name: Tests + empaquetar extensión
     runs-on: ubuntu-latest
-    env:
-      OVSX_PAT: ${{ secrets.OVSX_PAT }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
       # Una versión publicada no se puede reemplazar: se comprueba antes de gastar minutos.
-      - name: Versión y token
+      - name: Versión
         run: |
           python3 scripts/check_versions.py
           test "$GITHUB_REF_NAME" = "v$(node -p "require('./extension/package.json').version")" || { echo "::error::El tag no coincide con la versión de package.json"; exit 1; }
-          test -n "$OVSX_PAT" || { echo "::error::Falta el secreto OVSX_PAT"; exit 1; }
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: "3.11"
           cache: pip
@@ -32,7 +31,7 @@ jobs:
         run: pip install -e ".[dev]" && pytest -q
         working-directory: server
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: "22"
           cache: npm
@@ -40,7 +39,38 @@ jobs:
       - name: Compilar y empaquetar
         run: npm ci && npm run package
         working-directory: extension
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: smartorch-vsix
+          path: extension/dist/smartorch-*.vsix
+          if-no-files-found: error
 
+  publish:
+    name: Publicar extensión
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write  # Trusted Publishing: el Marketplace reconoce este workflow y no hace falta VSCE_PAT
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      # Sin caché: este job no reutiliza nada que haya podido escribir otro.
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+      - name: Herramientas de publicación
+        run: npm ci --ignore-scripts  # versiones del lockfile, sin ejecutar scripts de instalación
+        working-directory: extension
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: smartorch-vsix
+          path: extension/dist
       - name: Publicar en Marketplace y Open VSX
-        run: npm run publish -- --no-build --verify --oidc
+        env:
+          OVSX_PAT: ${{ secrets.OVSX_PAT }}
+        run: |
+          test -n "$OVSX_PAT" || { echo "::error::Falta el secreto OVSX_PAT"; exit 1; }
+          npm run publish -- --no-build --verify --oidc
         working-directory: extension
