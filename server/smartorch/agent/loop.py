@@ -961,7 +961,9 @@ def _run(root: Path, messages: list[dict], model: Optional[str] = None, approval
             checkpoint_id = ""
     yield {"type": "done", "steps": steps, "model": model, "provider": st.provider, "elapsed": round(time.time() - started, 1),
            "tool_log": st.log, "final": final, "plan": plan, "effort": eff.name, "learned": learned,
-           "critique": critique_result, "checkpoint": checkpoint_id}
+           "critique": critique_result, "checkpoint": checkpoint_id,
+           "prompt_tokens": st.budget.prompt if st.budget else 0,
+           "completion_tokens": st.budget.completion if st.budget else 0}
 
 
 def _project_files_cached(st: RunState) -> dict:

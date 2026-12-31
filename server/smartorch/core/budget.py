@@ -124,10 +124,15 @@ class TaskBudget:
     limit: int = MAX_TASK
     warn_pct: int = WARN_PCT
     spent: int = 0
+    prompt: int = 0
+    completion: int = 0
     warned: bool = False
 
     def add(self, prompt_tokens: int = 0, completion_tokens: int = 0) -> Optional[str]:
-        self.spent += max(0, int(prompt_tokens or 0)) + max(0, int(completion_tokens or 0))
+        prompt, completion = max(0, int(prompt_tokens or 0)), max(0, int(completion_tokens or 0))
+        self.prompt += prompt
+        self.completion += completion
+        self.spent += prompt + completion
         if self.limit <= 0:
             return None
         if self.spent >= self.limit:
