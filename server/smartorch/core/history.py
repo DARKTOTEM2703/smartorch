@@ -139,21 +139,30 @@ def save_turn(conv_id: str, source: str, user_text: str, assistant_text: str,
         exists = conn.execute("SELECT 1 FROM conversations WHERE id = ?", (conv_id,)).fetchone()
     if not exists:
         create_conversation(_title_from(title) if title else _title_from(user_text), source, workspace, conv_id)
-    if user_text:
+    # El mensaje se guarda al empezar la respuesta y esta llamada lo repite al terminar (o al reintentar)
+    if user_text and _last_message(conv_id) != ("user", user_text):
         add_message(conv_id, "user", user_text, source)
     if assistant_text:
         add_message(conv_id, "assistant", assistant_text, source)
+
+
+def _last_message(conv_id: str) -> Optional[tuple[str, str]]:
+    with _db() as conn:
+        row = conn.execute("SELECT role, content FROM messages WHERE conv_id = ? ORDER BY id DESC LIMIT 1",
+                           (conv_id,)).fetchone()
+    return (row["role"], row["content"]) if row else None
 
 
 def list_conversations(limit: int = 100, query: str = "") -> list[dict]:
     limit = max(1, min(limit, 500))
     with _db() as conn:
         if query:
-            like = f"%{query}%"
+            # % y _ se buscan como texto, no como comodines
+            like = "%" + query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
             rows = conn.execute(
                 "SELECT c.*, (SELECT COUNT(*) FROM messages m WHERE m.conv_id = c.id) AS message_count "
-                "FROM conversations c WHERE c.title LIKE ? OR c.id IN "
-                "(SELECT conv_id FROM messages WHERE content LIKE ?) "
+                "FROM conversations c WHERE c.title LIKE ? ESCAPE '\\' OR c.id IN "
+                "(SELECT conv_id FROM messages WHERE content LIKE ? ESCAPE '\\') "
                 "ORDER BY c.updated_at DESC LIMIT ?",
                 (like, like, limit),
             ).fetchall()

@@ -25,7 +25,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Streamin
 from fastapi.staticfiles import StaticFiles
 from starlette.datastructures import MutableHeaders
 from starlette.concurrency import iterate_in_threadpool
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from typing import Optional
 import asyncio
 
@@ -443,6 +443,7 @@ async def chat(req: ChatRequest, x_smartorch_source: Optional[str] = Header(None
     t0 = time.time()
 
     if req.stream:
+        _persist_turn(req, msgs, "")  # si se detiene o falla, el mensaje no se pierde
         return StreamingResponse(
             _stream_chat(msgs, max_tokens, req.temperature or 0.3, req),
             media_type="text/event-stream",
@@ -740,9 +741,10 @@ class ProviderPatch(BaseModel):
 class CloudConfigUpdate(BaseModel):
     cloud_mode:        Optional[str] = None   # "ollama" | "auto" | "<provider_id>"
     active_provider:   Optional[str] = None
-    offload_vram_pct:  Optional[int] = None
-    offload_cpu_pct:   Optional[int] = None
-    offload_ram_pct:   Optional[int] = None
+    # Porcentajes: con 0 o negativos todo se desviaría al proveedor externo. 101 = no decidir por ese recurso
+    offload_vram_pct:  Optional[int] = Field(None, ge=1, le=101)
+    offload_cpu_pct:   Optional[int] = Field(None, ge=1, le=101)
+    offload_ram_pct:   Optional[int] = Field(None, ge=1, le=101)
     providers: Optional[dict[str, Optional[ProviderPatch]]] = None  # None en un id = borrar ese proveedor
 
 
@@ -860,6 +862,17 @@ async def agent_run(req: AgentRequest):
     plan = mode == "plan"
     effort_mod.use(req.effort)
 
+    def save(answer: str):
+        if not req.conversation_id:
+            return
+        try:
+            history.save_turn(req.conversation_id, req.source or "api", _last_user_text(msgs),
+                              answer, workspace, req.title)
+        except Exception as e:
+            logger.warning(f"[HISTORY] no se pudo guardar el turno del agente: {e}")
+
+    save("")  # si se detiene o falla, el mensaje no se pierde
+
     def stream():
         final, log = "", []
         try:
@@ -870,16 +883,13 @@ async def agent_run(req: AgentRequest):
                     final = ev["content"]
                 elif ev["type"] == "done":
                     log = ev.get("tool_log", [])
+                    _record_usage(ev.get("prompt_tokens", 0), ev.get("completion_tokens", 0))
                 yield f"data: {_json.dumps(ev, ensure_ascii=False)}\n\n"
         finally:
             if req.conversation_id and (final or log):
                 head = "_Plan propuesto:_\n\n" if plan and final else ""
                 actions = ("\n\n---\n_Acciones del agente:_\n" + "\n".join(f"- {l}" for l in log)) if log else ""
-                try:
-                    history.save_turn(req.conversation_id, req.source or "api", _last_user_text(msgs),
-                                      head + final + actions, workspace, req.title)
-                except Exception as e:
-                    logger.warning(f"[HISTORY] no se pudo guardar el turno del agente: {e}")
+                save(head + final + actions)
         yield "data: [DONE]\n\n"
 
     return StreamingResponse(stream(), media_type="text/event-stream")

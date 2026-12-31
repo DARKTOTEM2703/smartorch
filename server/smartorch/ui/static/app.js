@@ -1265,7 +1265,13 @@ $("cfgMode").addEventListener("change", async () => {
 
 for (const [id, field] of [["cfgVram", "offload_vram_pct"], ["cfgCpu", "offload_cpu_pct"], ["cfgRam", "offload_ram_pct"]]) {
   $(id).addEventListener("change", async () => {
-    try { await patchCloudConfig({ [field]: parseInt($(id).value) || 0 }); cfgStatus("Guardado", true); }
+    const input = $(id), value = Number(input.value);
+    // Una casilla vacía no es 0 %: guardaría que todo vaya al proveedor externo
+    if (!Number.isInteger(value) || value < Number(input.min) || value > Number(input.max)) {
+      cfgStatus(`Escribe un número entre ${input.min} y ${input.max}; no se guardó.`, false);
+      return;
+    }
+    try { await patchCloudConfig({ [field]: value }); cfgStatus("Guardado", true); }
     catch (e) { cfgStatus(fail(e), false); }
   });
 }
