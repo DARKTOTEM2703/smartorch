@@ -2,7 +2,7 @@
   "name": "smartorch",
   "displayName": "SmartOrch — Local AI Assistant",
   "description": "Local AI coding assistant powered by Ollama: chat, autocomplete and an agent that edits your code and runs your tests. Everything runs on your machine unless you turn on a cloud provider.",
-  "version": "3.1.2",
+  "version": "3.1.3",
   "publisher": "smartorch",
   "license": "MIT",
   "qna": "https://github.com/DARKTOTEM2703/smartorch-vscode/issues",

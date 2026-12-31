@@ -6,7 +6,7 @@ Servidor FastAPI de SmartOrch: convierte modelos locales pequeños (1.5B–14B) 
 
 **100% local por defecto. Sin telemetría.**
 
-**Versión del servidor**: 3.1.2
+**Versión del servidor**: 3.1.3
 
 ---
 

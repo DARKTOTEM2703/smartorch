@@ -2,7 +2,7 @@
 
 **Un asistente de programación que corre en tu equipo con [Ollama](https://ollama.com).** Chatea sobre tu proyecto, edita el código, ejecuta tus tests y autocompleta mientras escribes. Sin suscripción.
 
-**Versión**: 3.1.2
+**Versión**: 3.1.3
 
 ## Empieza en tres pasos
 

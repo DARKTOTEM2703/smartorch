@@ -2,6 +2,17 @@
 
 All notable changes to SmartOrch are documented here.
 
+## [3.1.3] — 2026-12-31
+
+### Al actualizar
+- `POST /smartorch/cloud-config` rechaza (422) los umbrales `offload_*_pct` fuera de 1–101
+
+### Fixed
+- El mensaje se guarda al empezar la respuesta, en el chat en streaming y en el agente: detenerla y recargar ya no lo borra, y reintentar no lo duplica
+- El contador de tokens incluye las tareas del agente
+- En la interfaz web, una casilla de umbral vacía guardaba 0 % y desviaba todo al proveedor externo
+- La búsqueda del historial trata `%` y `_` como texto, no como comodines
+
 ## [3.1.2] — 2026-12-30
 
 ### Al actualizar
