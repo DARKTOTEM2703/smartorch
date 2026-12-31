@@ -1,5 +1,10 @@
 # Changelog
 
+## [3.1.2] — sin publicar
+- **Seguridad:** en modo automático, un comando de varias líneas siempre pide aprobación después de leer archivos del proyecto
+- Con la API key por defecto, el servidor incluido rechaza peticiones con otro Host o desde otra web. Si entras por un nombre distinto de `localhost`, define una key propia
+- El agente pide aprobación antes de consultar un servidor local si ya leyó archivos o contenido externo
+
 ## [3.1.1] — 2026-12-28
 - **Privacidad:** el modo que viene puesto es Local. Antes era Híbrido: si ya tenías `OPENAI_API_KEY`, `DEEPSEEK_API_KEY` u `OPENCODE_GO_API_KEY` en el sistema, una petición podía ir a ese proveedor cuando el equipo se saturaba, sin que lo activaras. Si quieres ese comportamiento, elige Híbrido en **SmartOrch: Modo de proveedor**
 - Si quitas el proveedor que usabas siempre, SmartOrch vuelve a Local en vez de pasar a otro

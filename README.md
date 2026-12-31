@@ -4,7 +4,7 @@ Asistente de programación local con IA — corre en tu hardware, con opción de
 
 > **Objetivo**: sacar más de modelos pequeños (1.5B–14B) con técnicas de software: self-critique, PRM, few-shot dinámico, structured reasoning y RAG de seguridad. No hay mediciones publicadas que los comparen con modelos grandes de la nube; para medir los tuyos usa `server/evals/run.py`.
 >
-> **Versiones**: servidor `3.1.1` · extensión VS Code `3.1.1`
+> **Versiones**: servidor `3.1.2` · extensión VS Code `3.1.2`
 
 ---
 
@@ -229,10 +229,10 @@ Conversación y agente:
 | Leyó | Pide aprobación para | Sigue sin preguntar |
 |---|---|---|
 | Nada | — | Ediciones, comandos, tests, consultas web |
-| Archivos del proyecto (incluye `AGENTS.md`/`CLAUDE.md`/`SMARTORCH.md`, skills, adjuntos y salida de comandos) | Salida a internet, MCP, comandos que no sean de verificación y escrituras en lo que se ejecuta solo (`.vscode/`, `.github/`, `.husky/`, `.githooks/`, `.devcontainer/`, `.envrc`, `conftest.py`, `package.json`, `Makefile`, `setup.py`, `build.rs`) | Las demás ediciones, `run_tests`, `diagnostics_exec` y comandos de verificación (`pytest`, `npm test`, `ruff`, `git status/diff/log`…, sin rutas fuera del proyecto ni redirecciones) |
+| Archivos del proyecto (incluye `AGENTS.md`/`CLAUDE.md`/`SMARTORCH.md`, skills, adjuntos y salida de comandos) | Salida a internet, MCP, `web_inspect`, comandos que no sean de verificación y escrituras en lo que se ejecuta solo (`.vscode/`, `.github/`, `.husky/`, `.githooks/`, `.devcontainer/`, `.envrc`, `conftest.py`, `package.json`, `Makefile`, `setup.py`, `build.rs` y configuraciones `.js` de ESLint y Prettier) | Las demás ediciones, `run_tests`, `diagnostics_exec` y comandos de verificación (`pytest`, `npm test`, `ruff`, `git status/diff/log`…, sin rutas fuera del proyecto ni redirecciones) |
 | Web, `web_inspect`, MCP, escaneos de red, comandos que salen a internet o RAG de seguridad | Comandos, tests, escrituras, salida a internet y MCP | Lectura |
 
-En un proyecto con archivo de instrucciones esto aplica desde el primer paso. Para autorizar un grupo sin preguntas, usa un `allow` propio (no del repositorio), p. ej. `SMARTORCH_PERMISSIONS='{"bash":"allow"}'`; vale en todos los modos. Límites: tras leer solo archivos del proyecto, los tests se ejecutan sin preguntar y corren el código que el agente acaba de editar; en un repositorio ajeno usa `ask`. La marca no pasa a la siguiente petición de la conversación.
+`web_inspect` pide aprobación en cualquier modo una vez leído algo de lo anterior. En `auto_edits`, además, se pregunta antes de escribir en `.vscode/`, `.github/`, `.husky/`, `.githooks/`, `.devcontainer/` o `.envrc`. En un proyecto con archivo de instrucciones esto aplica desde el primer paso. Para autorizar un grupo sin preguntas, usa un `allow` propio (no del repositorio), p. ej. `SMARTORCH_PERMISSIONS='{"bash":"allow"}'`; vale en todos los modos. Límites: tras leer solo archivos del proyecto, los tests se ejecutan sin preguntar y corren el código que el agente acaba de editar; en un repositorio ajeno usa `ask`. La marca no pasa a la siguiente petición de la conversación.
 
 `web_fetch` y `web_inspect` resuelven el nombre una sola vez y se conectan a la IP validada (contra DNS rebinding). Si hay un proxy HTTP/HTTPS configurado, `web_fetch` depende de la resolución del proxy.
 
@@ -485,6 +485,7 @@ El agente usa las herramientas de los servidores MCP (stdio) definidos en `.smar
 | Variable              | Descripción                           | Default                        |
 |-----------------------|---------------------------------------|--------------------------------|
 | `SMARTORCH_DATA_DIR`  | Carpeta de datos (historial, RAG)     | `~/.smartorch`                 |
+| `SMARTORCH_TRUSTED_HOSTS` | Nombres de Host extra (separados por coma) que se aceptan con la key por defecto | — |
 | `SMARTORCH_HOST`      | Host de escucha                       | `127.0.0.1`                    |
 | `SMARTORCH_PORT`      | Puerto del servidor                   | `8080`                         |
 | `SMARTORCH_API_KEY`   | Key de la API (Bearer). Obligatorio cambiarla si `SMARTORCH_HOST` no es local: con la de por defecto el servidor no arranca | `smartorch-local-key` |
@@ -529,7 +530,7 @@ powershell -ExecutionPolicy Bypass -File scripts\restart-smartorch.ps1
 ### Publicar la extensión
 
 1. Sube la versión en `extension/package.json` y donde pida `python scripts/check_versions.py`, y fusiona a `main` con el CI en verde.
-2. Empuja el tag: `git tag -a v3.1.1 origin/main -m "SmartOrch 3.1.1" && git push origin v3.1.1`. `release.yml` corre las pruebas, empaqueta y publica en los dos registros. Una versión publicada no se puede reemplazar.
+2. Empuja el tag: `git tag -a v3.1.2 origin/main -m "SmartOrch 3.1.2" && git push origin v3.1.2`. `release.yml` corre las pruebas y empaqueta en un job sin secretos, y publica en los dos registros desde otro. Una versión publicada no se puede reemplazar.
 
 | Registro | Qué necesita |
 |---|---|
